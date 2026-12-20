@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="MarkdownShell.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MarkdownShell"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Markdown Shell">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ===== 自訂標題列（內容延伸進標題列；只當拖曳區，右側是系統的最小化／最大化／關閉） ===== -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Grid.ColumnSpan="2" Height="32" Background="Transparent">
+            <TextBlock x:Name="AppTitleText" Text="Markdown Shell" FontSize="12" Margin="140,0"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Grid>
+
+
+        <!-- ===== Ribbon（最左側圖示列，Obsidian 風格） ===== -->
+        <Grid x:Name="Ribbon" Grid.Row="1" Grid.RowSpan="2" Width="44" Padding="0,4"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
+            <StackPanel Spacing="4" VerticalAlignment="Top">
+                <Button x:Name="OpenFolderButton" Style="{StaticResource RibbonButtonStyle}" Click="OnOpenFolderClick"
+                        ToolTipService.ToolTip="開啟資料夾 (Ctrl+O)" ToolTipService.Placement="Right" AutomationProperties.Name="開啟資料夾">
+                    <FontIcon Style="{StaticResource IconStyle}" FontSize="18" Glyph="&#xE247;" />
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="O" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+                <Button x:Name="SaveButton" Style="{StaticResource RibbonButtonStyle}" Click="OnSaveClick" IsEnabled="False"
+                        ToolTipService.ToolTip="儲存 (Ctrl+S)" ToolTipService.Placement="Right" AutomationProperties.Name="儲存">
+                    <FontIcon Style="{StaticResource IconStyle}" FontSize="18" Glyph="&#xE151;" />
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="S" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- ===== 狀態列（右下角，Obsidian 風格） ===== -->
+        <Grid Grid.Row="2" Grid.Column="1" Padding="12,2" MinHeight="24"
+              BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+        </Grid>
+
+        <!-- ===== 主要區域：左 資料夾樹 | 右 編輯器 / PowerShell ===== -->
+        <Grid x:Name="MainGrid" Grid.Row="1" Grid.Column="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="TreeColumn" Width="260" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 資料夾樹 -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- 檔案總管動作（只有圖示） -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" Padding="0,6,0,2">
+                    <Button x:Name="NewFileButton" Style="{StaticResource IconButtonStyle}" Click="OnNewFileClick" IsEnabled="False"
+                            ToolTipService.ToolTip="新增檔案" AutomationProperties.Name="新增檔案">
+                        <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE176;" />
+                    </Button>
+                    <Button x:Name="NewFolderButton" Style="{StaticResource IconButtonStyle}" Click="OnNewFolderClick" IsEnabled="False"
+                            ToolTipService.ToolTip="新增資料夾" AutomationProperties.Name="新增資料夾">
+                        <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE0DE;" />
+                    </Button>
+                    <Button x:Name="RefreshButton" Style="{StaticResource IconButtonStyle}" Click="OnRefreshClick" IsEnabled="False"
+                            ToolTipService.ToolTip="重新整理 (F5)" AutomationProperties.Name="重新整理">
+                        <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE149;" />
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="F5" />
+                        </Button.KeyboardAccelerators>
+                    </Button>
+                    <Button x:Name="CollapseAllButton" Style="{StaticResource IconButtonStyle}" Click="OnCollapseAllClick" IsEnabled="False"
+                            ToolTipService.ToolTip="全部摺疊" AutomationProperties.Name="全部摺疊">
+                        <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE228;" />
+                    </Button>
+                </StackPanel>
+                <TextBlock x:Name="FolderTitle" Grid.Row="1" FontWeight="SemiBold" FontSize="13"
+                           Margin="14,4,12,4" TextTrimming="CharacterEllipsis" />
+                <TreeView x:Name="FolderTree" Grid.Row="2" SelectionMode="Single" Background="Transparent"
+                          Expanding="OnTreeExpanding" ItemInvoked="OnTreeItemInvoked"
+                          ContextRequested="OnTreeContextRequested"
+                          CanDragItems="True" CanReorderItems="False" AllowDrop="True"
+                          DragItemsStarting="OnTreeDragItemsStarting" DragItemsCompleted="OnTreeDragItemsCompleted" />
+                <!-- 就地重新命名的輸入框放在這裡（蓋在樹狀項目上） -->
+                <Canvas x:Name="TreeOverlay" Grid.Row="2" />
+                <StackPanel x:Name="EmptyFolderPanel" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+                            Spacing="12" Padding="16">
+                    <Button HorizontalAlignment="Center" Click="OnOpenFolderClick" Style="{StaticResource AccentButtonStyle}"
+                            Padding="14" CornerRadius="8" ToolTipService.ToolTip="開啟資料夾 (Ctrl+O)" AutomationProperties.Name="開啟資料夾">
+                        <FontIcon Style="{StaticResource IconStyle}" FontSize="28" Glyph="&#xE247;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- 直立分隔條（左右拖曳） -->
+            <local:SplitterBar x:Name="VerticalSplitter" Grid.Column="1" IsVertical="True" Background="Transparent"
+                               PointerPressed="OnSplitterPointerPressed">
+                <Rectangle Width="1" HorizontalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </local:SplitterBar>
+
+            <Grid x:Name="RightGrid" Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="5" />
+                    <RowDefinition x:Name="ShellRow" Height="240" />
+                </Grid.RowDefinitions>
+
+                <!-- Markdown 編輯器 -->
+                <Grid Grid.Row="0" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Padding="12,4,8,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="EditorTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="DirtyMark" Text="●" FontSize="10" VerticalAlignment="Center" Visibility="Collapsed"
+                                       ToolTipService.ToolTip="未儲存" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                        </StackPanel>
+                        <!-- 檢視模式：編輯 | 分割 | 預覽 -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                            <StackPanel.Resources>
+                                <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SubtleFillColorSecondaryBrush" />
+                                <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorTertiaryBrush" />
+                                <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SubtleFillColorSecondaryBrush" />
+                                <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                                <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="AccentTextFillColorPrimaryBrush" />
+                                <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="AccentTextFillColorSecondaryBrush" />
+                            </StackPanel.Resources>
+                            <ToggleButton x:Name="ModeEditButton" Tag="0" Click="OnViewModeClick" Style="{StaticResource IconToggleStyle}"
+                                          ToolTipService.ToolTip="編輯 (Ctrl+1)" AutomationProperties.Name="編輯模式">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE1F9;" />
+                                <ToggleButton.KeyboardAccelerators>
+                                    <KeyboardAccelerator Modifiers="Control" Key="Number1" />
+                                </ToggleButton.KeyboardAccelerators>
+                            </ToggleButton>
+                            <ToggleButton x:Name="ModeSplitButton" Tag="1" Click="OnViewModeClick" Style="{StaticResource IconToggleStyle}"
+                                          ToolTipService.ToolTip="編輯與預覽並排 (Ctrl+2)" AutomationProperties.Name="分割模式">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE09C;" />
+                                <ToggleButton.KeyboardAccelerators>
+                                    <KeyboardAccelerator Modifiers="Control" Key="Number2" />
+                                </ToggleButton.KeyboardAccelerators>
+                            </ToggleButton>
+                            <ToggleButton x:Name="ModePreviewButton" Tag="2" Click="OnViewModeClick" Style="{StaticResource IconToggleStyle}"
+                                          ToolTipService.ToolTip="預覽 (Ctrl+3)" AutomationProperties.Name="預覽模式">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE063;" />
+                                <ToggleButton.KeyboardAccelerators>
+                                    <KeyboardAccelerator Modifiers="Control" Key="Number3" />
+                                </ToggleButton.KeyboardAccelerators>
+                            </ToggleButton>
+                        </StackPanel>
+                    </Grid>
+                    <Grid x:Name="EditorArea" Grid.Row="1" Margin="8,0,8,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="EditorColumn" Width="*" />
+                            <ColumnDefinition x:Name="PreviewSplitterColumn" Width="9" />
+                            <ColumnDefinition x:Name="PreviewColumn" Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="Editor" Grid.Column="0"
+                                 AcceptsReturn="True" TextWrapping="Wrap" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                 IsReadOnly="True" FontFamily="{StaticResource MonoFont}" FontSize="14"
+                                 PlaceholderText="從左側資料夾樹點選一個 Markdown 檔案開始編輯…"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 TextChanged="OnEditorTextChanged" Loaded="OnEditorLoaded" />
+                        <!-- 編輯器 / 預覽 分隔條（左右拖曳） -->
+                        <local:SplitterBar x:Name="PreviewSplitter" Grid.Column="1" IsVertical="True" Background="Transparent"
+                                           PointerPressed="OnSplitterPointerPressed">
+                            <Rectangle Width="1" HorizontalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        </local:SplitterBar>
+                        <Border x:Name="PreviewHost" Grid.Column="2" CornerRadius="4" BorderThickness="1"
+                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                            <Grid>
+                                <WebView2 x:Name="Preview" />
+                                <TextBlock x:Name="PreviewMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- 水平分隔條（上下拖曳） -->
+                <local:SplitterBar x:Name="HorizontalSplitter" Grid.Row="1" IsVertical="False" Background="Transparent"
+                                   PointerPressed="OnSplitterPointerPressed">
+                    <Rectangle Height="1" VerticalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                </local:SplitterBar>
+
+                <!-- PowerShell -->
+                <Grid Grid.Row="2" Background="{ThemeResource LayerFillColorDefaultBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Padding="12,4,6,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE185;" FontSize="14"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="ShellTitle" Text="PowerShell" FontWeight="SemiBold" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                            <Button Click="OnShellClearClick" Style="{StaticResource IconButtonStyle}"
+                                    ToolTipService.ToolTip="清除畫面" AutomationProperties.Name="清除畫面">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE28F;" />
+                            </Button>
+                            <Button Click="OnShellRestartClick" Style="{StaticResource IconButtonStyle}"
+                                    ToolTipService.ToolTip="重新啟動 PowerShell（結束執行中的程式）" AutomationProperties.Name="重新啟動 PowerShell">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE14C;" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                    <Border Grid.Row="1" Margin="8,0,8,8" CornerRadius="4" BorderThickness="1"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                        <Grid>
+                            <WebView2 x:Name="TerminalView" />
+                            <TextBlock x:Name="TerminalMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,22 @@
+# Visual Studio / MSBuild
+.vs/
+x64/
+ARM64/
+Win32/
+Debug/
+Release/
+bin/
+obj/
+Generated Files/
+packages/
+*.user
+*.aps
+*.ipch
+*.pdb
+*.ilk
+*.obj
+*.log
+*.tlog
+
+# Obsidian (per-machine UI state)
+.obsidian/workspace*.json

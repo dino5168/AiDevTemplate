@@ -1,0 +1,103 @@
+# Markdown Shell
+
+C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/Images/Design.png`：
+
+| 區域 | 內容 |
+|---|---|
+| 左 | 資料夾樹（延遲載入子資料夾；右鍵選單、拖曳搬移、自動偵測檔案變更） |
+| 右上 | Markdown 編輯器（開啟 / 編輯 / 儲存，保留原檔編碼與換行）＋ 即時預覽（編輯 / 分割 / 預覽三種模式） |
+| 右下 | 完整終端機（ConPTY + xterm.js 執行 PowerShell；ANSI 色彩、vim 等互動程式、PSReadLine） |
+
+所有分隔線（樹｜右側、編輯器｜預覽、上｜下）都可以拖曳調整大小。啟動時視窗最大化；隱藏原生標題列，改用自訂標題列（`AppTitleBar` 為拖曳區）。
+
+## UI 風格（仿 Obsidian）
+
+- 最左側 Ribbon：開啟資料夾（Ctrl+O）、儲存（Ctrl+S）；檔案總管上方：新增檔案、新增資料夾、重新整理（F5）、全部摺疊；編輯器右上：編輯／分割／預覽；底部狀態列顯示訊息。
+- 按鈕只放圖示，說明與快捷鍵放在 ToolTip。資料夾樹不顯示檔案圖示。
+- 圖示庫：[Lucide](https://lucide.dev)（Obsidian 使用的同一套，ISC 授權），字型 `Assets/Fonts/lucide.ttf`（lucide-static 0.460.0），建置後複製到 exe 旁的 `Assets\`。
+  - XAML：`<FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE247;" />`；C++：`MakeIcon(L"\uE247")`。
+  - 字碼查詢：`npm pack lucide-static@0.460.0` 後看 `font/lucide.css`（`.icon-<名稱>:before`）。換版本時字碼可能變動，要一起更新。
+
+## Markdown 預覽
+
+- WebView2 載入 `Preview/index.html`，以 markdown-it 轉換；函式庫全部打包在 `Preview/lib`，**不需網路**。
+- 支援：GitHub 風格（跟隨系統深淺色）、表格、核取方塊、程式碼語法上色（highlight.js）、Mermaid、KaTeX 數學（`$...$`、`...`）。
+- 圖片相對路徑以檔案所在資料夾為基準；支援 Obsidian `![[圖.png]]` / `![[圖.png|300]]`（依序找：檔案資料夾 → 開啟的資料夾 → 兩者的子資料夾）。
+- 點連結：網址交給系統瀏覽器；`.md` 等文字檔在編輯器開啟；其他檔案用系統預設程式開啟。
+- 輸入停 300ms 後更新；分割模式下預覽依編輯器捲動比例同步。
+- 本機檔案經由 `https://files.example/C:/...`（`WebResourceRequested`）提供，只允許開啟的資料夾或目前檔案資料夾底下的檔案。
+- WebView2 使用者資料：`%LOCALAPPDATA%\MarkdownShell\WebView2`。
+
+## 檔案管理
+
+- 新增檔案／資料夾直接建立「未命名.md」／「新資料夾」並在樹上就地改名（Enter 確認、Esc 保留預設名稱；檔案沒打副檔名時補 `.md`）；重新命名（F2）也是就地編輯。
+- 右鍵選單：新增檔案、新增資料夾、重新命名（F2）、刪除（Delete，送到資源回收筒並先確認）、在檔案總管中顯示、複製路徑、在終端機開啟。在空白處按右鍵 = 對根資料夾操作。
+- 拖曳項目到資料夾即可搬移（放在檔案上 = 移到該檔案所在的資料夾，放在空白處 = 移到根資料夾）。
+- 重新命名或搬移開啟中的檔案（或它所在的資料夾）時，編輯器會跟著更新路徑；刪除時則關閉編輯器。
+- 以 `ReadDirectoryChangesW` 監看開啟的資料夾：外部新增／刪除／改名時樹自動更新；目前檔案被外部修改時，沒有未存檔變更就自動重新載入，有的話詢問要重新載入還是保留目前版本。
+- 不顯示的項目：`.` 開頭的項目（.git、.vs…）、`node_modules`、`bin`、`obj`、Hidden／System 屬性的項目。
+
+## 終端機
+
+- 後端：`PseudoTerminal` 以 ConPTY（`CreatePseudoConsole`）啟動 `pwsh.exe`（找不到時用 `powershell.exe`），收送 UTF-8 VT 文字流。
+- 前端：WebView2 載入 `Terminal/index.html`，以 xterm.js 6 顯示（附 fit、web-links、unicode11 外掛）；函式庫打包在 `Terminal/lib`，**不需網路**。
+- 支援 16／256／True Color、替代畫面（vim、less、edit）、PSReadLine（Tab 補全、歷史、語法上色）、中文輸入法與寬字元、可點擊網址（交給系統瀏覽器）。
+- 頁面量好行列數後才啟動 shell；面板大小改變時同步 `ResizePseudoConsole`。
+- shell 結束（例如輸入 `exit`）後按 Enter 重新啟動；標題列有「清除畫面」與「重新啟動」按鈕。
+- 「在終端機開啟」與開啟新資料夾時，直接送出 `Set-Location -LiteralPath '...'`。
+- 環境變數有 `NO_COLOR` 時，PowerShell 會拿掉輸出顏色（這是 PowerShell 的行為）。
+- 外觀設定（`settings.ini`，程式關閉時會寫回，請在程式關閉時編輯）：
+
+| 鍵 | 預設 | 說明 |
+|---|---|---|
+| `terminalFontFamily` | `'Cascadia Mono', Consolas, 'Microsoft JhengHei UI', monospace` | CSS font-family（要顯示 Nerd Font 圖示就改成已安裝的 Nerd Font） |
+| `terminalFontSize` | `13` | 6～48 |
+| `terminalTheme` | `auto` | `auto`（跟隨系統）／`dark`（Campbell）／`light`（One Half Light，自動提高對比） |
+| `terminalColors` | （空） | 覆寫個別顏色，例：`background=#1e1e2e; foreground=#cdd6f4; red=#f38ba8`。可用鍵：background、foreground、cursor、cursorAccent、selectionBackground、black、red、green、yellow、blue、magenta、cyan、white 與 bright 開頭的版本（brightRed…） |
+
+## 建置與執行
+
+需求：Visual Studio 2026（含「WinUI 應用程式開發」/ Windows App SDK C++ 元件）、Windows SDK 10.0.26100。
+
+```powershell
+cd 8-Project
+nuget restore MarkdownShell\packages.config -PackagesDirectory packages
+& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" MarkdownShell.sln /p:Configuration=Release /p:Platform=x64
+.\x64\Release\MarkdownShell\MarkdownShell.exe
+```
+
+或直接用 Visual Studio 開啟 `MarkdownShell.sln`，按 F5。
+程式為免安裝（unpackaged）並自帶 Windows App SDK 執行階段，不需要 MSIX 安裝。
+
+## 快捷鍵
+
+| 按鍵 | 功能 |
+|---|---|
+| Ctrl+O | 開啟資料夾 |
+| F5 | 重新整理資料夾樹 |
+| F2 / Delete（焦點在樹上） | 重新命名 / 刪除選取的項目 |
+| Ctrl+S | 儲存目前檔案（焦點在預覽也有效） |
+| Ctrl+1 / 2 / 3 | 編輯 / 分割 / 預覽 模式 |
+| 終端機 Ctrl+C | 有選取時複製，否則中斷（^C） |
+| 終端機 Ctrl+V / Ctrl+Shift+V / Shift+Insert | 貼上 |
+| 終端機 右鍵 | 有選取時複製，否則貼上 |
+
+焦點在終端機時，Ctrl+1/2/3 仍可切換模式；Ctrl+S 則交給 shell（PSReadLine 的往後搜尋），不會存檔。
+
+## 檔案說明
+
+| 檔案 | 說明 |
+|---|---|
+| `MainWindow.xaml(.h/.cpp)` | 主畫面版面與所有互動邏輯 |
+| `SplitterBar.*` | 可拖曳分隔條（設定游標外觀） |
+| `PseudoTerminal.*` | ConPTY：啟動 PowerShell、讀取／寫入執行緒、UTF-8 斷字處理、調整大小 |
+| `TextFile.*` | 文字檔讀寫（UTF-8 / BOM / UTF-16 / 系統字碼頁，CRLF / LF） |
+| `FolderWatcher.*` | 背景執行緒以 ReadDirectoryChangesW 監看資料夾變更 |
+| `Settings.*` | 記住上次資料夾、面板大小、預覽模式與比例、終端機外觀：`%LOCALAPPDATA%\MarkdownShell\settings.ini` |
+| `Terminal/` | 終端機頁（`index.html`、`terminal.js`、`terminal.css`）與 xterm.js `lib/`；建置時複製到 exe 旁 |
+| `Preview/` | 預覽頁（`index.html`、`preview.js`、`preview.css`）與打包的函式庫 `lib/`（授權見 `lib/LICENSES`）；建置時複製到 exe 旁 |
+
+## 已知限制（之後可擴充）
+
+- 終端機只有一個工作階段（沒有分頁）。
+- 捲動同步是依捲動比例，長圖片或圖表多時位置只會大致對齊。

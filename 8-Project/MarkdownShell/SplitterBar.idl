@@ -1,0 +1,11 @@
+namespace MarkdownShell
+{
+    // Draggable splitter: only sets the resize cursor; drag logic lives in MainWindow.
+    [default_interface]
+    runtimeclass SplitterBar : Microsoft.UI.Xaml.Controls.Grid
+    {
+        SplitterBar();
+        // True = vertical bar (drag left/right); False = horizontal bar (drag up/down)
+        Boolean IsVertical;
+    }
+}
