@@ -115,6 +115,7 @@
     <ClInclude Include="Core\PathUtil.h" />
     <ClInclude Include="Core\FileUrl.h" />
     <ClInclude Include="Core\Embeds.h" />
+    <ClInclude Include="Core\BinaryFile.h" />
     <ClInclude Include="Core\TextFile.h" />
     <ClInclude Include="Core\AgentEvent.h" />
     <ClInclude Include="Core\AgentState.h" />
@@ -134,6 +135,7 @@
     <ClInclude Include="Features\Terminal\Terminal.h" />
     <ClInclude Include="Features\Layout\Layout.h" />
     <ClInclude Include="Features\Tabs\Tabs.h" />
+    <ClInclude Include="Features\ImageViewer\ImageViewer.h" />
     <ClInclude Include="Features\SettingsPage\SettingsPage.h" />
     <ClInclude Include="Features\Agent\Agent.h" />
   </ItemGroup>
@@ -161,6 +163,7 @@
     <ClCompile Include="Core\PathUtil.cpp" />
     <ClCompile Include="Core\FileUrl.cpp" />
     <ClCompile Include="Core\Embeds.cpp" />
+    <ClCompile Include="Core\BinaryFile.cpp" />
     <ClCompile Include="Core\TextFile.cpp" />
     <ClCompile Include="Core\AgentEvent.cpp" />
     <ClCompile Include="Core\AgentState.cpp" />
@@ -184,6 +187,7 @@
     <ClCompile Include="Features\Terminal\Terminal.cpp" />
     <ClCompile Include="Features\Layout\Layout.cpp" />
     <ClCompile Include="Features\Tabs\Tabs.cpp" />
+    <ClCompile Include="Features\ImageViewer\ImageViewer.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPage.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPageItems.cpp" />
     <ClCompile Include="Features\Agent\Agent.cpp" />

@@ -37,13 +37,15 @@ namespace winrt::MarkdownShell::implementation
 
         m_tabs = Features::Tabs::Create({
             .tabView = ContentTabs(), .backButton = BackButton(), .forwardButton = ForwardButton(),
-            .documentPanel = EditorArea(), .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
+            .documentPanel = EditorArea(), .imagePanel = ImageArea(), .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
             .documentHeader = DocumentHeader(), .modeButtons = ModeButtons(), .pageTitle = PageTitle(),
             .closeTabButton = NewTabCloseButton(), .acceleratorHost = RootGrid() }, {
             .activated = [this](int id, bool isSettings) { if (!isSettings) m_editor->SwitchTo(id); },
             .closeRequested = [this](int id, bool isSettings) { CloseTab(id, isSettings); },
             .back = [this] { m_editor->GoBack(); },
             .forward = [this] { m_editor->GoForward(); } });
+
+        m_imageViewer = Features::ImageViewer::Create({ ImageScroller(), ImageView(), ImageInfo(), ImageMessage() }, { .status = status });
 
         m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
@@ -60,7 +62,13 @@ namespace winrt::MarkdownShell::implementation
                 Title(title);
                 AppTitleText().Text(title);
             },
-            .documentChanged = [this](bool resetScroll) { m_preview->Update(resetScroll); },
+            .documentChanged = [this](bool resetScroll)
+            {
+                // 圖片交給圖片檢視；resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
+                if (m_editor->IsImage()) m_imageViewer->Show(m_editor->CurrentFile(), !resetScroll);
+                else m_imageViewer->Clear();
+                m_preview->Update(resetScroll);
+            },
             .textEdited = [this] { m_preview->Schedule(); },
             .scrolled = [this] { m_preview->SyncScroll(); },
             .infoChanged = [this](int id, fs::path const& file, bool dirty) { m_tabs->SetDocumentInfo(id, file, dirty); },

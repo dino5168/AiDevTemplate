@@ -111,7 +111,7 @@ namespace Features
             menu.Items().Append(item);
         };
 
-        if (!isRoot && !info->isDirectory && Core::IsEditableText(target))
+        if (!isRoot && !info->isDirectory && Core::IsOpenable(target))
         {
             add(L"在新分頁開啟", L"\uE141", [target](FileTree& self) { self.m_hooks.openFile(target, true); }, L"Ctrl+點選");
             menu.Items().Append(MenuFlyoutSeparator());
@@ -188,7 +188,7 @@ namespace Features
         if (!info) return;
 
         if (info->isDirectory) node.IsExpanded(!node.IsExpanded());
-        else if (Core::IsEditableText(info->path))
+        else if (Core::IsOpenable(info->path))
         {
             auto ctrl = winrt::Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(winrt::Windows::System::VirtualKey::Control);
             bool ctrlDown = (static_cast<uint32_t>(ctrl) & static_cast<uint32_t>(winrt::Windows::UI::Core::CoreVirtualKeyStates::Down)) != 0;

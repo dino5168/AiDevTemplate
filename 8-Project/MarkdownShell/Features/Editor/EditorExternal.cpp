@@ -32,6 +32,11 @@ namespace Features
             {
                 m_fileMissing = true;
                 m_fileTime.reset();
+                if (IsImage())
+                {
+                    m_hooks.status(L"「" + name + L"」已被外部刪除或移走");
+                    co_return;
+                }
                 m_savedText.clear();
                 SetDirty(m_views.editor.Text() != m_savedText);
                 m_hooks.status(L"「" + name + L"」已被外部刪除或移走，儲存即可重新建立");
@@ -41,6 +46,14 @@ namespace Features
 
         auto time = Core::WriteTime(path);
         if (!m_fileMissing && time == m_fileTime) co_return;
+
+        if (IsImage())   // 圖片沒有未儲存的內容，直接重新顯示
+        {
+            m_fileTime = time;
+            m_fileMissing = false;
+            m_hooks.documentChanged(false);
+            co_return;
+        }
 
         auto result = Core::TextFile::Load(path);
         if (!result.ok) co_return;   // 可能正在寫入，下一次通知再檢查

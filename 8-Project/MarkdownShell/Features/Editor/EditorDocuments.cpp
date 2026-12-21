@@ -84,10 +84,10 @@ namespace Features
 
         auto editor = m_views.editor;
         editor.Text(s.text);
-        bool hasFile = !m_currentFile.empty();
-        editor.IsReadOnly(!hasFile);
-        m_views.saveButton.IsEnabled(hasFile);
-        m_views.title.Text(hasFile ? m_currentFile.filename().wstring() : L"");
+        bool editable = !m_currentFile.empty() && !IsImage();
+        editor.IsReadOnly(!editable);
+        m_views.saveButton.IsEnabled(editable);
+        m_views.title.Text(m_currentFile.empty() ? L"" : m_currentFile.filename().wstring());
         m_dirty = !s.dirty;   // 強制 SetDirty 更新標記與標題
         SetDirty(s.dirty);
         editor.SelectionStart(std::min(s.caret, static_cast<int>(editor.Text().size())));

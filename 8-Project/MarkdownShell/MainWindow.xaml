@@ -240,6 +240,21 @@
                     </StackPanel>
                     <!-- 設定分頁（內容由 Features/SettingsPage 建立） -->
                     <Grid x:Name="SettingsHost" Grid.Row="2" Visibility="Collapsed" />
+                    <!-- 圖片分頁（Features/ImageViewer）：Ctrl+滾輪縮放、雙擊切換符合視窗／100% -->
+                    <Grid x:Name="ImageArea" Grid.Row="2" Margin="8,0,8,8" Visibility="Collapsed" CornerRadius="4" BorderThickness="1"
+                          BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+                        <ScrollViewer x:Name="ImageScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollMode="Enabled" VerticalScrollMode="Enabled">
+                            <Image x:Name="ImageView" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="ImageMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" CornerRadius="4"
+                                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" IsHitTestVisible="False">
+                            <TextBlock x:Name="ImageInfo" Padding="8,2" FontSize="12" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                     <Grid x:Name="EditorArea" Grid.Row="2" Margin="8,0,8,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="EditorColumn" Width="*" />

@@ -1,7 +1,7 @@
 #pragma once
-// 職責：Content 區的分頁（Obsidian 風格）：分頁列（TabView）、← →、依分頁種類切換內容面板（檔案／新分頁／設定）、分頁快捷鍵。
+// 職責：Content 區的分頁（Obsidian 風格）：分頁列（TabView）、← →、依分頁種類切換內容面板（文字檔／圖片／新分頁／設定）、分頁快捷鍵。
 //       只管分頁與 UI；文件內容由 Editor 管理，彼此透過 App 接線。
-// 依賴：Ui/XamlHelpers
+// 依賴：Core/PathUtil、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
 #include <filesystem>
@@ -21,6 +21,7 @@ namespace Features
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase backButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase forwardButton{ nullptr };
             winrt::Microsoft::UI::Xaml::UIElement documentPanel{ nullptr };   // 編輯器＋預覽
+            winrt::Microsoft::UI::Xaml::UIElement imagePanel{ nullptr };      // 圖片檢視
             winrt::Microsoft::UI::Xaml::UIElement newTabPanel{ nullptr };     // 空白分頁的捷徑
             winrt::Microsoft::UI::Xaml::UIElement settingsPanel{ nullptr };
             winrt::Microsoft::UI::Xaml::UIElement documentHeader{ nullptr };  // 檔名與未儲存標記

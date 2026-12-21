@@ -1,5 +1,5 @@
 #pragma once
-// 職責：編輯中的文件（每個分頁一份，共用一個 TextBox）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
+// 職責：編輯中的文件（每個分頁一份，共用一個 TextBox；圖片也是一份文件，但沒有文字、不能編輯，畫面由 App 交給圖片檢視）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
 //       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測。
 // 依賴：Core/TextFile、Core/PathUtil、Core/Text、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
@@ -50,6 +50,7 @@ namespace Features
 
         std::filesystem::path const& CurrentFile() const { return m_currentFile; }
         bool IsDirty() const { return m_dirty; }
+        bool IsImage() const;                        // 目前文件是圖片
         std::wstring Text() const;
         std::optional<double> ScrollRatio() const;   // 0～1；還沒有捲軸時回傳 nullopt
 

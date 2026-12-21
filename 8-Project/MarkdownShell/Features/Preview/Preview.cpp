@@ -209,13 +209,13 @@ namespace Features
     {
         if (url.empty()) return;
 
-        // 指向本機檔案的連結：文字檔在編輯器開啟，其他檔案交給系統預設程式
+        // 指向本機檔案的連結：文字檔與圖片在分頁開啟，其他檔案交給系統預設程式
         if (auto file = Core::UrlToFile(url))
         {
             std::error_code ec;
             if (!fs::exists(*file, ec)) m_hooks.status(L"找不到連結的檔案：" + file->wstring());
             else if (fs::is_directory(*file, ec)) m_hooks.status(L"連結指向資料夾：" + file->wstring());
-            else if (Core::IsEditableText(*file)) m_hooks.openFile(*file);
+            else if (Core::IsOpenable(*file)) m_hooks.openFile(*file);
             else Platform::OpenWithDefaultApp(*file);
             return;
         }

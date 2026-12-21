@@ -66,7 +66,19 @@ namespace Features
         int id = m_activeId;
         if (!co_await ConfirmDiscardAsync() || id != m_activeId) co_return;
 
-        auto result = Core::TextFile::Load(path);
+        // 圖片不讀文字，內容由圖片檢視（App 接線）載入；這裡只當成一份不能編輯的文件
+        bool image = Core::IsImage(path);
+        Core::TextFile::LoadResult result;
+        if (image)
+        {
+            std::error_code ec;
+            result.ok = fs::is_regular_file(path, ec);
+            if (!result.ok) result.error = L"找不到檔案";
+        }
+        else
+        {
+            result = Core::TextFile::Load(path);
+        }
         if (!result.ok)
         {
             m_hooks.status(L"無法開啟 " + path.filename().wstring() + L"：" + result.error);
@@ -97,8 +109,9 @@ namespace Features
         m_format = result.format;
         m_fileTime = Core::WriteTime(path);
         m_fileMissing = false;
-        m_views.editor.IsReadOnly(false);
-        m_views.saveButton.IsEnabled(true);
+        bool image = Core::IsImage(path);
+        m_views.editor.IsReadOnly(image);
+        m_views.saveButton.IsEnabled(!image);
         m_views.title.Text(path.filename().wstring());
         m_dirty = true;   // 強制 SetDirty 更新標記與標題
         SetDirty(false);
@@ -132,7 +145,7 @@ namespace Features
 
     bool Editor::Save()
     {
-        if (m_currentFile.empty()) return false;
+        if (m_currentFile.empty() || IsImage()) return false;
         auto text = m_views.editor.Text();
         std::wstring error;
         if (!Core::TextFile::Save(m_currentFile, text, m_format, error))
@@ -162,6 +175,11 @@ namespace Features
         m_dirty = true;
         SetDirty(false);
         m_hooks.documentChanged(true);
+    }
+
+    bool Editor::IsImage() const
+    {
+        return Core::IsImage(m_currentFile);
     }
 
     std::wstring Editor::Text() const

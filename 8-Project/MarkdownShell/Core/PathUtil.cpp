@@ -43,6 +43,19 @@ namespace Core
         return exts.contains(ext);
     }
 
+    bool IsImage(fs::path const& p)
+    {
+        // WIC 內建可解碼的格式（BitmapImage 使用）；SVG 是文字，不在此列
+        static const std::set<std::wstring> exts = {
+            L".png", L".jpg", L".jpeg", L".jfif", L".gif", L".bmp", L".webp", L".ico", L".tif", L".tiff" };
+        return exts.contains(Lower(p.extension().wstring()));
+    }
+
+    bool IsOpenable(fs::path const& p)
+    {
+        return IsEditableText(p) || IsImage(p);
+    }
+
     bool IsHiddenName(std::wstring const& name)
     {
         static const std::set<std::wstring> names = { L"node_modules", L"bin", L"obj" };

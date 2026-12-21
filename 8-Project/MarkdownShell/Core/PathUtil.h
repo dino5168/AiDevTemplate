@@ -1,5 +1,5 @@
 #pragma once
-// 職責：路徑比較、樹狀檢視要隱藏的項目、檔名驗證、可編輯的檔案類型。
+// 職責：路徑比較、樹狀檢視要隱藏的項目、檔名驗證、可開啟的檔案類型（文字／圖片）。
 // 依賴：Core/Text
 
 #include <filesystem>
@@ -14,6 +14,8 @@ namespace Core
 
     bool IsMarkdown(std::filesystem::path const& p);
     bool IsEditableText(std::filesystem::path const& p);   // 可在編輯器開啟的文字檔
+    bool IsImage(std::filesystem::path const& p);          // 可在圖片檢視開啟（png、jpg、gif、bmp、webp…）
+    bool IsOpenable(std::filesystem::path const& p);       // 可在分頁開啟：文字檔或圖片
 
     // 樹狀檢視不顯示的項目：. 開頭（.git、.vs…）、node_modules、bin、obj，以及有隱藏／系統屬性的項目
     bool IsHiddenName(std::wstring const& name);

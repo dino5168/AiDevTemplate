@@ -163,7 +163,7 @@ namespace Features
     {
         std::error_code ec;
         if (fs::is_directory(path, ec)) ExpandFolder(path);
-        else if (Core::IsEditableText(path)) m_hooks.openFile(path, false);
+        else if (Core::IsOpenable(path)) m_hooks.openFile(path, false);
     }
 
     // 回傳錯誤訊息，空字串代表成功（result 為新路徑）

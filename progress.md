@@ -10,6 +10,7 @@
 - [x] 5-C++程式設計管理（2026-12-21）→ `History/2026-12-21-C++程式設計管理.md`
 - [x] 6-系統目標V1：Claude Code 監控（2026-12-21）→ `History/2026-12-21-系統目標V1.md`
 - [x] 3-UI/1-Ui調整：分頁＋設定分頁（2026-12-21）→ `History/2026-12-21-Ui調整-分頁與設定.md`
+- [x] 2-Tasks/2-功能新增顯示Png：圖片分頁（2026-12-21）→ `History/2026-12-21-圖片檢視.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
@@ -17,6 +18,7 @@
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
 - 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動。
 - UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
+- 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
 - 設定分頁（齒輪／Ctrl+,，不是彈出視窗）：一般（深淺色、啟動行為）、編輯器、終端機、Claude Code；改了立即套用並存檔。
 - Claude Code 監控：終端機裡的 `claude` 透過 hooks／statusLine → `AgentBridge.exe` → named pipe 回報；狀態列左側顯示 就緒／執行中／需要你／已完成與 5h／7d 額度；不在前景時閃工作列＋Windows 通知。不修改 `~/.claude/settings.json`（用 `--settings`）。
@@ -24,6 +26,6 @@
 - 設定檔：`%LOCALAPPDATA%\MarkdownShell\settings.ini`（視窗配置、分頁、設定分頁的所有偏好）
 
 ## 下一步
-- 使用者關閉執行中的 MarkdownShell、重新建置，看分頁與設定分頁的畫面，提出調整（本輪測試版建置在 scratchpad，專案的 x64\Debug exe 尚未更新）。
+- 使用者實際操作圖片分頁、分頁與設定分頁，提出調整（專案 x64\Debug exe 已重新建置為最新版，圖片功能尚未提交）。
 - 使用者實際在 App 終端機使用 claude，確認：權限詢問時「需要你」、Windows 通知與點通知回到 App、statusLine 額度顯示。
 - 之後：`3-UI/` 下一個調整或 `1-Plan/7-*.md`（候選項目見 `Backlog.md`，含 Agent V2）。

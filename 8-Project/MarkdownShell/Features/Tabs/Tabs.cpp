@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Features/Tabs/Tabs.h"
+#include "Core/PathUtil.h"
 #include "Ui/XamlHelpers.h"
 
 using namespace winrt;
@@ -160,11 +161,11 @@ namespace Features
     {
         auto tab = Find(id);
         if (!tab || tab->isSettings) return;
-        bool emptyChanged = tab->file.empty() != file.empty();
+        bool kindChanged = tab->file.empty() != file.empty() || Core::IsImage(tab->file) != Core::IsImage(file);
         tab->file = file;
         tab->dirty = dirty;
         UpdateHeader(*tab);
-        if (emptyChanged && id == m_activeId) UpdatePanels();
+        if (kindChanged && id == m_activeId) UpdatePanels();
     }
 
     void Tabs::SetHistory(bool canBack, bool canForward)
@@ -232,14 +233,16 @@ namespace Features
         if (!tab) return;
         bool settings = tab->isSettings;
         bool document = !settings && !tab->file.empty();
+        bool image = document && Core::IsImage(tab->file);
         bool newTab = !settings && tab->file.empty();
         auto show = [](UIElement const& element, bool visible) { element.Visibility(visible ? Visibility::Visible : Visibility::Collapsed); };
 
-        show(m_views.documentPanel, document);
+        show(m_views.documentPanel, document && !image);
+        show(m_views.imagePanel, image);
         show(m_views.newTabPanel, newTab);
         show(m_views.settingsPanel, settings);
         show(m_views.documentHeader, document);
-        show(m_views.modeButtons, document);
+        show(m_views.modeButtons, document && !image);
         show(m_views.pageTitle, !document);
         m_views.pageTitle.Text(settings ? L"設定" : L"新分頁");
         m_views.backButton.IsEnabled(!settings && m_canBack);

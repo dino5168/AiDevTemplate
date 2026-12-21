@@ -212,13 +212,14 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `FileTree/FileTree.*` | 資料夾樹：開啟資料夾、延遲展開、依磁碟同步、監看變更 |
 | `FileTree/FileTreeEdit.cpp` | 新增、就地重新命名、刪除到資源回收筒、搬移 |
 | `FileTree/FileTreeMenu.cpp` | 點選開檔、全部收合、右鍵選單、F2／Delete、拖曳搬移 |
-| `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀 |
+| `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀（圖片也是一份文件，唯讀、沒有文字） |
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入 |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
-| `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（檔案／新分頁／設定）、分頁快捷鍵 |
+| `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／新分頁／設定）、分頁快捷鍵 |
+| `ImageViewer/ImageViewer.*` | 圖片分頁：背景讀檔、符合視窗／100%、Ctrl+滾輪縮放、尺寸與縮放資訊 |
 | `SettingsPage/SettingsPage.*` | 設定分頁的版面與控制項（左側分類、右側設定列），變更透過 Hook 通知 |
 | `SettingsPage/SettingsPageItems.cpp` | 各分類的設定項目（一般、編輯器、終端機、Claude Code） |
 | `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
@@ -245,7 +246,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | 檔案 | 職責 |
 |---|---|
 | `Core/Text.*` | 大小寫、去空白、換行正規化 |
-| `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可編輯的副檔名 |
+| `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可開啟的副檔名（`IsEditableText`／`IsImage`／`IsOpenable`） |
+| `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔） |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |
