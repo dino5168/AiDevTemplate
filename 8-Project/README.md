@@ -15,7 +15,7 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 - 最左側 Ribbon：開啟資料夾（Ctrl+O）、儲存（Ctrl+S）；檔案總管上方：新增檔案、新增資料夾、重新整理（F5）、全部摺疊；編輯器右上：編輯／分割／預覽；底部狀態列顯示訊息。
 - 按鈕只放圖示，說明與快捷鍵放在 ToolTip。資料夾樹不顯示檔案圖示。
 - 圖示庫：[Lucide](https://lucide.dev)（Obsidian 使用的同一套，ISC 授權），字型 `Assets/Fonts/lucide.ttf`（lucide-static 0.460.0），建置後複製到 exe 旁的 `Assets\`。
-  - XAML：`<FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE247;" />`；C++：`MakeIcon(L"\uE247")`。
+  - XAML：`<FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE247;" />`；C++：`Ui::MakeIcon(L"\uE247")`。
   - 字碼查詢：`npm pack lucide-static@0.460.0` 後看 `font/lucide.css`（`.icon-<名稱>:before`）。換版本時字碼可能變動，要一起更新。
 
 ## Markdown 預覽
@@ -39,7 +39,7 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 
 ## 終端機
 
-- 後端：`PseudoTerminal` 以 ConPTY（`CreatePseudoConsole`）啟動 `pwsh.exe`（找不到時用 `powershell.exe`），收送 UTF-8 VT 文字流。
+- 後端：`Platform::PseudoTerminal` 以 ConPTY（`CreatePseudoConsole`）啟動 `pwsh.exe`（找不到時用 `powershell.exe`），收送 UTF-8 VT 文字流。
 - 前端：WebView2 載入 `Terminal/index.html`，以 xterm.js 6 顯示（附 fit、web-links、unicode11 外掛）；函式庫打包在 `Terminal/lib`，**不需網路**。
 - 支援 16／256／True Color、替代畫面（vim、less、edit）、PSReadLine（Tab 補全、歷史、語法上色）、中文輸入法與寬字元、可點擊網址（交給系統瀏覽器）。
 - 頁面量好行列數後才啟動 shell；面板大小改變時同步 `ResizePseudoConsole`。
@@ -54,6 +54,10 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 | `terminalFontSize` | `13` | 6～48 |
 | `terminalTheme` | `auto` | `auto`（跟隨系統）／`dark`（Campbell）／`light`（One Half Light，自動提高對比） |
 | `terminalColors` | （空） | 覆寫個別顏色，例：`background=#1e1e2e; foreground=#cdd6f4; red=#f38ba8`。可用鍵：background、foreground、cursor、cursorAccent、selectionBackground、black、red、green、yellow、blue、magenta、cyan、white 與 bright 開頭的版本（brightRed…） |
+
+## 原始碼結構
+
+分層（Core → Platform → Ui → Features → App）、模組地圖與 C++ 寫作規範見根目錄的 [`CPlusPlus.md`](../CPlusPlus.md)。建置前會自動執行 `tools/Check-CppRules.ps1` 檢查分層與檔案大小。
 
 ## 建置與執行
 

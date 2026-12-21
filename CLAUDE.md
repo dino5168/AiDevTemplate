@@ -13,6 +13,7 @@ WinUI 3 (C++/WinRT) 桌面程式：左資料夾樹｜右上 Markdown 編輯器�
 ## 路徑
 - 原始碼：`8-Project/MarkdownShell/`，方案 `8-Project/MarkdownShell.sln`
 - 說明：`8-Project/README.md`
+- **寫或改 C++ 前先讀 `CPlusPlus.md`**（分層規則、Feature 寫法、模組地圖）；建置前會自動跑 `8-Project/tools/Check-CppRules.ps1`，違規就建置失敗。
 
 ## 建置
 ```powershell

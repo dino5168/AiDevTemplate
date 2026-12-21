@@ -19,7 +19,12 @@
 - [ ] 從檔案總管拖檔案進來
 - [ ] 復原（Ctrl+Z）
 
+## 程式碼品質
+- [ ] Core 層加單元測試（例如 vcpkg 的 GoogleTest／Catch2，需先取得使用者同意加入函式庫）
+- [ ] 依規範清理舊模組：`Platform/Settings.cpp` 改用 `Platform/Shell` 的 `LocalAppDataFolder()`；`Core::TextFile::Save` 改回傳 `std::expected`
+
 ## 已知限制
+- 使用者的 PowerShell profile 有 `Set-Location C:\`，所以終端機啟動後會在 `C:\`，不是開啟的資料夾（程式有傳正確的起始資料夾）。
 - 只監看開啟的資料夾；從預覽連結開啟、位於資料夾外的檔案不會偵測外部修改。
 
 ## UI（仿 Obsidian）後續點子

@@ -1,5 +1,5 @@
 #include "pch.h"
-#include "TextFile.h"
+#include "Core/TextFile.h"
 
 #include <fstream>
 #include <iterator>
@@ -24,7 +24,7 @@ namespace
     }
 }
 
-namespace TextFile
+namespace Core::TextFile
 {
     LoadResult Load(std::filesystem::path const& path)
     {

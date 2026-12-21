@@ -73,9 +73,11 @@
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
       <WarningLevel>Level4</WarningLevel>
-      <LanguageStandard Condition="'$(VisualStudioVersion)' &gt;= '18.0'">stdcpp20</LanguageStandard>
+      <LanguageStandard Condition="'$(VisualStudioVersion)' &gt;= '18.0'">stdcpp23</LanguageStandard>
       <LanguageStandard Condition="'$(VisualStudioVersion)' &lt; '18.0'">stdcpp17</LanguageStandard>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
+      <!-- 專案內 include 一律寫根目錄相對路徑，例如 "Core/Text.h"（見 CPlusPlus.md） -->
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <AdditionalDependencies>Shell32.lib;Ole32.lib;Shcore.lib;Shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -109,10 +111,23 @@
     <ClInclude Include="SplitterBar.h">
       <DependentUpon>SplitterBar.idl</DependentUpon>
     </ClInclude>
-    <ClInclude Include="PseudoTerminal.h" />
-    <ClInclude Include="TextFile.h" />
-    <ClInclude Include="Settings.h" />
-    <ClInclude Include="FolderWatcher.h" />
+    <ClInclude Include="Core\Text.h" />
+    <ClInclude Include="Core\PathUtil.h" />
+    <ClInclude Include="Core\FileUrl.h" />
+    <ClInclude Include="Core\Embeds.h" />
+    <ClInclude Include="Core\TextFile.h" />
+    <ClInclude Include="Platform\Shell.h" />
+    <ClInclude Include="Platform\FolderWatcher.h" />
+    <ClInclude Include="Platform\PseudoTerminal.h" />
+    <ClInclude Include="Platform\Settings.h" />
+    <ClInclude Include="Ui\XamlHelpers.h" />
+    <ClInclude Include="Ui\Dialog.h" />
+    <ClInclude Include="Ui\WebViewHost.h" />
+    <ClInclude Include="Features\FileTree\FileTree.h" />
+    <ClInclude Include="Features\Editor\Editor.h" />
+    <ClInclude Include="Features\Preview\Preview.h" />
+    <ClInclude Include="Features\Terminal\Terminal.h" />
+    <ClInclude Include="Features\Layout\Layout.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -131,10 +146,26 @@
     <ClCompile Include="SplitterBar.cpp">
       <DependentUpon>SplitterBar.idl</DependentUpon>
     </ClCompile>
-    <ClCompile Include="PseudoTerminal.cpp" />
-    <ClCompile Include="TextFile.cpp" />
-    <ClCompile Include="Settings.cpp" />
-    <ClCompile Include="FolderWatcher.cpp" />
+    <ClCompile Include="Core\Text.cpp" />
+    <ClCompile Include="Core\PathUtil.cpp" />
+    <ClCompile Include="Core\FileUrl.cpp" />
+    <ClCompile Include="Core\Embeds.cpp" />
+    <ClCompile Include="Core\TextFile.cpp" />
+    <ClCompile Include="Platform\Shell.cpp" />
+    <ClCompile Include="Platform\FolderWatcher.cpp" />
+    <ClCompile Include="Platform\PseudoTerminal.cpp" />
+    <ClCompile Include="Platform\Settings.cpp" />
+    <ClCompile Include="Ui\XamlHelpers.cpp" />
+    <ClCompile Include="Ui\Dialog.cpp" />
+    <ClCompile Include="Ui\WebViewHost.cpp" />
+    <ClCompile Include="Features\FileTree\FileTree.cpp" />
+    <ClCompile Include="Features\FileTree\FileTreeEdit.cpp" />
+    <ClCompile Include="Features\FileTree\FileTreeMenu.cpp" />
+    <ClCompile Include="Features\Editor\Editor.cpp" />
+    <ClCompile Include="Features\Editor\EditorExternal.cpp" />
+    <ClCompile Include="Features\Preview\Preview.cpp" />
+    <ClCompile Include="Features\Terminal\Terminal.cpp" />
+    <ClCompile Include="Features\Layout\Layout.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -161,6 +192,10 @@
   <ItemGroup>
     <AssetsContent Include="Assets\**\*" />
   </ItemGroup>
+  <!-- C++ 規範檢查（分層、循環 include、檔案行數），違規時建置失敗。見 CPlusPlus.md -->
+  <Target Name="CheckCppRules" BeforeTargets="ClCompile">
+    <Exec StdOutEncoding="utf-8" Command="pwsh -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\tools\Check-CppRules.ps1&quot; -ProjectDir &quot;$(ProjectDir).&quot;" />
+  </Target>
   <Target Name="CopyPreviewContent" AfterTargets="Build">
     <Copy SourceFiles="@(PreviewContent)" DestinationFiles="@(PreviewContent->'$(OutDir)Preview\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(TerminalContent)" DestinationFiles="@(TerminalContent->'$(OutDir)Terminal\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

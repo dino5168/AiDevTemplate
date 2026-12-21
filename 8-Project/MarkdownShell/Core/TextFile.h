@@ -1,9 +1,11 @@
 #pragma once
+// 職責：文字檔讀寫：UTF-8（有無 BOM；不合法時改用系統字碼頁）與 CRLF／LF 偵測，存檔時沿用原格式。
+// 依賴：無
 
 #include <filesystem>
 #include <string>
 
-namespace TextFile
+namespace Core::TextFile
 {
     // 讀入文字檔時偵測到的格式，存檔時沿用，避免改變原檔編碼與換行。
     struct Format

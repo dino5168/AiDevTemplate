@@ -1,0 +1,233 @@
+#include "pch.h"
+#include "Features/Preview/Preview.h"
+#include "Core/FileUrl.h"
+#include "Core/PathUtil.h"
+#include "Core/Text.h"
+#include "Platform/Shell.h"
+#include "Ui/WebViewHost.h"
+#include "Ui/XamlHelpers.h"
+
+using namespace winrt;
+using namespace winrt::Microsoft::UI::Xaml;
+using namespace winrt::Microsoft::Web::WebView2::Core;
+using namespace winrt::Windows::Data::Json;
+namespace fs = std::filesystem;
+
+namespace
+{
+    constexpr wchar_t HostName[] = L"preview.example";
+}
+
+namespace Features
+{
+    std::shared_ptr<Preview> Preview::Create(Views views, Hooks hooks)
+    {
+        auto preview = std::shared_ptr<Preview>(new Preview(std::move(views), std::move(hooks)));
+        preview->Attach();
+        return preview;
+    }
+
+    Preview::Preview(Views views, Hooks hooks) : m_views(std::move(views)), m_hooks(std::move(hooks))
+    {
+    }
+
+    void Preview::Attach()
+    {
+        m_timer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+        m_timer.Interval(std::chrono::milliseconds(300));
+        m_timer.IsRepeating(false);
+        m_timer.Tick(Ui::Weak(this, [](Preview& self, auto&&, auto&&) { self.Update(); }));
+    }
+
+    fire_and_forget Preview::Initialize()
+    {
+        auto self = shared_from_this();
+        auto weak = weak_from_this();
+        Ui::WebViewSetup setup{ HostName, Platform::ExecutableFolder() / L"Preview", L"預覽" };
+        auto error = co_await Ui::PrepareWebViewAsync(m_views.view, setup, [weak](std::wstring const& uri)
+        {
+            if (auto s = weak.lock()) s->OnLink(uri);   // 預覽頁之外的導覽改由主程式處理
+        });
+        if (!error.empty())
+        {
+            m_views.message.Text(error);
+            m_views.message.Visibility(Visibility::Visible);
+            m_views.view.Visibility(Visibility::Collapsed);
+            co_return;
+        }
+
+        auto core = m_views.view.CoreWebView2();
+        core.WebMessageReceived(Ui::Weak(this, [](Preview& s, auto&&, CoreWebView2WebMessageReceivedEventArgs const& args)
+        {
+            s.OnMessage(args.WebMessageAsJson());
+        }));
+        core.AddWebResourceRequestedFilter(std::wstring(Core::FilesPrefix) + L"*", CoreWebView2WebResourceContext::All);
+        core.WebResourceRequested(Ui::Weak(this, [](Preview& s, auto&&, CoreWebView2WebResourceRequestedEventArgs const& args)
+        {
+            s.OnResourceRequested(args);
+        }));
+        core.Navigate(Ui::HomeUrl(HostName));
+    }
+
+    // 圖片等本機檔案：只提供開啟的資料夾或目前檔案所在資料夾底下的檔案
+    void Preview::OnResourceRequested(CoreWebView2WebResourceRequestedEventArgs const& args)
+    {
+        auto env = m_views.view.CoreWebView2().Environment();
+        auto notFound = [&] { args.Response(env.CreateWebResourceResponse(nullptr, 404, L"Not Found", L"")); };
+
+        auto file = Core::UrlToFile(std::wstring(args.Request().Uri()));
+        std::error_code ec;
+        if (!file || !(Core::IsUnder(*file, m_root) || Core::IsUnder(*file, m_docFolder)) || !fs::is_regular_file(*file, ec))
+        {
+            notFound();
+            return;
+        }
+        com_ptr<IStream> stream;
+        if (FAILED(SHCreateStreamOnFileEx(file->c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, stream.put())))
+        {
+            notFound();
+            return;
+        }
+        winrt::Windows::Storage::Streams::IRandomAccessStream content{ nullptr };
+        if (FAILED(CreateRandomAccessStreamOverStream(stream.get(), BSOS_DEFAULT,
+            guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(), put_abi(content))))
+        {
+            notFound();
+            return;
+        }
+        args.Response(env.CreateWebResourceResponse(content, 200, L"OK",
+            L"Content-Type: " + Core::ContentTypeFor(*file) + L"\r\nCache-Control: no-cache"));
+    }
+
+    void Preview::SetRoot(fs::path const& root)
+    {
+        m_root = root;
+        m_embeds.SetFolders(m_root, m_docFolder);
+        m_embeds.Clear();
+    }
+
+    void Preview::SetViewMode(int mode)
+    {
+        bool wasHidden = m_viewMode == 0;
+        m_viewMode = mode;
+        if (mode != 0 && wasHidden) Update();
+        else if (mode == 1) SyncScroll();
+    }
+
+    void Preview::Schedule()
+    {
+        if (!m_timer || m_viewMode == 0) return;
+        m_timer.Stop();
+        m_timer.Start();
+    }
+
+    void Preview::ClearCache()
+    {
+        m_embeds.Clear();
+    }
+
+    void Preview::Update(bool resetScroll)
+    {
+        auto doc = m_hooks.document();
+        m_docFolder = doc.file.empty() ? fs::path() : doc.file.parent_path();
+        m_embeds.SetFolders(m_root, m_docFolder);
+        if (!m_ready || m_viewMode == 0) return;
+        m_timer.Stop();
+
+        JsonObject msg;
+        msg.SetNamedValue(L"type", JsonValue::CreateStringValue(L"render"));
+        msg.SetNamedValue(L"resetScroll", JsonValue::CreateBooleanValue(resetScroll));
+
+        if (doc.file.empty())
+        {
+            msg.SetNamedValue(L"kind", JsonValue::CreateStringValue(L"empty"));
+            msg.SetNamedValue(L"text", JsonValue::CreateStringValue(L"從左側資料夾樹點選一個 Markdown 檔案，這裡會顯示預覽。"));
+        }
+        else
+        {
+            auto text = Core::CrToLf(std::move(doc.text));
+            msg.SetNamedValue(L"docBase", JsonValue::CreateStringValue(Core::FileToUrl(m_docFolder) + L"/"));
+            if (Core::IsMarkdown(doc.file))
+            {
+                msg.SetNamedValue(L"kind", JsonValue::CreateStringValue(L"markdown"));
+                JsonObject embeds;
+                for (auto const& name : Core::FindEmbeds(text))
+                {
+                    auto url = m_embeds.Resolve(name);
+                    if (!url.empty()) embeds.SetNamedValue(name, JsonValue::CreateStringValue(url));
+                }
+                msg.SetNamedValue(L"embeds", embeds);
+            }
+            else
+            {
+                // 其他文字檔：以副檔名當語言做語法上色
+                auto ext = Core::Lower(doc.file.extension().wstring());
+                if (!ext.empty()) ext.erase(0, 1);
+                msg.SetNamedValue(L"kind", JsonValue::CreateStringValue(L"code"));
+                msg.SetNamedValue(L"lang", JsonValue::CreateStringValue(ext));
+            }
+            msg.SetNamedValue(L"text", JsonValue::CreateStringValue(text));
+        }
+
+        m_views.view.CoreWebView2().PostWebMessageAsJson(msg.Stringify());
+        if (!resetScroll) SyncScroll();
+    }
+
+    void Preview::SyncScroll()
+    {
+        if (!m_ready || m_viewMode != 1) return;
+        auto ratio = m_hooks.scrollRatio();
+        if (!ratio) return;
+        wchar_t json[64];
+        swprintf_s(json, L"{\"type\":\"scroll\",\"ratio\":%.4f}", *ratio);
+        m_views.view.CoreWebView2().PostWebMessageAsJson(json);
+    }
+
+    void Preview::OnMessage(hstring const& json)
+    {
+        JsonObject msg{ nullptr };
+        if (!JsonObject::TryParse(json, msg)) return;
+        auto type = msg.GetNamedString(L"type", L"");
+        if (type == L"ready")
+        {
+            m_ready = true;
+            Update(true);
+        }
+        else if (type == L"link")
+        {
+            OnLink(std::wstring(msg.GetNamedString(L"href", L"")));
+        }
+        else if (type == L"key")
+        {
+            auto key = msg.GetNamedString(L"key", L"");
+            if (key == L"s") m_hooks.save();
+            else if (key == L"1" || key == L"2" || key == L"3") m_hooks.setViewMode(key[0] - L'1');
+        }
+    }
+
+    void Preview::OnLink(std::wstring const& url)
+    {
+        if (url.empty()) return;
+
+        // 指向本機檔案的連結：文字檔在編輯器開啟，其他檔案交給系統預設程式
+        if (auto file = Core::UrlToFile(url))
+        {
+            std::error_code ec;
+            if (!fs::exists(*file, ec)) m_hooks.status(L"找不到連結的檔案：" + file->wstring());
+            else if (fs::is_directory(*file, ec)) m_hooks.status(L"連結指向資料夾：" + file->wstring());
+            else if (Core::IsEditableText(*file)) m_hooks.openFile(*file);
+            else Platform::OpenWithDefaultApp(*file);
+            return;
+        }
+
+        auto lower = Core::Lower(url);
+        if (lower.starts_with(L"http://") || lower.starts_with(L"https://") || lower.starts_with(L"mailto:"))
+        {
+            m_hooks.status(Platform::LaunchUri(url) ? L"已在瀏覽器開啟：" + url : L"無法開啟連結：" + url);
+        }
+        else
+        {
+            m_hooks.status(L"不支援的連結：" + url);
+        }
+    }
+}

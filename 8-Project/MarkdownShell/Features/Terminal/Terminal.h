@@ -1,0 +1,70 @@
+#pragma once
+// 職責：終端機：xterm.js（WebView2 + Terminal/index.html）與 ConPTY 之間轉送輸入輸出、shell 啟動／重啟。
+// 依賴：Platform/PseudoTerminal、Platform/Settings、Platform/Shell、Core/FileUrl、Ui/WebViewHost、Ui/XamlHelpers
+// 執行緒：UI 執行緒（shell 輸出在背景執行緒累積，再批次送回 UI 執行緒）
+
+#include "Platform/PseudoTerminal.h"
+#include "Platform/Settings.h"
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace Features
+{
+    class Terminal : public std::enable_shared_from_this<Terminal>
+    {
+    public:
+        struct Views
+        {
+            winrt::Microsoft::UI::Xaml::Controls::WebView2 view{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock message{ nullptr };   // 無法載入時顯示錯誤
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock title{ nullptr };     // shell 名稱
+            winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase clearButton{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase restartButton{ nullptr };
+        };
+
+        struct Hooks
+        {
+            std::function<std::filesystem::path()> startFolder;   // shell 的起始資料夾；空＝使用者資料夾
+            std::function<void(int mode)> setViewMode;            // 終端機頁按 Ctrl+1/2/3
+        };
+
+        static std::shared_ptr<Terminal> Create(Views views, Hooks hooks, Platform::Settings const& settings);
+
+        winrt::fire_and_forget Initialize();   // 頁面載入並量好行列數後才啟動 shell
+        void Stop();
+        bool IsRunning() const { return m_shell.IsRunning(); }
+        void SetLocation(std::filesystem::path const& folder);   // 當成使用者輸入送出 Set-Location
+        void Focus();
+
+    private:
+        Terminal(Views views, Hooks hooks, Platform::Settings const& settings);
+        void Attach();
+        void OnMessage(winrt::hstring const& json);
+        void Post(winrt::hstring const& json);
+        void PostText(std::wstring const& type, std::wstring const& text);
+        void SendConfig();
+        winrt::fire_and_forget Paste();
+        void StartShell();
+        void RestartShell();
+        void OnShellExited(DWORD code);
+        void QueueOutput(std::wstring text);   // 背景執行緒
+        void FlushOutput();
+
+        Views m_views;
+        Hooks m_hooks;
+        Platform::Settings m_settings;
+        winrt::Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
+        Platform::PseudoTerminal m_shell;
+        bool m_ready{ false };         // 終端機頁已載入並回報行列數
+        bool m_shellExited{ false };   // shell 已結束，等使用者按 Enter 重新啟動
+        short m_cols{ 120 };
+        short m_rows{ 30 };
+        std::mutex m_pendingLock;
+        std::wstring m_pendingOutput;
+        bool m_flushScheduled{ false };
+    };
+}
