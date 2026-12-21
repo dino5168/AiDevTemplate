@@ -47,6 +47,7 @@ namespace Features
         winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmDiscardAsync();   // true＝可以繼續（已儲存或放棄）
         winrt::fire_and_forget CheckExternalChange();   // 磁碟上的檔案被修改或刪除時處理
         void SetAppearance(std::wstring const& fontFamily, double fontSize, bool wrap);
+        bool ReplaceText(std::wstring const& text);   // 取代目前文件的全部文字（會標成未儲存）；沒有可編輯的文字文件回傳 false
 
         std::filesystem::path const& CurrentFile() const { return m_currentFile; }
         bool IsDirty() const { return m_dirty; }

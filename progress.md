@@ -11,6 +11,7 @@
 - [x] 6-系統目標V1：Claude Code 監控（2026-12-21）→ `History/2026-12-21-系統目標V1.md`
 - [x] 3-UI/1-Ui調整：分頁＋設定分頁（2026-12-21）→ `History/2026-12-21-Ui調整-分頁與設定.md`
 - [x] 2-Tasks/2-功能新增顯示Png：圖片分頁（2026-12-21）→ `History/2026-12-21-圖片檢視.md`
+- [x] 2-Tasks/3-Mcp功能：MCP 伺服器＋Lua 工具（2026-12-21）→ `History/2026-12-21-MCP與Lua.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
@@ -22,10 +23,12 @@
 - 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
 - 設定分頁（齒輪／Ctrl+,，不是彈出視窗）：一般（深淺色、啟動行為）、編輯器、終端機、Claude Code；改了立即套用並存檔。
 - Claude Code 監控：終端機裡的 `claude` 透過 hooks／statusLine → `AgentBridge.exe` → named pipe 回報；狀態列左側顯示 就緒／執行中／需要你／已完成與 5h／7d 額度；不在前景時閃工作列＋Windows 通知。不修改 `~/.claude/settings.json`（用 `--settings`）。
+- MCP（Lua 工具）：App 終端機的 `claude` 自動帶 `--mcp-config`，經 `AgentBridge.exe mcp` 連上 App 的 MCP 伺服器 `markdown-shell`；工具是 Lua 5.4 腳本（內建 7 個：get_workspace、read／replace／save_active_document、open_file、search_notes、show_status），使用者工具放 `%LOCALAPPDATA%\MarkdownShell\mcp-tools`，存檔即生效。Lua 檔案存取限開啟的資料夾，外部指令可用。API 文件 `8-Project/MarkdownShell/Mcp/README.md`。
 - 原始碼分層：Core → Platform → Ui → Features → App（MainWindow 只接線），規範與模組地圖在 `CPlusPlus.md`；建置前自動跑 `8-Project/tools/Check-CppRules.ps1`。
-- 設定檔：`%LOCALAPPDATA%\MarkdownShell\settings.ini`（視窗配置、分頁、設定分頁的所有偏好）
+- 設定檔：`%LOCALAPPDATA%\MarkdownShell\settings.ini`（視窗配置、分頁、設定分頁的所有偏好，含 `mcpEnabled`）
 
 ## 下一步
-- 使用者實際操作圖片分頁、分頁與設定分頁，提出調整（專案 x64\Debug exe 已重新建置為最新版，圖片功能尚未提交）。
+- 使用者在 App 終端機實際用 claude 試 MCP 工具（`/mcp` 看清單），並試寫自己的 Lua 工具；提出要加的 app.* 函式。
+- 使用者實際操作圖片分頁、分頁與設定分頁，提出調整（專案 x64\Debug exe 已重新建置為最新版）。
 - 使用者實際在 App 終端機使用 claude，確認：權限詢問時「需要你」、Windows 通知與點通知回到 App、statusLine 額度顯示。
 - 之後：`3-UI/` 下一個調整或 `1-Plan/7-*.md`（候選項目見 `Backlog.md`，含 Agent V2）。

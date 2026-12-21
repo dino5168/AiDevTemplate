@@ -24,6 +24,7 @@ namespace Features
         struct Hooks
         {
             std::function<void(Platform::Settings const&)> changed;   // 只有偏好欄位有意義（見 Settings::AssignPreferences）
+            std::function<void()> openToolsFolder;                    // 開啟 MCP 的 Lua 工具資料夾
         };
 
         static std::shared_ptr<SettingsPage> Create(Views views, Hooks hooks, Platform::Settings const& settings);
@@ -52,6 +53,7 @@ namespace Features
         void AddText(Panel const& panel, std::wstring const& name, std::wstring const& description, std::wstring Platform::Settings::* field,
             std::wstring const& placeholder, double width = 280);
         void AddNumber(Panel const& panel, std::wstring const& name, std::wstring const& description, double Platform::Settings::* field, double min, double max);
+        void AddButton(Panel const& panel, std::wstring const& name, std::wstring const& description, std::wstring const& label, std::function<void()> action);
 
         // SettingsPageItems.cpp
         void BuildGeneral();

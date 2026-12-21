@@ -109,7 +109,7 @@ namespace Features
         }
         if (!m_channelStarted) return options;
         options.environment.emplace_back(L"MDSHELL_PIPE", m_pipeName);
-        options.startupCommand = Core::BuildAgentInitCommand(m_settingsFile);
+        options.startupCommand = Core::BuildAgentInitCommand(m_settingsFile, m_hooks.mcpConfig());
         return options;
     }
 

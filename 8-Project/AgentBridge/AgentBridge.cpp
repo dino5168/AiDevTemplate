@@ -2,6 +2,8 @@
 //
 //   AgentBridge.exe hook         讀 stdin → 送到 \\.\pipe\%MDSHELL_PIPE%；不輸出、一律 exit 0
 //   AgentBridge.exe statusline   同上，另外執行使用者原本的 statusLine 指令並印出它的輸出
+//   AgentBridge.exe mcp <pipe>   MCP stdio 伺服器：stdin／stdout 與 \\.\pipe\<pipe> 雙向轉送（一行一則 JSON-RPC），
+//                                直到任一端關閉；連不上 App 時 exit 1
 //
 // 傳給 App 的格式：第一行是種類（hook / statusline），其餘是 JSON 原文；一次連線一則訊息。
 // 這個程式絕不能擋住 Claude Code：任何失敗都安靜地結束（exit 0）。
@@ -10,6 +12,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <thread>
 
 #include <string>
 
@@ -143,9 +146,97 @@ namespace
     }
 }
 
+namespace
+{
+    // overlapped 寫入（pipe 以 FILE_FLAG_OVERLAPPED 開啟，讀寫才能在兩條執行緒同時進行）
+    bool WritePipe(HANDLE pipe, char const* data, DWORD size)
+    {
+        HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        bool ok = true;
+        while (ok && size > 0)
+        {
+            OVERLAPPED ov{};
+            ov.hEvent = event;
+            DWORD written = 0;
+            if (!WriteFile(pipe, data, size, &written, &ov))
+            {
+                ok = GetLastError() == ERROR_IO_PENDING && GetOverlappedResult(pipe, &ov, &written, TRUE);
+            }
+            data += written;
+            size -= written;
+        }
+        CloseHandle(event);
+        return ok;
+    }
+
+    bool WriteAll(HANDLE handle, char const* data, DWORD size)
+    {
+        while (size > 0)
+        {
+            DWORD written = 0;
+            if (!WriteFile(handle, data, size, &written, nullptr)) return false;
+            data += written;
+            size -= written;
+        }
+        return true;
+    }
+
+    int RunMcp(std::wstring const& name)
+    {
+        std::wstring path = L"\\\\.\\pipe\\" + name;
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 100 && pipe == INVALID_HANDLE_VALUE; ++attempt)   // 最多約 2 秒
+        {
+            pipe = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+            if (pipe != INVALID_HANDLE_VALUE) break;
+            DWORD error = GetLastError();
+            if (error == ERROR_PIPE_BUSY) WaitNamedPipeW(path.c_str(), 20);
+            else Sleep(20);
+        }
+        if (pipe == INVALID_HANDLE_VALUE)
+        {
+            char const message[] = "AgentBridge: cannot connect to Markdown Shell (is the app running?)\n";
+            WriteAll(GetStdHandle(STD_ERROR_HANDLE), message, sizeof(message) - 1);
+            return 1;
+        }
+
+        // stdin → pipe；stdin 關閉（Claude Code 結束）就結束整個行程
+        std::thread input([pipe]
+        {
+            HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+            char buffer[16384];
+            DWORD read = 0;
+            while (ReadFile(in, buffer, sizeof(buffer), &read, nullptr) && read > 0)
+            {
+                if (!WritePipe(pipe, buffer, read)) break;
+            }
+            ExitProcess(0);
+        });
+        input.detach();
+
+        // pipe → stdout；App 關閉就結束
+        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        char buffer[16384];
+        for (;;)
+        {
+            OVERLAPPED ov{};
+            ov.hEvent = event;
+            DWORD read = 0;
+            if (!ReadFile(pipe, buffer, sizeof(buffer), &read, &ov))
+            {
+                if (GetLastError() != ERROR_IO_PENDING || !GetOverlappedResult(pipe, &ov, &read, TRUE)) break;
+            }
+            if (read > 0 && !WriteAll(out, buffer, read)) break;
+        }
+        ExitProcess(0);
+    }
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     std::wstring mode = argc > 1 ? argv[1] : L"hook";
+    if (mode == L"mcp") return RunMcp(argc > 2 ? argv[2] : L"");
     auto json = ReadAll(GetStdHandle(STD_INPUT_HANDLE));
 
     if (mode == L"statusline")

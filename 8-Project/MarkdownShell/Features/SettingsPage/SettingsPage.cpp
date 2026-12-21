@@ -139,6 +139,15 @@ namespace Features
         AddRow(panel, name, description, toggle);
     }
 
+    void SettingsPage::AddButton(Panel const& panel, std::wstring const& name, std::wstring const& description, std::wstring const& label,
+        std::function<void()> action)
+    {
+        Button button;
+        button.Content(box_value(label));
+        button.Click(Ui::Weak(this, [action = std::move(action)](SettingsPage&, auto&&, auto&&) { action(); }));
+        AddRow(panel, name, description, button);
+    }
+
     void SettingsPage::AddChoice(Panel const& panel, std::wstring const& name, std::wstring const& description,
         std::vector<std::wstring> labels, std::function<int(Platform::Settings const&)> get, std::function<void(Platform::Settings&, int)> set)
     {

@@ -10,6 +10,7 @@
 #include "Platform/Notifier.h"
 #include "Platform/PseudoTerminal.h"
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,6 +38,7 @@ namespace Features
             std::function<void()> activateWindow;                  // 把 App 視窗帶到前景
             std::function<HWND()> window;
             std::function<void(std::wstring const&)> status;
+            std::function<std::filesystem::path()> mcpConfig;      // claude 的 --mcp-config 檔；空＝不加
         };
 
         struct Options
@@ -50,7 +52,7 @@ namespace Features
 
         void SetOptions(Options options);
 
-        // 給終端機啟動 shell 用：產生設定檔、啟動 pipe，回傳要加的環境變數與 claude 函式
+        // 給終端機啟動 shell 用：產生設定檔、啟動 pipe，回傳要加的環境變數與 claude 函式（含 --settings 與 --mcp-config）
         Platform::PseudoTerminal::Options ShellOptions();
         void ShellStopped();   // shell 結束或重新啟動：狀態歸零
         void Stop();

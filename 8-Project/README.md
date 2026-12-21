@@ -29,7 +29,7 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
   - 一般：外觀（跟隨系統／淺色／深色，含預覽與終端機）、啟動時開啟上次的資料夾、還原分頁。
   - 編輯器：字型、字級、自動換行、啟動時的檢視模式。
   - 終端機：字型、字級、主題、自訂顏色。
-  - Claude Code：Windows 通知、閃爍工作列、狀態列顯示額度。
+  - Claude Code：Windows 通知、閃爍工作列、狀態列顯示額度、提供 MCP 工具、開啟 Lua 工具資料夾。
 
 ## Markdown 預覽
 
@@ -85,6 +85,18 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
   - statusLine：沿用使用者原本的設定，AgentBridge 先把 JSON 轉給 App，再執行原本的指令（存在 `statusline-original.txt`）並印出結果，所以 claude 裡看到的 statusLine 不變。
 - 限制：尚未被 Claude Code「信任」的資料夾不會執行 hooks；同一個終端機只追蹤一個 claude session。
 
+## MCP（Lua 工具）
+
+- App 終端機裡的 `claude` 會自動連上 App 的 MCP 伺服器 `markdown-shell`，工具（`mcp__markdown-shell__*`）由 **Lua 5.4** 腳本提供：
+  讀取／取代目前文件（含未儲存的修改）、存檔、把檔案開到分頁、搜尋筆記、在狀態列顯示訊息。在 claude 中執行 `/mcp` 可看到工具清單。
+- 內建工具在 `MarkdownShell/Mcp/tools/`（建置後複製到 exe 旁的 `Mcp\`）；自己的工具放 `%LOCALAPPDATA%\MarkdownShell\mcp-tools\*.lua`（設定 → Claude Code →「開啟資料夾」），同名覆蓋內建，**存檔即生效**。
+- Lua 可用：`app.*`（操作 App）、`fs.*`／`io.open`（**只限開啟的資料夾內**，支援中文路徑）、`sys.exec`／`os.execute`（外部指令，不受限）、`json.*`、`print`（附在結果後）。寫法與 API 見 [`MarkdownShell/Mcp/README.md`](MarkdownShell/Mcp/README.md)。
+- 原理：`--mcp-config %LOCALAPPDATA%\MarkdownShell\mcp-<pid>.json` 指定 stdio 伺服器 `AgentBridge.exe mcp MarkdownShell-<pid>-mcp`，
+  它把 stdin／stdout 轉到 App 的 named pipe；App 端每個連線一條執行緒處理 JSON-RPC（`initialize`、`tools/list`、`tools/call`），
+  每次都重新讀腳本、以全新的 lua_State 執行；`app.*` 送到 UI 執行緒。使用者工具資料夾變動時送 `notifications/tools/list_changed`。
+- 設定檔隨 App 關閉刪除；`claude` 函式在終端機啟動時就帶上 `--mcp-config`，所以「提供 MCP 工具」關閉時伺服器仍在，只是工具清單為空。
+- Lua 原始碼（5.4.9，MIT）在 `8-Project/Lua/`，編成靜態函式庫 `Lua.lib`（以 C++ 編譯，Lua 錯誤以例外展開）。
+
 ## 原始碼結構
 
 分層（Core → Platform → Ui → Features → App）、模組地圖與 C++ 寫作規範見根目錄的 [`CPlusPlus.md`](../CPlusPlus.md)。建置前會自動執行 `tools/Check-CppRules.ps1` 檢查分層與檔案大小。
@@ -130,6 +142,8 @@ nuget restore MarkdownShell\packages.config -PackagesDirectory packages
 | `FolderWatcher.*` | 背景執行緒以 ReadDirectoryChangesW 監看資料夾變更 |
 | `Settings.*` | 記住上次資料夾、面板大小、預覽模式與比例、終端機外觀：`%LOCALAPPDATA%\MarkdownShell\settings.ini` |
 | `Terminal/` | 終端機頁（`index.html`、`terminal.js`、`terminal.css`）與 xterm.js `lib/`；建置時複製到 exe 旁 |
+| `Mcp/` | MCP 內建 Lua 工具（`tools/*.lua`）與 Lua API 說明（`README.md`）；建置時複製到 exe 旁 |
+| `../Lua/` | Lua 5.4.9 原始碼（未修改）與 `Lua.vcxproj`（靜態函式庫），授權見 `Lua/LICENSE.txt` |
 | `Preview/` | 預覽頁（`index.html`、`preview.js`、`preview.css`）與打包的函式庫 `lib/`（授權見 `lib/LICENSES`）；建置時複製到 exe 旁 |
 
 ## 已知限制（之後可擴充）

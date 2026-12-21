@@ -76,6 +76,7 @@ namespace winrt::MarkdownShell::implementation
         m_editor->SetAppearance(m_settings.editorFontFamily, m_settings.editorFontSize, m_settings.editorWrap);
         m_terminal->SetAppearance(m_settings);
         m_agent->SetOptions({ .notify = m_settings.agentNotify, .flash = m_settings.agentFlash, .showUsage = m_settings.agentShowUsage });
+        m_mcp->SetEnabled(m_settings.mcpEnabled);
         if (save) m_settings.Save();
     }
 

@@ -162,6 +162,7 @@ namespace Features
 |---|---|---|
 | Windows 平台套件（WinAppSDK、C++/WinRT、WebView2、WIL、SDK BuildTools） | NuGet `packages.config` | 全部都是這類 |
 | 純 C++ 函式庫（JSON、正規表示式、測試框架…） | vcpkg manifest（`8-Project/vcpkg.json`） | 尚無 |
+| C 原始碼直接內嵌的函式庫 | 原始碼放 `8-Project/<名稱>/`，獨立的靜態函式庫專案＋ProjectReference | Lua 5.4.9（`8-Project/Lua/`，只在 `Platform/Lua*.cpp` include） |
 | 網頁端 js（markdown-it、xterm.js…） | 直接放在 `Preview/`、`Terminal/` 的 `vendor` 檔案 | 見 `8-Project/README.md` |
 
 - **新增任何函式庫前先問使用者**。能用 std、WIL、Windows API 解決就不加。
@@ -224,6 +225,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `SettingsPage/SettingsPageItems.cpp` | 各分類的設定項目（一般、編輯器、終端機、Claude Code） |
 | `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
 | `Agent/AgentView.cpp` | 狀態列的狀態燈號、文字、額度與倒數 |
+| `Mcp/Mcp.*` | MCP（Lua 工具）：啟動伺服器、mcp-config 檔、監看使用者工具資料夾（沒有畫面） |
+| `Mcp/McpAppFunctions.cpp` | Lua 的 app.* 函式（送到 UI 執行緒執行） |
 
 ### Ui
 | 檔案 | 職責 |
@@ -241,11 +244,21 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫（新增設定：欄位＋Load／Save／AssignPreferences） |
 | `Platform/AgentChannel.*` | named pipe 伺服器，接收 AgentBridge.exe 的訊息（回呼在背景執行緒） |
 | `Platform/Notifier.*` | 閃工作列（FlashWindowEx）、Windows 通知（AppNotification） |
+| `Platform/ProcessRunner.*` | 執行外部指令取得輸出（Job 物件、逾時、可取消） |
+| `Platform/McpChannel.*` | 雙向 named pipe、多連線、逐行收送（回呼在各連線的背景執行緒） |
+| `Platform/McpServer.*` | MCP 伺服器：分派 JSON-RPC、掃描工具資料夾的 *.lua、呼叫 Lua |
+| `Platform/LuaEngine.h` | Lua 工具的公開 API：`LoadLuaTool`／`RunLuaTool`、`LuaEnvironment`（root＋app.* 函式） |
+| `Platform/LuaRuntime.h` | Lua*.cpp 內部共用宣告（不給其他模組 include） |
+| `Platform/LuaEngine.cpp` | lua_State 建立（記憶體上限、逾時 hook）、載入腳本、保護模式呼叫、app.* 轉接 |
+| `Platform/LuaToolDefinition.cpp` | 工具定義表格 → LuaTool（params → JSON Schema） |
+| `Platform/LuaJson.cpp` | JSON ↔ Lua 值、json.* 函式庫 |
+| `Platform/LuaFiles.cpp` | fs.*、io.open、os.remove／rename（限開啟的資料夾內、UTF-8 路徑） |
+| `Platform/LuaSystem.cpp` | print／io.write 收集、os.execute、sys.exec／sleep、移除不安全的標準函式 |
 
 ### Core
 | 檔案 | 職責 |
 |---|---|
-| `Core/Text.*` | 大小寫、去空白、換行正規化 |
+| `Core/Text.*` | 大小寫、去空白、換行正規化、UTF-8 轉換 |
 | `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可開啟的副檔名（`IsEditableText`／`IsImage`／`IsOpenable`） |
 | `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔） |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、Content-Type |
@@ -253,9 +266,11 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |
 | `Core/AgentEvent.*` | 解析 Claude Code hook／statusLine 的 JSON |
 | `Core/AgentState.*` | Agent 狀態機（Off／Idle／Working／NeedsYou／Done）與是否通知 |
-| `Core/AgentConfig.*` | 產生 agent-settings.json 與終端機的 `claude` 函式 |
+| `Core/AgentConfig.*` | 產生 agent-settings.json、mcp-config 與終端機的 `claude` 函式 |
+| `Core/McpProtocol.*` | MCP 的 JSON-RPC 訊息：解析請求、initialize／tools/list／tools/call 回應 |
 
 ### 其他專案
 | 路徑（相對於 `8-Project/`） | 職責 |
 |---|---|
-| `AgentBridge/AgentBridge.cpp` | Claude Code hook／statusLine 指令：stdin JSON → named pipe；輸出到 MarkdownShell.exe 同資料夾（不受 Check-CppRules 檢查） |
+| `AgentBridge/AgentBridge.cpp` | Claude Code hook／statusLine 指令：stdin JSON → named pipe；`mcp` 模式：stdio ↔ named pipe 雙向轉送；輸出到 MarkdownShell.exe 同資料夾（不受 Check-CppRules 檢查） |
+| `Lua/` | Lua 5.4.9 原始碼與靜態函式庫專案（第三方，不受 Check-CppRules 檢查） |

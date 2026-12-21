@@ -69,5 +69,10 @@ namespace Features
         AddToggle(panel, L"閃爍工作列", L"同上，閃爍工作列上的 App 圖示。", &Settings::agentFlash);
         AddHeading(panel, L"狀態列");
         AddToggle(panel, L"顯示額度", L"在狀態列顯示 5 小時與 7 天的用量額度。", &Settings::agentShowUsage);
+        AddHeading(panel, L"MCP（Lua 工具）");
+        AddToggle(panel, L"提供 MCP 工具", L"在 App 終端機啟動的 claude 會連上 Markdown Shell 的 MCP 伺服器，"
+            L"使用 Lua 腳本提供的工具（讀寫目前文件、開啟檔案、搜尋筆記…）。關閉後工具清單會清空。", &Settings::mcpEnabled);
+        AddButton(panel, L"Lua 工具資料夾", L"放在這裡的 *.lua 會成為 MCP 工具（同名時覆蓋內建工具），存檔後立即生效。"
+            L"寫法見 exe 旁的 Mcp\\README.md。", L"開啟資料夾", [this] { m_hooks.openToolsFolder(); });
     }
 }

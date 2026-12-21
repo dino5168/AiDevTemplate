@@ -28,6 +28,15 @@
 - [ ] Core 層加單元測試（例如 vcpkg 的 GoogleTest／Catch2，需先取得使用者同意加入函式庫）
 - [ ] 依規範清理舊模組：`Platform/Settings.cpp` 改用 `Platform/Shell` 的 `LocalAppDataFolder()`；`Core::TextFile::Save` 改回傳 `std::expected`
 
+## MCP／Lua
+- [ ] 更多 app.* 函式：選取範圍讀寫、游標位置插入文字、切換編輯／預覽模式、新增檔案、關閉分頁、取得預覽 HTML
+- [ ] Lua `require`：允許工具資料夾下的 `lib/` 共用模組
+- [ ] 支援 `notifications/cancelled`（目前取消只在 App 關閉時生效；同一連線的請求依序處理）
+- [ ] 開啟的資料夾內的專案工具（例如 `.markdownshell/tools/*.lua`），需先詢問使用者是否信任
+- [ ] MCP resources／prompts（例如把目前文件當 resource）
+- [ ] 設定頁顯示已載入的工具清單與載入錯誤
+- [ ] 在 App 外執行的 claude 也能連（例如寫入專案的 `.mcp.json`）
+
 ## 已知限制
 - 使用者的 PowerShell profile 有 `Set-Location C:\`，所以終端機啟動後會在 `C:\`，不是開啟的資料夾（程式有傳正確的起始資料夾）。
 - 只監看開啟的資料夾；從預覽連結開啟、位於資料夾外的檔案不會偵測外部修改。
@@ -35,6 +44,9 @@
 - 非作用中分頁的外部修改，要切回該分頁時才檢查。
 - 焦點在預覽或終端機（WebView2）時，分頁快捷鍵（Ctrl+T／W／Tab、Alt+←→、Ctrl+,）收不到，需先點編輯器或分頁列。
 - 右鍵選單（MenuFlyout）在 App 設為與系統不同的深淺色時，可能仍跟隨系統配色（未驗證）。
+- MCP：`claude` 函式在終端機啟動時就帶上 `--mcp-config`；設定中關閉 MCP 只會讓工具清單變空，不會移除伺服器。
+- MCP：app.set_text 以 TextBox.Text 取代整份內容，編輯器的復原（Ctrl+Z）紀錄會清掉。
+- Lua：`sys.exec`／`os.execute` 不受資料夾限制（使用者選擇開放）；`io.lines(檔名)` 讀完不自動關檔（交給 GC）。
 
 ## UI（仿 Obsidian）後續點子
 - 分頁：拖出成獨立視窗、左右分割兩個分頁、釘選分頁、最近開啟的檔案清單（新分頁頁面）。

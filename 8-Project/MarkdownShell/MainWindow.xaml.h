@@ -9,6 +9,7 @@
 #include "Features/FileTree/FileTree.h"
 #include "Features/ImageViewer/ImageViewer.h"
 #include "Features/Layout/Layout.h"
+#include "Features/Mcp/Mcp.h"
 #include "Features/Preview/Preview.h"
 #include "Features/SettingsPage/SettingsPage.h"
 #include "Features/Tabs/Tabs.h"
@@ -47,6 +48,7 @@ namespace winrt::MarkdownShell::implementation
         std::shared_ptr<Features::Terminal> m_terminal;
         std::shared_ptr<Features::Layout> m_layout;
         std::shared_ptr<Features::Agent> m_agent;
+        std::shared_ptr<Features::Mcp> m_mcp;
         std::shared_ptr<Features::Tabs> m_tabs;
         std::shared_ptr<Features::SettingsPage> m_settingsPage;
     };

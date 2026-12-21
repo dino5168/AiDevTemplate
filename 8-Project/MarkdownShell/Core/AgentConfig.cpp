@@ -83,14 +83,31 @@ namespace Core
         return result;
     }
 
-    std::wstring BuildAgentInitCommand(fs::path const& settingsFile)
+    std::wstring BuildMcpConfig(fs::path const& bridgePath, std::wstring const& serverName, std::wstring const& pipeName)
     {
+        JsonArray args;
+        args.Append(JsonValue::CreateStringValue(L"mcp"));
+        args.Append(JsonValue::CreateStringValue(pipeName));
+        JsonObject server;
+        server.SetNamedValue(L"type", JsonValue::CreateStringValue(L"stdio"));
+        server.SetNamedValue(L"command", JsonValue::CreateStringValue(ForwardSlashes(bridgePath)));
+        server.SetNamedValue(L"args", args);
+        JsonObject servers;
+        servers.SetNamedValue(serverName, server);
+        JsonObject config;
+        config.SetNamedValue(L"mcpServers", servers);
+        return std::wstring(config.Stringify());
+    }
+
+    std::wstring BuildAgentInitCommand(fs::path const& settingsFile, fs::path const& mcpConfigFile)
+    {
+        std::wstring mcp = mcpConfigFile.empty() ? L"" : L" --mcp-config " + PowerShellLiteral(mcpConfigFile.wstring());
         // 找 PATH 上真正的 claude（.exe／.cmd），不會呼叫到這個函式自己
         return
             L"function global:claude { "
             L"$exe = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | "
             L"Where-Object { $_.Extension -in '.exe', '.cmd', '.bat' } | Select-Object -First 1; "
             L"if (-not $exe) { Write-Error '找不到 claude（Claude Code）'; return }; "
-            L"& $exe.Source --settings " + PowerShellLiteral(settingsFile.wstring()) + L" @args }";
+            L"& $exe.Source --settings " + PowerShellLiteral(settingsFile.wstring()) + mcp + L" @args }";
     }
 }

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "Core/Text.h"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
@@ -107,6 +108,28 @@ namespace winrt::MarkdownShell::implementation
                 SetForegroundWindow(hwnd());
             },
             .window = hwnd,
+            .status = status,
+            .mcpConfig = [this] { return m_mcp->ConfigFile(); } });
+
+        m_mcp = Features::Mcp::Create({
+            .activeFile = [this] { return m_editor->CurrentFile(); },
+            .activeText = [this]() -> std::optional<std::wstring>
+            {
+                if (m_editor->CurrentFile().empty() || m_editor->IsImage()) return std::nullopt;
+                return Core::CrToLf(m_editor->Text());
+            },
+            .replaceText = [this](std::wstring const& text) { return m_editor->ReplaceText(text); },
+            .save = [this] { return m_editor->Save(); },
+            .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); },
+            .openFiles = [this]
+            {
+                std::vector<fs::path> files;
+                for (int id : m_tabs->DocumentIds())
+                {
+                    if (auto file = m_editor->FileOf(id); !file.empty()) files.push_back(file);
+                }
+                return files;
+            },
             .status = status });
 
         m_fileTree = Features::FileTree::Create({
@@ -119,6 +142,7 @@ namespace winrt::MarkdownShell::implementation
             .folderOpened = [this](fs::path const& root, bool changed)
             {
                 m_preview->SetRoot(root);
+                m_mcp->SetRoot(root);
                 if (changed && m_terminal->IsRunning()) m_terminal->SetLocation(root);
             },
             .filesChanged = [this](bool manual)
@@ -146,7 +170,8 @@ namespace winrt::MarkdownShell::implementation
             } });
 
         m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {
-            .changed = [this](Platform::Settings const& preferences) { ApplySettings(preferences, true); } },
+            .changed = [this](Platform::Settings const& preferences) { ApplySettings(preferences, true); },
+            .openToolsFolder = [this] { m_mcp->OpenToolsFolder(); } },
             m_settings);
 
         auto pickFolder = [this](auto&&, auto&&) { m_fileTree->PickFolder(); };
@@ -220,6 +245,7 @@ namespace winrt::MarkdownShell::implementation
         m_fileTree->Stop();
         m_terminal->Stop();
         m_agent->Stop();
+        m_mcp->Stop();
     }
 
     void MainWindow::ShowStatus(std::wstring const& text)

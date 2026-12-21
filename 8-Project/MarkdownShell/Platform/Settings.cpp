@@ -69,6 +69,7 @@ namespace Platform
         agentNotify = o.agentNotify;
         agentFlash = o.agentFlash;
         agentShowUsage = o.agentShowUsage;
+        mcpEnabled = o.mcpEnabled;
     }
 
     Settings Settings::Load()
@@ -110,6 +111,7 @@ namespace Platform
             else if (key == L"agentNotify") s.agentNotify = ToBool(value, s.agentNotify);
             else if (key == L"agentFlash") s.agentFlash = ToBool(value, s.agentFlash);
             else if (key == L"agentShowUsage") s.agentShowUsage = ToBool(value, s.agentShowUsage);
+            else if (key == L"mcpEnabled") s.mcpEnabled = ToBool(value, s.mcpEnabled);
         }
         return s;
     }
@@ -146,6 +148,7 @@ namespace Platform
         text += L"agentNotify=" + flag(agentNotify) + L"\r";
         text += L"agentFlash=" + flag(agentFlash) + L"\r";
         text += L"agentShowUsage=" + flag(agentShowUsage) + L"\r";
+        text += L"mcpEnabled=" + flag(mcpEnabled) + L"\r";
 
         std::wstring error;
         Core::TextFile::Save(path, text, Core::TextFile::Format{ false, true }, error);

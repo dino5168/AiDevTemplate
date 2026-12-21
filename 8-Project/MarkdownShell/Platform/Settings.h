@@ -1,5 +1,5 @@
 #pragma once
-// 職責：settings.ini 讀寫（視窗配置、分頁、外觀、編輯器、終端機、Claude Code 監控選項）。
+// 職責：settings.ini 讀寫（視窗配置、分頁、外觀、編輯器、終端機、Claude Code 監控與 MCP 選項）。
 // 依賴：Core/TextFile
 
 #include <string>
@@ -39,6 +39,7 @@ namespace Platform
         bool agentNotify{ true };      // App 不在前景時發 Windows 通知
         bool agentFlash{ true };       // App 不在前景時閃工作列
         bool agentShowUsage{ true };   // 狀態列顯示 5h／7d 額度
+        bool mcpEnabled{ true };       // MCP（Lua 工具）提供工具給 claude
 
         void AssignPreferences(Settings const& other);   // 只複製設定頁管理的偏好（不含視窗配置與分頁）
 

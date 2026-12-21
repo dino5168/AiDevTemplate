@@ -182,6 +182,13 @@ namespace Features
         return Core::IsImage(m_currentFile);
     }
 
+    bool Editor::ReplaceText(std::wstring const& text)
+    {
+        if (m_currentFile.empty() || IsImage()) return false;
+        m_views.editor.Text(text);   // TextChanged 會比對內容、更新未儲存標記與預覽
+        return true;
+    }
+
     std::wstring Editor::Text() const
     {
         return std::wstring(m_views.editor.Text());
