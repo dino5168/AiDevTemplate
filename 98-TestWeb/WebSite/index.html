@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Three.js × Anime.js 範例</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <main class="overlay">
+    <header>
+      <h1 id="title">Three.js × Anime.js</h1>
+      <p class="subtitle">3D 場景 + 補間動畫 測試頁</p>
+    </header>
+
+    <section class="panel">
+      <h2>控制</h2>
+      <div class="buttons">
+        <button data-action="spin">旋轉一圈</button>
+        <button data-action="color">換顏色</button>
+        <button data-action="explode">粒子爆開</button>
+        <button data-action="shape">切換形狀</button>
+        <button data-action="camera">鏡頭推近</button>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="autoRotate" checked> 自動旋轉
+      </label>
+    </section>
+
+    <section class="cards">
+      <div class="card"><b>Three.js</b><span>WebGL 繪製 3D 幾何、燈光、粒子</span></div>
+      <div class="card"><b>Anime.js</b><span>補間 DOM 與 JS 物件屬性（含 3D 物件）</span></div>
+      <div class="card"><b>FPS</b><span id="fps">--</span></div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.2/anime.min.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

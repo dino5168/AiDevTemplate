@@ -16,6 +16,7 @@
 - [x] 2-Tasks/7-支援可以看PDF：PDF 分頁（2026-12-21）→ `History/2026-12-21-PDF檢視.md`
 - [x] 2-Tasks/8-網站支援：網頁分頁（2026-12-21）→ `History/2026-12-21-網站支援.md`
 - [x] 終端機起始資料夾是 C:\：原因是使用者 pwsh 設定檔的 `Set-Location C:\`，已刪除（2026-12-21）→ `History/2026-12-21-終端機起始資料夾.md`
+- [x] 測試網站 `98-TestWeb/WebSite`：Three.js × Anime.js 範例頁（2026-12-21）→ `History/2026-12-21-測試網站ThreeAnime.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
@@ -25,7 +26,7 @@
 - UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
 - 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - PDF：樹上點 .pdf 在分頁中以 WebView2 內建 PDF 檢視器顯示（目錄、縮放、搜尋、列印），外部修改自動重新載入，`Features/PdfViewer`。
-- 網頁：樹上點 .html 在分頁中以網頁顯示（`Features/WebViewer`）：根目錄＝檔案所在資料夾、`https://site.example/` 提供檔案（fetch、ES module 可用）；站內換頁在同一分頁開檔（← → 跟著走）、站外交給瀏覽器；根目錄內檔案變更自動重新載入；`</>`／Ctrl+U 切原始碼、F5、F12。測試網站：`99-TestWeb/WebSite`。
+- 網頁：樹上點 .html 在分頁中以網頁顯示（`Features/WebViewer`）：根目錄＝檔案所在資料夾、`https://site.example/` 提供檔案（fetch、ES module 可用）；站內換頁在同一分頁開檔（← → 跟著走）、站外交給瀏覽器；根目錄內檔案變更自動重新載入；`</>`／Ctrl+U 切原始碼、F5、F12。測試網站：`99-TestWeb/WebSite`、`98-TestWeb/WebSite`（Three.js＋Anime.js，WebGL／CDN）。
 - 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
 - 設定分頁（齒輪／Ctrl+,，不是彈出視窗）：一般（深淺色、啟動行為）、編輯器、終端機、Claude Code；改了立即套用並存檔。
 - Claude Code 監控：終端機裡的 `claude` 透過 hooks／statusLine → `AgentBridge.exe` → named pipe 回報；狀態列左側顯示 就緒／執行中／需要你／已完成與 5h／7d 額度；不在前景時閃工作列＋Windows 通知。不修改 `~/.claude/settings.json`（用 `--settings`）。
@@ -35,7 +36,8 @@
 
 ## 下一步
 - 使用者用真實網站試網頁分頁（`99-TestWeb/WebSite`、自己的專案），確認根目錄規則是否合用、要不要「往上找 index.html」；試 F12、Ctrl+點選開新分頁。
-- 確認重啟 App 後分頁有還原（這次重啟視窗標題沒帶文件名稱，可能只是選在設定分頁），以及終端機停在開啟的資料夾。
+- 在 App 網頁分頁開 `98-TestWeb/WebSite/index.html`，確認 WebGL 繪製、CDN 腳本可載入（`https://site.example/` 下引用外部 cdnjs）、五個按鈕動畫與 FPS 正常、改檔後自動重新載入。
+- 確認重啟 App 後分頁有還原：2026-12-21 commit 36b0f45 後啟動 Debug 版，標題為「B.md — Markdown Shell」，作用中分頁已還原；其餘分頁與終端機是否停在開啟的資料夾仍待使用者確認。
 - 使用者在 App 終端機的 claude 裡實際拖檔案試 @路徑（含有空白的路徑），確認 claude 能讀到。
 - 使用者在 App 終端機實際用 claude 試 MCP 工具（`/mcp` 看清單），並試寫自己的 Lua 工具；提出要加的 app.* 函式。
 - 使用者實際開幾個真實的 PDF（大檔、含中文、含連結）試 PDF 分頁，提出調整（例如：分頁快捷鍵在 PDF 有焦點時不作用）。
