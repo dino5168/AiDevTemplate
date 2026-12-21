@@ -17,24 +17,38 @@ namespace winrt::MarkdownShell::implementation
         SetupWindow();
         CreateFeatures();
 
+        ApplySettings(m_settings, false);
+
         std::error_code ec;
-        if (!m_settings.lastFolder.empty() && fs::is_directory(m_settings.lastFolder, ec))
+        if (m_settings.restoreLastFolder && !m_settings.lastFolder.empty() && fs::is_directory(m_settings.lastFolder, ec))
         {
             m_fileTree->OpenFolder(m_settings.lastFolder);
         }
+        RestoreTabs();
         m_preview->Initialize();
         m_terminal->Initialize();
     }
 
-    // 建立順序有關係：Layout 建立時會通知 Preview 目前模式，Preview 會向 Editor 取文件
+    // 建立順序有關係：Tabs 要比 Editor 早（Editor 建立時就會回報 ← → 狀態）；
+    // Layout 建立時會通知 Preview 目前模式，Preview 會向 Editor 取文件。分頁在全部建立後才開（RestoreTabs）。
     void MainWindow::CreateFeatures()
     {
         auto status = [this](std::wstring const& text) { ShowStatus(text); };
 
+        m_tabs = Features::Tabs::Create({
+            .tabView = ContentTabs(), .backButton = BackButton(), .forwardButton = ForwardButton(),
+            .documentPanel = EditorArea(), .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
+            .documentHeader = DocumentHeader(), .modeButtons = ModeButtons(), .pageTitle = PageTitle(),
+            .closeTabButton = NewTabCloseButton(), .acceleratorHost = RootGrid() }, {
+            .activated = [this](int id, bool isSettings) { if (!isSettings) m_editor->SwitchTo(id); },
+            .closeRequested = [this](int id, bool isSettings) { CloseTab(id, isSettings); },
+            .back = [this] { m_editor->GoBack(); },
+            .forward = [this] { m_editor->GoForward(); } });
+
         m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
             .scrollRatio = [this] { return m_editor->ScrollRatio(); },
-            .openFile = [this](fs::path const& path) { m_editor->OpenFile(path); },
+            .openFile = [this](fs::path const& path) { OpenFile(path, false); },
             .save = [this] { m_editor->Save(); },
             .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); },
             .status = status });
@@ -48,17 +62,21 @@ namespace winrt::MarkdownShell::implementation
             },
             .documentChanged = [this](bool resetScroll) { m_preview->Update(resetScroll); },
             .textEdited = [this] { m_preview->Schedule(); },
-            .scrolled = [this] { m_preview->SyncScroll(); } });
+            .scrolled = [this] { m_preview->SyncScroll(); },
+            .infoChanged = [this](int id, fs::path const& file, bool dirty) { m_tabs->SetDocumentInfo(id, file, dirty); },
+            .historyChanged = [this](bool canBack, bool canForward) { m_tabs->SetHistory(canBack, canForward); },
+            .showDocument = [this](int id) { m_tabs->Select(id); } });
 
         m_layout = Features::Layout::Create({
             .mainGrid = MainGrid(), .rightGrid = RightGrid(), .editorArea = EditorArea(),
-            .treeColumn = TreeColumn(), .editorColumn = EditorColumn(),
+            .treeColumn = TreeColumn(), .statusTreeColumn = StatusTreeColumn(), .editorColumn = EditorColumn(),
             .previewSplitterColumn = PreviewSplitterColumn(), .previewColumn = PreviewColumn(), .shellRow = ShellRow(),
             .treeSplitter = VerticalSplitter(), .shellSplitter = HorizontalSplitter(), .previewSplitter = PreviewSplitter(),
             .editor = Editor(), .previewHost = PreviewHost(),
             .modeEdit = ModeEditButton(), .modeSplit = ModeSplitButton(), .modePreview = ModePreviewButton() },
             { .viewModeChanged = [this](int mode) { m_preview->SetViewMode(mode); } },
-            { m_settings.treeWidth, m_settings.shellHeight, m_settings.previewMode, m_settings.previewRatio });
+            { m_settings.treeWidth, m_settings.shellHeight,
+              m_settings.startupViewMode >= 0 ? m_settings.startupViewMode : m_settings.previewMode, m_settings.previewRatio });
 
         m_terminal = Features::Terminal::Create({ TerminalView(), TerminalMessage(), ShellTitle(), ShellClearButton(), ShellRestartButton() }, {
             .startFolder = [this] { return m_fileTree->Root(); },
@@ -88,7 +106,7 @@ namespace winrt::MarkdownShell::implementation
             .newFileButton = NewFileButton(), .newFolderButton = NewFolderButton(),
             .refreshButton = RefreshButton(), .collapseAllButton = CollapseAllButton(),
             .owner = Microsoft::UI::GetWindowFromWindowId(AppWindow().Id()) }, {
-            .openFile = [this](fs::path const& path) { m_editor->OpenFile(path); },
+            .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); },
             .status = status,
             .folderOpened = [this](fs::path const& root, bool changed)
             {
@@ -119,10 +137,17 @@ namespace winrt::MarkdownShell::implementation
                 m_terminal->Focus();
             } });
 
+        m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {
+            .changed = [this](Platform::Settings const& preferences) { ApplySettings(preferences, true); } },
+            m_settings);
+
         auto pickFolder = [this](auto&&, auto&&) { m_fileTree->PickFolder(); };
         OpenFolderButton().Click(pickFolder);
         EmptyOpenFolderButton().Click(pickFolder);
+        NewTabOpenFolderButton().Click(pickFolder);
+        NewTabNewFileButton().Click([this](auto&&, auto&&) { m_fileTree->NewFile(); });
         SaveButton().Click([this](auto&&, auto&&) { m_editor->Save(); });
+        SettingsButton().Click([this](auto&&, auto&&) { m_tabs->ShowSettings(); });
     }
 
     void MainWindow::SetupWindow()
@@ -152,7 +177,7 @@ namespace winrt::MarkdownShell::implementation
         appWindow.Closing([weak = get_weak()](auto&&, AppWindowClosingEventArgs const& args)
         {
             auto self = weak.get();
-            if (self && self->m_editor->IsDirty() && !self->m_forceClose)
+            if (self && self->m_editor->AnyDirty() && !self->m_forceClose)
             {
                 args.Cancel(true);
                 self->HandleCloseRequest();
@@ -167,7 +192,7 @@ namespace winrt::MarkdownShell::implementation
     fire_and_forget MainWindow::HandleCloseRequest()
     {
         auto strong = get_strong();
-        if (co_await m_editor->ConfirmDiscardAsync())
+        if (co_await m_editor->ConfirmDiscardAllAsync())
         {
             m_forceClose = true;
             Close();
@@ -182,6 +207,7 @@ namespace winrt::MarkdownShell::implementation
         m_settings.previewMode = layout.viewMode;
         m_settings.previewRatio = layout.previewRatio;
         m_settings.lastFolder = m_fileTree->Root().wstring();
+        SaveTabs();
         m_settings.Save();
         m_fileTree->Stop();
         m_terminal->Stop();

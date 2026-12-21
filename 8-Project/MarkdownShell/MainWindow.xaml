@@ -60,23 +60,43 @@
             </StackPanel>
         </Grid>
 
-        <!-- ===== 狀態列（右下角，Obsidian 風格） ===== -->
-        <Grid Grid.Row="2" Grid.Column="1" Padding="12,2" MinHeight="24"
+        <!-- ===== 底部列：左段（資料夾名稱＋設定，與資料夾樹同寬）｜右段狀態列（Obsidian 風格） ===== -->
+        <Grid Grid.Row="2" Grid.Column="1" MinHeight="28"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="StatusTreeColumn" Width="260" />
+                <ColumnDefinition Width="5" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <!-- 左：Claude Code 狀態與額度（沒有 claude 在執行時隱藏） -->
-            <StackPanel x:Name="AgentPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
-                <Ellipse x:Name="AgentDot" Width="8" Height="8" VerticalAlignment="Center" />
-                <TextBlock x:Name="AgentText" FontSize="12" MaxWidth="560" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+            <Grid Grid.Column="0" Padding="12,0,2,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FolderTitle" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock x:Name="AgentUsage" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-            </StackPanel>
-            <TextBlock x:Name="StatusText" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <Button x:Name="SettingsButton" Grid.Column="1" Style="{StaticResource IconButtonStyle}" Padding="5"
+                        ToolTipService.ToolTip="設定 (Ctrl+,)" AutomationProperties.Name="設定">
+                    <FontIcon Style="{StaticResource IconStyle}" FontSize="15" Glyph="&#xE158;" />
+                </Button>
+            </Grid>
+            <Rectangle Grid.Column="1" Width="1" HorizontalAlignment="Center" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <Grid Grid.Column="2" Padding="12,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <!-- 左：Claude Code 狀態與額度（沒有 claude 在執行時隱藏） -->
+                <StackPanel x:Name="AgentPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Ellipse x:Name="AgentDot" Width="8" Height="8" VerticalAlignment="Center" />
+                    <TextBlock x:Name="AgentText" FontSize="12" MaxWidth="560" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock x:Name="AgentUsage" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+                <TextBlock x:Name="StatusText" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
         </Grid>
 
         <!-- ===== 主要區域：左 資料夾樹 | 右 編輯器 / PowerShell ===== -->
@@ -91,14 +111,16 @@
             <Grid Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <!-- 檔案總管動作（只有圖示） -->
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" Padding="0,6,0,2">
                     <Button x:Name="NewFileButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
-                            ToolTipService.ToolTip="新增檔案" AutomationProperties.Name="新增檔案">
+                            ToolTipService.ToolTip="新增檔案 (Ctrl+N)" AutomationProperties.Name="新增檔案">
                         <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE176;" />
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Modifiers="Control" Key="N" />
+                        </Button.KeyboardAccelerators>
                     </Button>
                     <Button x:Name="NewFolderButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
                             ToolTipService.ToolTip="新增資料夾" AutomationProperties.Name="新增資料夾">
@@ -116,13 +138,11 @@
                         <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE228;" />
                     </Button>
                 </StackPanel>
-                <TextBlock x:Name="FolderTitle" Grid.Row="1" FontWeight="SemiBold" FontSize="13"
-                           Margin="14,4,12,4" TextTrimming="CharacterEllipsis" />
-                <TreeView x:Name="FolderTree" Grid.Row="2" SelectionMode="Single" Background="Transparent"
+                <TreeView x:Name="FolderTree" Grid.Row="1" Margin="0,4,0,0" SelectionMode="Single" Background="Transparent"
                           CanDragItems="True" CanReorderItems="False" AllowDrop="True" />
                 <!-- 就地重新命名的輸入框放在這裡（蓋在樹狀項目上） -->
-                <Canvas x:Name="TreeOverlay" Grid.Row="2" />
-                <StackPanel x:Name="EmptyFolderPanel" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+                <Canvas x:Name="TreeOverlay" Grid.Row="1" />
+                <StackPanel x:Name="EmptyFolderPanel" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
                             Spacing="12" Padding="16">
                     <Button x:Name="EmptyOpenFolderButton" HorizontalAlignment="Center" Style="{StaticResource AccentButtonStyle}"
                             Padding="14" CornerRadius="8" ToolTipService.ToolTip="開啟資料夾 (Ctrl+O)" AutomationProperties.Name="開啟資料夾">
@@ -143,24 +163,44 @@
                     <RowDefinition x:Name="ShellRow" Height="240" />
                 </Grid.RowDefinitions>
 
-                <!-- Markdown 編輯器 -->
+                <!-- Content 區：分頁列 / ← → 與標題 / 內容（檔案、新分頁、設定） -->
                 <Grid Grid.Row="0" Background="{ThemeResource LayerFillColorDefaultBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Padding="12,4,8,2">
+                    <TabView x:Name="ContentTabs" Grid.Row="0" Padding="4,4,4,0" TabWidthMode="Equal" IsAddTabButtonVisible="True"
+                             CanReorderTabs="True" CanDragTabs="False" VerticalAlignment="Top" />
+                    <Grid Grid.Row="1" Padding="6,4,8,2" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <StackPanel.Resources>
+                                <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                                <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="SubtleFillColorTransparentBrush" />
+                            </StackPanel.Resources>
+                            <Button x:Name="BackButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
+                                    ToolTipService.ToolTip="上一頁 (Alt+←)" AutomationProperties.Name="上一頁">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE04C;" />
+                            </Button>
+                            <Button x:Name="ForwardButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
+                                    ToolTipService.ToolTip="下一頁 (Alt+→)" AutomationProperties.Name="下一頁">
+                                <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE04D;" />
+                            </Button>
+                        </StackPanel>
+                        <StackPanel x:Name="DocumentHeader" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock x:Name="EditorTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                             <TextBlock x:Name="DirtyMark" Text="●" FontSize="10" VerticalAlignment="Center" Visibility="Collapsed"
                                        ToolTipService.ToolTip="未儲存" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                         </StackPanel>
+                        <TextBlock x:Name="PageTitle" Grid.Column="1" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="Collapsed" />
                         <!-- 檢視模式：編輯 | 分割 | 預覽 -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                        <StackPanel x:Name="ModeButtons" Grid.Column="2" Orientation="Horizontal" Spacing="2">
                             <StackPanel.Resources>
                                 <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="SubtleFillColorSecondaryBrush" />
                                 <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SubtleFillColorTertiaryBrush" />
@@ -192,7 +232,15 @@
                             </ToggleButton>
                         </StackPanel>
                     </Grid>
-                    <Grid x:Name="EditorArea" Grid.Row="1" Margin="8,0,8,8">
+                    <!-- 空白分頁：捷徑（Obsidian 的「新分頁」） -->
+                    <StackPanel x:Name="NewTabPanel" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
+                        <HyperlinkButton x:Name="NewTabNewFileButton" Content="新增檔案 (Ctrl+N)" HorizontalAlignment="Center" />
+                        <HyperlinkButton x:Name="NewTabOpenFolderButton" Content="開啟資料夾 (Ctrl+O)" HorizontalAlignment="Center" />
+                        <HyperlinkButton x:Name="NewTabCloseButton" Content="關閉分頁 (Ctrl+W)" HorizontalAlignment="Center" />
+                    </StackPanel>
+                    <!-- 設定分頁（內容由 Features/SettingsPage 建立） -->
+                    <Grid x:Name="SettingsHost" Grid.Row="2" Visibility="Collapsed" />
+                    <Grid x:Name="EditorArea" Grid.Row="2" Margin="8,0,8,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="EditorColumn" Width="*" />
                             <ColumnDefinition x:Name="PreviewSplitterColumn" Width="9" />

@@ -201,7 +201,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | 檔案 | 職責 |
 |---|---|
 | `App.xaml.*` | 程式進入點，建立 MainWindow |
-| `MainWindow.xaml(.h/.cpp)` | 版面（XAML）；建立各 Feature、接 Hooks、視窗標題列／關閉確認、讀寫設定 |
+| `MainWindow.xaml(.h/.cpp)` | 版面（XAML）；建立各 Feature、接 Hooks、視窗標題列／關閉確認 |
+| `MainWindowTabs.cpp` | 分頁與文件的接線（開檔、關分頁、還原／儲存分頁）、套用設定（外觀、編輯器、終端機、Agent） |
 | `SplitterBar.*` | 分隔條控制項（只設定滑鼠游標，拖曳邏輯在 `Features/Layout`） |
 | `pch.h` | 預先編譯標頭 |
 
@@ -211,11 +212,15 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `FileTree/FileTree.*` | 資料夾樹：開啟資料夾、延遲展開、依磁碟同步、監看變更 |
 | `FileTree/FileTreeEdit.cpp` | 新增、就地重新命名、刪除到資源回收筒、搬移 |
 | `FileTree/FileTreeMenu.cpp` | 點選開檔、全部收合、右鍵選單、F2／Delete、拖曳搬移 |
-| `Editor/Editor.*` | 目前檔案：開啟、儲存、關閉、未儲存標記、視窗標題 |
+| `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀 |
+| `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入 |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟 |
-| `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小 |
+| `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
+| `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（檔案／新分頁／設定）、分頁快捷鍵 |
+| `SettingsPage/SettingsPage.*` | 設定分頁的版面與控制項（左側分類、右側設定列），變更透過 Hook 通知 |
+| `SettingsPage/SettingsPageItems.cpp` | 各分類的設定項目（一般、編輯器、終端機、Claude Code） |
 | `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
 | `Agent/AgentView.cpp` | 狀態列的狀態燈號、文字、額度與倒數 |
 
@@ -224,7 +229,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 |---|---|
 | `Ui/XamlHelpers.h` | `Weak()` 回呼包裝、`MakeIcon()`、在視覺樹中找元素 |
 | `Ui/Dialog.*` | `ShowDialogAsync()` 與「對話框開啟中」旗標 |
-| `Ui/WebViewHost.*` | WebView2 共用初始化（設定、虛擬主機、攔截站外導覽） |
+| `Ui/WebViewHost.*` | WebView2 共用初始化（設定、虛擬主機、攔截站外導覽）、網頁深淺色 |
 
 ### Platform
 | 檔案 | 職責 |
@@ -232,7 +237,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Platform/Shell.*` | Shell／檔案系統操作：選資料夾、建立／搬移／回收、開啟檔案或網址、剪貼簿、特殊資料夾 |
 | `Platform/FolderWatcher.*` | `ReadDirectoryChangesW` 監看（回呼在背景執行緒） |
 | `Platform/PseudoTerminal.*` | ConPTY 執行 PowerShell（回呼在背景執行緒） |
-| `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫 |
+| `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫（新增設定：欄位＋Load／Save／AssignPreferences） |
 | `Platform/AgentChannel.*` | named pipe 伺服器，接收 AgentBridge.exe 的訊息（回呼在背景執行緒） |
 | `Platform/Notifier.*` | 閃工作列（FlashWindowEx）、Windows 通知（AppNotification） |
 

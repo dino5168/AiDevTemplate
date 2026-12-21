@@ -1,5 +1,6 @@
 #pragma once
-// 職責：目前開啟的檔案：開啟、儲存、關閉、未儲存標記、視窗標題、外部修改偵測（EditorExternal.cpp）。
+// 職責：編輯中的文件（每個分頁一份，共用一個 TextBox）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
+//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測。
 // 依賴：Core/TextFile、Core/PathUtil、Core/Text、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
@@ -7,9 +8,11 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Features
 {
@@ -28,45 +31,92 @@ namespace Features
         {
             std::function<void(std::wstring const&)> status;
             std::function<void(std::wstring const&)> titleChanged;    // 視窗標題
-            std::function<void(bool resetScroll)> documentChanged;    // 開檔、關檔、重新載入、路徑改變
+            std::function<void(bool resetScroll)> documentChanged;    // 開檔、關檔、切換、重新載入、路徑改變
             std::function<void()> textEdited;                         // 使用者編輯
             std::function<void()> scrolled;
+            std::function<void(int id, std::filesystem::path const& file, bool dirty)> infoChanged;   // 分頁標題用
+            std::function<void(bool canBack, bool canForward)> historyChanged;                      // 目前文件的 ← →
+            std::function<void(int id)> showDocument;                 // 要開的檔案已在其他分頁：切到那個分頁
         };
 
         static std::shared_ptr<Editor> Create(Views views, Hooks hooks);
 
-        winrt::fire_and_forget OpenFile(std::filesystem::path path);   // 有未儲存變更時會先詢問
+        // ----- 目前文件 -----
+        void OpenFile(std::filesystem::path path);   // 在目前文件開啟（記入歷史）；有未儲存變更時會先詢問
         bool Save();
-        void Close();
         winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmDiscardAsync();   // true＝可以繼續（已儲存或放棄）
-
         winrt::fire_and_forget CheckExternalChange();   // 磁碟上的檔案被修改或刪除時處理
-        void OnPathMoved(std::filesystem::path const& from, std::filesystem::path const& to);
-        void OnPathDeleted(std::filesystem::path const& path);
-        std::wstring UnsavedFileUnder(std::filesystem::path const& path) const;   // 目前檔案在 path（含）底下且未儲存時回傳檔名
+        void SetAppearance(std::wstring const& fontFamily, double fontSize, bool wrap);
 
         std::filesystem::path const& CurrentFile() const { return m_currentFile; }
         bool IsDirty() const { return m_dirty; }
         std::wstring Text() const;
         std::optional<double> ScrollRatio() const;   // 0～1；還沒有捲軸時回傳 nullopt
 
+        // ----- 多文件（EditorDocuments.cpp） -----
+        void SwitchTo(int id);                        // 切到文件 id（沒有就建立空白文件）
+        int ActiveId() const { return m_activeId; }
+        int DocumentWith(std::filesystem::path const& file) const;   // 已開啟該檔案的文件 id；0＝沒有
+        std::filesystem::path FileOf(int id) const;
+        winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmCloseAsync(int id);   // true＝可以關閉
+        void Drop(int id);                            // 丟棄文件（分頁已關閉）
+        winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmDiscardAllAsync();    // 關閉視窗前
+        bool AnyDirty() const;
+        void GoBack();
+        void GoForward();
+
+        void OnPathMoved(std::filesystem::path const& from, std::filesystem::path const& to);
+        void OnPathDeleted(std::filesystem::path const& path);
+        std::wstring UnsavedFileUnder(std::filesystem::path const& path) const;   // 有未儲存的文件在 path（含）底下時回傳檔名
+
     private:
+        // 非作用中的文件
+        struct Stash
+        {
+            std::filesystem::path file;
+            std::optional<std::filesystem::file_time_type> fileTime;
+            bool fileMissing{ false };
+            Core::TextFile::Format format;
+            std::wstring savedText;
+            std::wstring text;
+            bool dirty{ false };
+            double scroll{ 0 };
+            int caret{ 0 };
+            std::vector<std::filesystem::path> history;
+            size_t historyIndex{ 0 };
+        };
+        enum class HistoryMove { Push, Back, Forward };
+
         Editor(Views views, Hooks hooks);
         void Attach();
         void SetDirty(bool dirty);
         void UpdateTitle();
         void Reload(Core::TextFile::LoadResult const& result);
+        winrt::fire_and_forget Navigate(std::filesystem::path path, HistoryMove move);
+        void Load(std::filesystem::path const& path, Core::TextFile::LoadResult const& result);
+        void ShowEmpty();
+        Stash TakeActive();
+        void RestoreActive(Stash stash);
+        void NotifyInfo();
+        void NotifyHistory();
+        winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmStashAsync(int id);
 
         Views m_views;
         Hooks m_hooks;
         winrt::Microsoft::UI::Xaml::Controls::ScrollViewer m_scroller{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_recheckTimer{ nullptr };   // 對話框開著時延後檢查外部修改
 
+        // 作用中的文件
+        int m_activeId{ 0 };
         std::filesystem::path m_currentFile;
         std::optional<std::filesystem::file_time_type> m_fileTime;   // 載入／存檔時的修改時間
         bool m_fileMissing{ false };
         Core::TextFile::Format m_format;
         std::wstring m_savedText;
         bool m_dirty{ false };
+        std::vector<std::filesystem::path> m_history;
+        size_t m_historyIndex{ 0 };
+
+        std::map<int, Stash> m_stashed;
     };
 }

@@ -42,6 +42,7 @@ namespace Features
         void SetLocation(std::filesystem::path const& folder);   // 當成使用者輸入送出 Set-Location
         bool RunCommand(std::wstring const& command);            // 當成使用者輸入送出一行指令；shell 沒在執行回傳 false
         void Focus();
+        void SetAppearance(Platform::Settings const& settings);   // 字型、字級、主題、自訂顏色（立即套用）
 
     private:
         Terminal(Views views, Hooks hooks, Platform::Settings const& settings);

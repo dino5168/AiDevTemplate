@@ -89,6 +89,15 @@ namespace Features
         Post(msg.Stringify());
     }
 
+    void Terminal::SetAppearance(Platform::Settings const& settings)
+    {
+        m_settings.terminalFontFamily = settings.terminalFontFamily;
+        m_settings.terminalFontSize = settings.terminalFontSize;
+        m_settings.terminalTheme = settings.terminalTheme;
+        m_settings.terminalColors = settings.terminalColors;
+        if (m_ready) SendConfig();
+    }
+
     void Terminal::SendConfig()
     {
         JsonObject msg;

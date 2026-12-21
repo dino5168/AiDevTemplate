@@ -1,5 +1,5 @@
 #pragma once
-// 職責：版面配置：三個分隔條的拖曳、編輯／分割／預覽三種模式、面板大小。
+// 職責：版面配置：三個分隔條的拖曳、編輯／分割／預覽三種模式、面板大小（狀態列左段跟著資料夾樹的寬度）。
 // 依賴：Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
@@ -19,6 +19,7 @@ namespace Features
             winrt::Microsoft::UI::Xaml::Controls::Grid rightGrid{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Grid editorArea{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition treeColumn{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition statusTreeColumn{ nullptr };   // 狀態列左段，與資料夾樹同寬
             winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition editorColumn{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition previewSplitterColumn{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition previewColumn{ nullptr };
@@ -58,6 +59,7 @@ namespace Features
         Layout(Views views, Hooks hooks, State initial);
         void Attach();
         void ApplyPreviewRatio();
+        void SetTreeWidth(double width);
         void OnSplitterPressed(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void OnPointerMoved(winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void OnPointerReleased(winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);

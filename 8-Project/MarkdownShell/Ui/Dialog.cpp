@@ -23,6 +23,8 @@ namespace Ui
 
         ContentDialog dialog;
         dialog.XamlRoot(root);
+        // 對話框不在主視覺樹內，要自己跟上 App 的深淺色設定
+        if (auto content = root.Content().try_as<FrameworkElement>()) dialog.RequestedTheme(content.ActualTheme());
         dialog.Title(box_value(text.title));
         dialog.Content(box_value(text.content));
         if (!text.primary.empty()) dialog.PrimaryButtonText(text.primary);

@@ -88,7 +88,7 @@ namespace Features
 
     void Agent::RenderUsage()
     {
-        if (!m_usage)
+        if (!m_usage || !m_options.showUsage)
         {
             m_views.usage.Text(L"");
             return;

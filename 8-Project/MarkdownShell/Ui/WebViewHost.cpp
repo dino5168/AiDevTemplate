@@ -7,6 +7,34 @@ using namespace winrt::Microsoft::Web::WebView2::Core;
 
 namespace Ui
 {
+    namespace
+    {
+        std::wstring g_colorScheme = L"auto";
+
+        void ApplyColorScheme(CoreWebView2 const& core)
+        {
+            auto scheme = g_colorScheme == L"dark" ? CoreWebView2PreferredColorScheme::Dark
+                : g_colorScheme == L"light" ? CoreWebView2PreferredColorScheme::Light : CoreWebView2PreferredColorScheme::Auto;
+            try
+            {
+                core.Profile().PreferredColorScheme(scheme);
+            }
+            catch (hresult_error const&)
+            {
+                // 舊版 WebView2 Runtime 沒有 Profile：維持跟隨系統
+            }
+        }
+    }
+
+    void SetColorScheme(std::wstring const& theme, std::initializer_list<winrt::Microsoft::UI::Xaml::Controls::WebView2> views)
+    {
+        g_colorScheme = theme;
+        for (auto const& view : views)
+        {
+            if (auto core = view.CoreWebView2()) ApplyColorScheme(core);
+        }
+    }
+
     std::wstring HomeUrl(std::wstring const& hostName)
     {
         return L"https://" + hostName + L"/index.html";
@@ -33,6 +61,7 @@ namespace Ui
         }
 
         auto core = view.CoreWebView2();
+        ApplyColorScheme(core);
         auto settings = core.Settings();
         settings.IsStatusBarEnabled(false);
         settings.AreBrowserAcceleratorKeysEnabled(false);   // F5、Ctrl+P 等瀏覽器快捷鍵交給頁面或停用

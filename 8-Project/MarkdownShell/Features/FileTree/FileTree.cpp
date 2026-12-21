@@ -80,10 +80,7 @@ namespace Features
         }));
         tree.ItemInvoked(Ui::Weak(this, [](FileTree& self, auto&&, TreeViewItemInvokedEventArgs const& args) { self.OnItemInvoked(args); }));
 
-        m_views.newFileButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&)
-        {
-            if (!self.m_root.empty()) self.NewItem(self.SelectedFolder(), false);
-        }));
+        m_views.newFileButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&) { self.NewFile(); }));
         m_views.newFolderButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&)
         {
             if (!self.m_root.empty()) self.NewItem(self.SelectedFolder(), true);
@@ -126,6 +123,16 @@ namespace Features
         }
         StartWatcher();
         m_hooks.folderOpened(folder, changed);
+    }
+
+    void FileTree::NewFile()
+    {
+        if (m_root.empty())
+        {
+            m_hooks.status(L"請先開啟資料夾");
+            return;
+        }
+        NewItem(SelectedFolder(), false);
     }
 
     void FileTree::Stop()

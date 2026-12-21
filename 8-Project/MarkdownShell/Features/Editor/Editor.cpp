@@ -46,13 +46,25 @@ namespace Features
         m_recheckTimer.Tick(Ui::Weak(this, [](Editor& self, auto&&, auto&&) { self.CheckExternalChange(); }));
 
         UpdateTitle();
+        NotifyHistory();
     }
 
-    fire_and_forget Editor::OpenFile(fs::path path)
+    void Editor::OpenFile(fs::path path)
+    {
+        Navigate(std::move(path), HistoryMove::Push);
+    }
+
+    fire_and_forget Editor::Navigate(fs::path path, HistoryMove move)
     {
         auto self = shared_from_this();
-        if (path == m_currentFile) co_return;
-        if (!co_await ConfirmDiscardAsync()) co_return;
+        if (move == HistoryMove::Push && path == m_currentFile) co_return;
+        if (int other = DocumentWith(path); other != 0 && other != m_activeId)
+        {
+            m_hooks.showDocument(other);   // 同一個檔案只在一個分頁編輯，避免兩份內容互相覆蓋
+            co_return;
+        }
+        int id = m_activeId;
+        if (!co_await ConfirmDiscardAsync() || id != m_activeId) co_return;
 
         auto result = Core::TextFile::Load(path);
         if (!result.ok)
@@ -61,6 +73,24 @@ namespace Features
             co_return;
         }
 
+        switch (move)
+        {
+        case HistoryMove::Push:
+            if (!m_history.empty()) m_history.resize(m_historyIndex + 1);
+            m_history.push_back(path);
+            m_historyIndex = m_history.size() - 1;
+            break;
+        case HistoryMove::Back: --m_historyIndex; break;
+        case HistoryMove::Forward: ++m_historyIndex; break;
+        }
+        Load(path, result);
+        m_hooks.status(path.wstring());
+        NotifyHistory();
+        if (m_views.editor.Visibility() == Visibility::Visible) m_views.editor.Focus(FocusState::Programmatic);
+    }
+
+    void Editor::Load(fs::path const& path, Core::TextFile::LoadResult const& result)
+    {
         m_currentFile = path;   // 先設定，TextChanged 才會比對內容
         m_views.editor.Text(result.text);
         m_savedText = m_views.editor.Text();
@@ -70,11 +100,16 @@ namespace Features
         m_views.editor.IsReadOnly(false);
         m_views.saveButton.IsEnabled(true);
         m_views.title.Text(path.filename().wstring());
+        m_dirty = true;   // 強制 SetDirty 更新標記與標題
         SetDirty(false);
-        UpdateTitle();   // SetDirty 狀態沒變時不會更新標題
-        m_hooks.status(path.wstring());
         m_hooks.documentChanged(true);
-        if (m_views.editor.Visibility() == Visibility::Visible) m_views.editor.Focus(FocusState::Programmatic);
+    }
+
+    void Editor::SetAppearance(std::wstring const& fontFamily, double fontSize, bool wrap)
+    {
+        m_views.editor.FontFamily(Media::FontFamily(fontFamily));
+        m_views.editor.FontSize(fontSize);
+        m_views.editor.TextWrapping(wrap ? TextWrapping::Wrap : TextWrapping::NoWrap);
     }
 
     winrt::Windows::Foundation::IAsyncOperation<bool> Editor::ConfirmDiscardAsync()
@@ -113,7 +148,8 @@ namespace Features
         return true;
     }
 
-    void Editor::Close()
+    // 空白文件（新分頁）
+    void Editor::ShowEmpty()
     {
         m_currentFile.clear();   // 先清除，TextChanged 才不會把清空當成編輯
         m_fileTime.reset();
@@ -123,34 +159,9 @@ namespace Features
         m_views.editor.IsReadOnly(true);
         m_views.saveButton.IsEnabled(false);
         m_views.title.Text(L"");
+        m_dirty = true;
         SetDirty(false);
-        UpdateTitle();
         m_hooks.documentChanged(true);
-    }
-
-    void Editor::OnPathMoved(fs::path const& from, fs::path const& to)
-    {
-        if (m_currentFile.empty()) return;
-        if (Core::SamePath(m_currentFile, from)) m_currentFile = to;
-        else if (Core::IsUnder(m_currentFile, from)) m_currentFile = to / m_currentFile.lexically_relative(from);
-        else return;
-
-        m_views.title.Text(m_currentFile.filename().wstring());
-        UpdateTitle();
-        m_hooks.documentChanged(false);
-    }
-
-    void Editor::OnPathDeleted(fs::path const& path)
-    {
-        if (m_currentFile.empty()) return;
-        if (Core::SamePath(m_currentFile, path) || Core::IsUnder(m_currentFile, path)) Close();
-    }
-
-    std::wstring Editor::UnsavedFileUnder(fs::path const& path) const
-    {
-        if (!m_dirty || m_currentFile.empty()) return {};
-        if (!Core::SamePath(m_currentFile, path) && !Core::IsUnder(m_currentFile, path)) return {};
-        return m_currentFile.filename().wstring();
     }
 
     std::wstring Editor::Text() const
@@ -171,6 +182,7 @@ namespace Features
         m_dirty = dirty;
         m_views.dirtyMark.Visibility(dirty ? Visibility::Visible : Visibility::Collapsed);
         UpdateTitle();
+        NotifyInfo();
     }
 
     void Editor::UpdateTitle()

@@ -33,7 +33,7 @@ namespace Features
 
         struct Hooks
         {
-            std::function<void(std::filesystem::path const&)> openFile;
+            std::function<void(std::filesystem::path const&, bool newTab)> openFile;   // newTab：Ctrl+點選或右鍵「在新分頁開啟」
             std::function<void(std::wstring const&)> status;
             std::function<void(std::filesystem::path const& root, bool changed)> folderOpened;
             std::function<void(bool manual)> filesChanged;   // 樹已依磁碟同步；manual＝使用者按重新整理
@@ -48,6 +48,7 @@ namespace Features
         std::filesystem::path const& Root() const { return m_root; }
         void OpenFolder(std::filesystem::path const& folder);
         winrt::fire_and_forget PickFolder();
+        void NewFile();   // 在選取的資料夾（沒有就根目錄）新增檔案並就地命名
         void Stop();   // 停止監看（視窗關閉時）
 
     private:

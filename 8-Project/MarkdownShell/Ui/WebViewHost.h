@@ -1,10 +1,11 @@
 #pragma once
-// 職責：WebView2 共用初始化：檢查本機頁面、關閉瀏覽器功能、對應虛擬主機、攔截站外導覽。
+// 職責：WebView2 共用初始化：檢查本機頁面、關閉瀏覽器功能、對應虛擬主機、攔截站外導覽；網頁的深淺色。
 // 依賴：Platform/Shell
 // 執行緒：UI 執行緒
 
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <string>
 
 namespace Ui
@@ -23,4 +24,7 @@ namespace Ui
         winrt::Microsoft::UI::Xaml::Controls::WebView2 view, WebViewSetup setup, std::function<void(std::wstring const&)> onExternal);
 
     std::wstring HomeUrl(std::wstring const& hostName);   // https://<host>/index.html
+
+    // 網頁的 prefers-color-scheme：auto（跟隨系統）| light | dark。之後才初始化的 WebView2 也會套用。
+    void SetColorScheme(std::wstring const& theme, std::initializer_list<winrt::Microsoft::UI::Xaml::Controls::WebView2> views);
 }

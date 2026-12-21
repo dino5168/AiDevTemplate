@@ -39,7 +39,16 @@ namespace Features
             std::function<void(std::wstring const&)> status;
         };
 
+        struct Options
+        {
+            bool notify{ true };      // App 不在前景時發 Windows 通知
+            bool flash{ true };       // App 不在前景時閃工作列
+            bool showUsage{ true };   // 狀態列顯示額度
+        };
+
         static std::shared_ptr<Agent> Create(Views views, Hooks hooks);
+
+        void SetOptions(Options options);
 
         // 給終端機啟動 shell 用：產生設定檔、啟動 pipe，回傳要加的環境變數與 claude 函式
         Platform::PseudoTerminal::Options ShellOptions();
@@ -63,6 +72,7 @@ namespace Features
         winrt::Microsoft::UI::Xaml::Media::Brush m_usageBrush{ nullptr };   // 額度文字的預設顏色
         Platform::AgentChannel m_channel;
         Platform::Notifier m_notifier;
+        Options m_options;
         Core::AgentState m_state;
         std::optional<Core::AgentUsage> m_usage;
         std::wstring m_pipeName;

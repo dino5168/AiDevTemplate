@@ -33,7 +33,7 @@ namespace Features
 
     void Layout::Attach()
     {
-        m_views.treeColumn.Width(GridLengthHelper::FromPixels(std::max(MinTreeWidth, m_state.treeWidth)));
+        SetTreeWidth(std::max(MinTreeWidth, m_state.treeWidth));
         m_views.shellRow.Height(GridLengthHelper::FromPixels(std::max(MinShellHeight, m_state.shellHeight)));
 
         for (auto const& splitter : { m_views.treeSplitter, m_views.shellSplitter, m_views.previewSplitter })
@@ -107,6 +107,12 @@ namespace Features
         return s;
     }
 
+    void Layout::SetTreeWidth(double width)
+    {
+        m_views.treeColumn.Width(GridLengthHelper::FromPixels(width));
+        m_views.statusTreeColumn.Width(GridLengthHelper::FromPixels(width));
+    }
+
     void Layout::ApplyPreviewRatio()
     {
         if (m_state.viewMode != Split) return;
@@ -154,7 +160,7 @@ namespace Features
         {
             double maxWidth = std::max(MinTreeWidth, m_views.mainGrid.ActualWidth() - MinEditorWidth);
             double width = std::clamp(m_dragOrigin + (pt.X - m_dragStart), MinTreeWidth, maxWidth);
-            m_views.treeColumn.Width(GridLengthHelper::FromPixels(width));
+            SetTreeWidth(width);
             break;
         }
         case DragTarget::Shell:

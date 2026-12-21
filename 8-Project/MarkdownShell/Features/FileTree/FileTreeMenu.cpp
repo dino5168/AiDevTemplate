@@ -111,6 +111,11 @@ namespace Features
             menu.Items().Append(item);
         };
 
+        if (!isRoot && !info->isDirectory && Core::IsEditableText(target))
+        {
+            add(L"在新分頁開啟", L"\uE141", [target](FileTree& self) { self.m_hooks.openFile(target, true); }, L"Ctrl+點選");
+            menu.Items().Append(MenuFlyoutSeparator());
+        }
         add(L"新增檔案", L"\uE0CD", [folder](FileTree& self) { self.NewItem(folder, false); });
         add(L"新增資料夾", L"\uE0DE", [folder](FileTree& self) { self.NewItem(folder, true); });
         if (!isRoot)
@@ -183,7 +188,12 @@ namespace Features
         if (!info) return;
 
         if (info->isDirectory) node.IsExpanded(!node.IsExpanded());
-        else if (Core::IsEditableText(info->path)) m_hooks.openFile(info->path);
+        else if (Core::IsEditableText(info->path))
+        {
+            auto ctrl = winrt::Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(winrt::Windows::System::VirtualKey::Control);
+            bool ctrlDown = (static_cast<uint32_t>(ctrl) & static_cast<uint32_t>(winrt::Windows::UI::Core::CoreVirtualKeyStates::Down)) != 0;
+            m_hooks.openFile(info->path, ctrlDown);
+        }
         else m_hooks.status(L"目前只能開啟文字檔：" + info->path.filename().wstring());
     }
 

@@ -150,11 +150,18 @@ namespace Features
         if (change.notify) Notify();
     }
 
+    void Agent::SetOptions(Options options)
+    {
+        m_options = options;
+        RenderUsage();
+    }
+
     // 只在 App 不在前景時提醒
     void Agent::Notify()
     {
         if (m_hooks.isWindowActive()) return;
-        Platform::Notifier::FlashTaskbar(m_hooks.window());
+        if (m_options.flash) Platform::Notifier::FlashTaskbar(m_hooks.window());
+        if (!m_options.notify) return;
 
         bool needsYou = m_state.Status() == Core::AgentStatus::NeedsYou;
         std::wstring title = needsYou ? L"Claude 需要你" : L"Claude 已完成";

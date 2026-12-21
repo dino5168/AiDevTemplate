@@ -1,6 +1,7 @@
 #pragma once
-// 職責：主視窗。建立各 Feature、把 XAML 元素交給它們、接 Hooks；標題列、關閉確認、設定檔讀寫。
-// 依賴：Features/*、Platform/Settings
+// 職責：主視窗。MainWindow.xaml.cpp：建立各 Feature、把 XAML 元素交給它們、接 Hooks；標題列、關閉確認。
+//       MainWindowTabs.cpp：分頁與文件的接線（開檔、關分頁、還原分頁）、套用設定、設定檔讀寫。
+// 依賴：Features/*、Platform/Settings、Ui/WebViewHost
 
 #include "MainWindow.g.h"
 #include "Features/Agent/Agent.h"
@@ -8,6 +9,8 @@
 #include "Features/FileTree/FileTree.h"
 #include "Features/Layout/Layout.h"
 #include "Features/Preview/Preview.h"
+#include "Features/SettingsPage/SettingsPage.h"
+#include "Features/Tabs/Tabs.h"
 #include "Features/Terminal/Terminal.h"
 #include "Platform/Settings.h"
 
@@ -25,6 +28,14 @@ namespace winrt::MarkdownShell::implementation
         winrt::fire_and_forget HandleCloseRequest();
         void ShowStatus(std::wstring const& text);
 
+        // MainWindowTabs.cpp
+        void OpenFile(std::filesystem::path const& path, bool newTab);
+        winrt::fire_and_forget CloseTab(int id, bool isSettings);
+        void RestoreTabs();
+        void SaveTabs();
+        void ApplySettings(Platform::Settings const& preferences, bool save);
+        void ApplyTheme();
+
         Platform::Settings m_settings;
         bool m_forceClose{ false };
 
@@ -34,6 +45,8 @@ namespace winrt::MarkdownShell::implementation
         std::shared_ptr<Features::Terminal> m_terminal;
         std::shared_ptr<Features::Layout> m_layout;
         std::shared_ptr<Features::Agent> m_agent;
+        std::shared_ptr<Features::Tabs> m_tabs;
+        std::shared_ptr<Features::SettingsPage> m_settingsPage;
     };
 }
 
