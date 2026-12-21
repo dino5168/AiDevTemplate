@@ -187,7 +187,7 @@ namespace Features
 
         m_shellExited = false;
         std::wstring error;
-        if (m_shell.Start(startDir.wstring(), m_cols, m_rows, std::move(callbacks), error))
+        if (m_shell.Start(startDir.wstring(), m_cols, m_rows, std::move(callbacks), error, m_hooks.shellOptions()))
         {
             m_views.title.Text(m_shell.ShellName());
         }
@@ -201,6 +201,7 @@ namespace Features
     void Terminal::RestartShell()
     {
         m_shell.Stop();
+        m_hooks.shellStopped();
         {
             std::lock_guard lock(m_pendingLock);
             m_pendingOutput.clear();   // 舊 shell 殘留的輸出不要出現在新畫面上
@@ -214,6 +215,7 @@ namespace Features
     {
         if (m_shellExited) return;
         m_shell.Stop();
+        m_hooks.shellStopped();
         FlushOutput();
         m_shellExited = true;
         PostText(L"output", L"\r\n\x1b[90m[" + m_shell.ShellName() + L" 已結束（代碼 " + std::to_wstring(code) +
@@ -260,6 +262,13 @@ namespace Features
             if (c == L'\'' || c == L'\u2018' || c == L'\u2019') escaped.push_back(c);
         }
         m_shell.Write(L"Set-Location -LiteralPath '" + escaped + L"'\r");
+    }
+
+    bool Terminal::RunCommand(std::wstring const& command)
+    {
+        if (!m_shell.IsRunning() || m_shellExited) return false;
+        m_shell.Write(command + L"\r");
+        return true;
     }
 
     void Terminal::Focus()

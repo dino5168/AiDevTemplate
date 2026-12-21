@@ -32,3 +32,12 @@
 - Ribbon 加「顯示／隱藏資料夾樹」「顯示／隱藏終端機」切換。
 - 深色配色改用 Obsidian 色票（側欄較深、編輯區較淺），目前沿用 Mica＋系統色。
 - 檔案總管加排序方式按鈕。
+
+## Agent（系統目標 V2 以後，參考 Orca ADE）
+- [ ] 多任務：多個終端機分頁，各跑一個 Agent，並有任務清單（Todo / In progress / Done）
+- [ ] 每個任務自動建立 git worktree 與分支
+- [ ] 監看 worktree 的檔案變化，即時顯示並排的 git diff
+- [ ] 協調者／工作者的多 Agent 編排（用結構化訊息回報，例如 worker_done）
+- [ ] 支援 Codex 等其他 Agent CLI
+- [ ] 終端機多分頁後，每個分頁各自追蹤一個 claude session（目前只追蹤一個）
+- [ ] 尚未信任的資料夾不會執行 hooks：偵測到 claude 在跑卻收不到 hook 時提示使用者

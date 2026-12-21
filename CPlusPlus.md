@@ -216,6 +216,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小 |
+| `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
+| `Agent/AgentView.cpp` | 狀態列的狀態燈號、文字、額度與倒數 |
 
 ### Ui
 | 檔案 | 職責 |
@@ -231,6 +233,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Platform/FolderWatcher.*` | `ReadDirectoryChangesW` 監看（回呼在背景執行緒） |
 | `Platform/PseudoTerminal.*` | ConPTY 執行 PowerShell（回呼在背景執行緒） |
 | `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫 |
+| `Platform/AgentChannel.*` | named pipe 伺服器，接收 AgentBridge.exe 的訊息（回呼在背景執行緒） |
+| `Platform/Notifier.*` | 閃工作列（FlashWindowEx）、Windows 通知（AppNotification） |
 
 ### Core
 | 檔案 | 職責 |
@@ -240,3 +244,11 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |
+| `Core/AgentEvent.*` | 解析 Claude Code hook／statusLine 的 JSON |
+| `Core/AgentState.*` | Agent 狀態機（Off／Idle／Working／NeedsYou／Done）與是否通知 |
+| `Core/AgentConfig.*` | 產生 agent-settings.json 與終端機的 `claude` 函式 |
+
+### 其他專案
+| 路徑（相對於 `8-Project/`） | 職責 |
+|---|---|
+| `AgentBridge/AgentBridge.cpp` | Claude Code hook／statusLine 指令：stdin JSON → named pipe；輸出到 MarkdownShell.exe 同資料夾（不受 Check-CppRules 檢查） |

@@ -55,6 +55,16 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 | `terminalTheme` | `auto` | `auto`（跟隨系統）／`dark`（Campbell）／`light`（One Half Light，自動提高對比） |
 | `terminalColors` | （空） | 覆寫個別顏色，例：`background=#1e1e2e; foreground=#cdd6f4; red=#f38ba8`。可用鍵：background、foreground、cursor、cursorAccent、selectionBackground、black、red、green、yellow、blue、magenta、cyan、white 與 bright 開頭的版本（brightRed…） |
 
+## Claude Code 監控
+
+- 在 App 的終端機執行 `claude`（或按 Ribbon 的機器人按鈕／Ctrl+Shift+A），狀態列左側會顯示：● 灰 就緒、● 藍 執行中（工具名稱＋經過時間）、● 橘 需要你（權限詢問）、● 綠 已完成（這一輪的用時＋回覆摘要），以及 5 小時／7 天額度與重置倒數（超過 80% 變橘色；沒有訂閱額度時顯示 context 與費用）。
+- 需要你或完成、且 App 不在前景時：閃工作列按鈕＋Windows 通知，點通知回到 App 並聚焦終端機。
+- 原理：Claude Code 的 hooks 與 statusLine 指向 `AgentBridge.exe`（與 MarkdownShell.exe 同資料夾），它把 stdin 的 JSON 經 named pipe `\\.\pipe\MarkdownShell-<pid>` 送給 App。
+  - 設定檔：App 產生 `%LOCALAPPDATA%\MarkdownShell\agent-settings.json`，以 `claude --settings` 帶入，**不修改** `~/.claude/settings.json`。
+  - 終端機啟動 pwsh 時設環境變數 `MDSHELL_PIPE`，並用 `-NoExit -Command` 定義 `claude` 函式自動加上 `--settings`（只在 App 的終端機有效）。在 App 外執行的 claude 沒有這個變數，AgentBridge 會直接結束。
+  - statusLine：沿用使用者原本的設定，AgentBridge 先把 JSON 轉給 App，再執行原本的指令（存在 `statusline-original.txt`）並印出結果，所以 claude 裡看到的 statusLine 不變。
+- 限制：尚未被 Claude Code「信任」的資料夾不會執行 hooks；同一個終端機只追蹤一個 claude session。
+
 ## 原始碼結構
 
 分層（Core → Platform → Ui → Features → App）、模組地圖與 C++ 寫作規範見根目錄的 [`CPlusPlus.md`](../CPlusPlus.md)。建置前會自動執行 `tools/Check-CppRules.ps1` 檢查分層與檔案大小。
@@ -82,6 +92,7 @@ nuget restore MarkdownShell\packages.config -PackagesDirectory packages
 | F2 / Delete（焦點在樹上） | 重新命名 / 刪除選取的項目 |
 | Ctrl+S | 儲存目前檔案（焦點在預覽也有效） |
 | Ctrl+1 / 2 / 3 | 編輯 / 分割 / 預覽 模式 |
+| Ctrl+Shift+A | 在終端機啟動 Claude Code（焦點在終端機時無效，直接打 `claude` 即可） |
 | 終端機 Ctrl+C | 有選取時複製，否則中斷（^C） |
 | 終端機 Ctrl+V / Ctrl+Shift+V / Shift+Insert | 貼上 |
 | 終端機 右鍵 | 有選取時複製，否則貼上 |

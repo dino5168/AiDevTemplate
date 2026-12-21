@@ -46,6 +46,31 @@ namespace Platform
             return std::wstring(systemDir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
         }
 
+        // 目前行程的環境變數＋overrides，組成 CreateProcess 用的環境區塊（名稱不分大小寫）
+        std::wstring BuildEnvironment(std::vector<std::pair<std::wstring, std::wstring>> const& overrides)
+        {
+            std::wstring block;
+            if (auto strings = GetEnvironmentStringsW())
+            {
+                for (auto p = strings; *p; p += wcslen(p) + 1)
+                {
+                    std::wstring_view entry(p);
+                    auto eq = entry.find(L'=', 1);   // 開頭的 '=' 是隱藏變數（例如 =C:）
+                    auto name = entry.substr(0, eq);
+                    bool replaced = std::ranges::any_of(overrides, [&](auto const& o)
+                    {
+                        return CompareStringOrdinal(o.first.c_str(), static_cast<int>(o.first.size()),
+                            name.data(), static_cast<int>(name.size()), TRUE) == CSTR_EQUAL;
+                    });
+                    if (!replaced) block.append(entry).push_back(L'\0');
+                }
+                FreeEnvironmentStringsW(strings);
+            }
+            for (auto const& [name, value] : overrides) block.append(name).append(L"=").append(value).push_back(L'\0');
+            block.push_back(L'\0');
+            return block;
+        }
+
         void CloseIf(HANDLE& h)
         {
             if (h)
@@ -61,7 +86,8 @@ namespace Platform
         Stop();
     }
 
-    bool PseudoTerminal::Start(std::wstring const& workingDirectory, short cols, short rows, Callbacks callbacks, std::wstring& error)
+    bool PseudoTerminal::Start(std::wstring const& workingDirectory, short cols, short rows, Callbacks callbacks, std::wstring& error,
+        Options const& options)
     {
         Stop();
         m_callbacks = std::move(callbacks);
@@ -109,10 +135,16 @@ namespace Platform
         auto shellPath = FindShell();
         m_shellName = shellPath.ends_with(L"pwsh.exe") ? L"PowerShell 7" : L"Windows PowerShell";
         std::wstring commandLine = L"\"" + shellPath + L"\" -NoLogo";
+        if (!options.startupCommand.empty())
+        {
+            // 在使用者的 profile 之後執行；-NoExit 讓 shell 留著給使用者操作
+            commandLine += L" -NoExit -Command \"" + options.startupCommand + L"\"";
+        }
+        auto environment = options.environment.empty() ? std::wstring() : BuildEnvironment(options.environment);
 
         PROCESS_INFORMATION pi{};
         BOOL ok = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, nullptr,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, environment.empty() ? nullptr : environment.data(),
             workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &si.StartupInfo, &pi);
         DWORD lastError = GetLastError();
         DeleteProcThreadAttributeList(attrs);

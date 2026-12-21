@@ -10,6 +10,8 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 namespace Platform
 {
@@ -26,12 +28,20 @@ namespace Platform
             std::function<void(DWORD)> exited;          // shell 行程結束（參數為結束代碼）；Stop() 造成的結束不會通知
         };
 
+        // 啟動 shell 的額外設定
+        struct Options
+        {
+            std::vector<std::pair<std::wstring, std::wstring>> environment;   // 加入／覆寫的環境變數
+            std::wstring startupCommand;   // 啟動後先執行的 PowerShell 指令（-NoExit -Command，不會顯示在畫面上；不可含雙引號）
+        };
+
         PseudoTerminal() = default;
         PseudoTerminal(PseudoTerminal const&) = delete;
         PseudoTerminal& operator=(PseudoTerminal const&) = delete;
         ~PseudoTerminal();
 
-        bool Start(std::wstring const& workingDirectory, short cols, short rows, Callbacks callbacks, std::wstring& error);
+        bool Start(std::wstring const& workingDirectory, short cols, short rows, Callbacks callbacks, std::wstring& error,
+            Options const& options = {});
         void Stop();
         bool IsRunning() const { return m_process != nullptr && !m_exited; }
 

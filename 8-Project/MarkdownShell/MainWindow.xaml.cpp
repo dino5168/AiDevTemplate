@@ -62,8 +62,26 @@ namespace winrt::MarkdownShell::implementation
 
         m_terminal = Features::Terminal::Create({ TerminalView(), TerminalMessage(), ShellTitle(), ShellClearButton(), ShellRestartButton() }, {
             .startFolder = [this] { return m_fileTree->Root(); },
-            .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); } },
+            .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); },
+            .shellOptions = [this] { return m_agent->ShellOptions(); },
+            .shellStopped = [this] { m_agent->ShellStopped(); } },
             m_settings);
+
+        auto hwnd = [this] { return Microsoft::UI::GetWindowFromWindowId(AppWindow().Id()); };
+        m_agent = Features::Agent::Create({ AgentPanel(), AgentDot(), AgentText(), AgentUsage(), AgentButton() }, {
+            .runInShell = [this](std::wstring const& command) { return m_terminal->RunCommand(command); },
+            .focusShell = [this] { m_terminal->Focus(); },
+            .isWindowActive = [hwnd] { return GetForegroundWindow() == hwnd(); },
+            .activateWindow = [this, hwnd]
+            {
+                using namespace winrt::Microsoft::UI::Windowing;
+                auto presenter = AppWindow().Presenter().try_as<OverlappedPresenter>();
+                if (presenter && presenter.State() == OverlappedPresenterState::Minimized) presenter.Restore();
+                Activate();
+                SetForegroundWindow(hwnd());
+            },
+            .window = hwnd,
+            .status = status });
 
         m_fileTree = Features::FileTree::Create({
             .tree = FolderTree(), .overlay = TreeOverlay(), .folderTitle = FolderTitle(), .emptyPanel = EmptyFolderPanel(),
@@ -167,6 +185,7 @@ namespace winrt::MarkdownShell::implementation
         m_settings.Save();
         m_fileTree->Stop();
         m_terminal->Stop();
+        m_agent->Stop();
     }
 
     void MainWindow::ShowStatus(std::wstring const& text)

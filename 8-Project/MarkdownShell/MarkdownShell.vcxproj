@@ -116,10 +116,15 @@
     <ClInclude Include="Core\FileUrl.h" />
     <ClInclude Include="Core\Embeds.h" />
     <ClInclude Include="Core\TextFile.h" />
+    <ClInclude Include="Core\AgentEvent.h" />
+    <ClInclude Include="Core\AgentState.h" />
+    <ClInclude Include="Core\AgentConfig.h" />
     <ClInclude Include="Platform\Shell.h" />
     <ClInclude Include="Platform\FolderWatcher.h" />
     <ClInclude Include="Platform\PseudoTerminal.h" />
     <ClInclude Include="Platform\Settings.h" />
+    <ClInclude Include="Platform\AgentChannel.h" />
+    <ClInclude Include="Platform\Notifier.h" />
     <ClInclude Include="Ui\XamlHelpers.h" />
     <ClInclude Include="Ui\Dialog.h" />
     <ClInclude Include="Ui\WebViewHost.h" />
@@ -128,6 +133,7 @@
     <ClInclude Include="Features\Preview\Preview.h" />
     <ClInclude Include="Features\Terminal\Terminal.h" />
     <ClInclude Include="Features\Layout\Layout.h" />
+    <ClInclude Include="Features\Agent\Agent.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -151,10 +157,15 @@
     <ClCompile Include="Core\FileUrl.cpp" />
     <ClCompile Include="Core\Embeds.cpp" />
     <ClCompile Include="Core\TextFile.cpp" />
+    <ClCompile Include="Core\AgentEvent.cpp" />
+    <ClCompile Include="Core\AgentState.cpp" />
+    <ClCompile Include="Core\AgentConfig.cpp" />
     <ClCompile Include="Platform\Shell.cpp" />
     <ClCompile Include="Platform\FolderWatcher.cpp" />
     <ClCompile Include="Platform\PseudoTerminal.cpp" />
     <ClCompile Include="Platform\Settings.cpp" />
+    <ClCompile Include="Platform\AgentChannel.cpp" />
+    <ClCompile Include="Platform\Notifier.cpp" />
     <ClCompile Include="Ui\XamlHelpers.cpp" />
     <ClCompile Include="Ui\Dialog.cpp" />
     <ClCompile Include="Ui\WebViewHost.cpp" />
@@ -166,6 +177,8 @@
     <ClCompile Include="Features\Preview\Preview.cpp" />
     <ClCompile Include="Features\Terminal\Terminal.cpp" />
     <ClCompile Include="Features\Layout\Layout.cpp" />
+    <ClCompile Include="Features\Agent\Agent.cpp" />
+    <ClCompile Include="Features\Agent\AgentView.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>

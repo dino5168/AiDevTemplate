@@ -30,6 +30,8 @@ namespace Features
         {
             std::function<std::filesystem::path()> startFolder;   // shell 的起始資料夾；空＝使用者資料夾
             std::function<void(int mode)> setViewMode;            // 終端機頁按 Ctrl+1/2/3
+            std::function<Platform::PseudoTerminal::Options()> shellOptions;   // 啟動 shell 時加的環境變數與啟動指令
+            std::function<void()> shellStopped;                   // shell 結束或被重新啟動
         };
 
         static std::shared_ptr<Terminal> Create(Views views, Hooks hooks, Platform::Settings const& settings);
@@ -38,6 +40,7 @@ namespace Features
         void Stop();
         bool IsRunning() const { return m_shell.IsRunning(); }
         void SetLocation(std::filesystem::path const& folder);   // 當成使用者輸入送出 Set-Location
+        bool RunCommand(std::wstring const& command);            // 當成使用者輸入送出一行指令；shell 沒在執行回傳 false
         void Focus();
 
     private:

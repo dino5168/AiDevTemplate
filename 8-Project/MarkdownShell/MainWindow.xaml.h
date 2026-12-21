@@ -3,6 +3,7 @@
 // 依賴：Features/*、Platform/Settings
 
 #include "MainWindow.g.h"
+#include "Features/Agent/Agent.h"
 #include "Features/Editor/Editor.h"
 #include "Features/FileTree/FileTree.h"
 #include "Features/Layout/Layout.h"
@@ -32,6 +33,7 @@ namespace winrt::MarkdownShell::implementation
         std::shared_ptr<Features::Preview> m_preview;
         std::shared_ptr<Features::Terminal> m_terminal;
         std::shared_ptr<Features::Layout> m_layout;
+        std::shared_ptr<Features::Agent> m_agent;
     };
 }
 

@@ -50,13 +50,32 @@
                         <KeyboardAccelerator Modifiers="Control" Key="S" />
                     </Button.KeyboardAccelerators>
                 </Button>
+                <Button x:Name="AgentButton" Style="{StaticResource RibbonButtonStyle}"
+                        ToolTipService.ToolTip="在終端機啟動 Claude Code (Ctrl+Shift+A)" ToolTipService.Placement="Right" AutomationProperties.Name="啟動 Claude Code">
+                    <FontIcon Style="{StaticResource IconStyle}" FontSize="18" Glyph="&#xE1BB;" />
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control,Shift" Key="A" />
+                    </Button.KeyboardAccelerators>
+                </Button>
             </StackPanel>
         </Grid>
 
         <!-- ===== 狀態列（右下角，Obsidian 風格） ===== -->
         <Grid Grid.Row="2" Grid.Column="1" Padding="12,2" MinHeight="24"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <!-- 左：Claude Code 狀態與額度（沒有 claude 在執行時隱藏） -->
+            <StackPanel x:Name="AgentPanel" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                <Ellipse x:Name="AgentDot" Width="8" Height="8" VerticalAlignment="Center" />
+                <TextBlock x:Name="AgentText" FontSize="12" MaxWidth="560" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="AgentUsage" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </StackPanel>
+            <TextBlock x:Name="StatusText" Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right" FontSize="12"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
         </Grid>
 
