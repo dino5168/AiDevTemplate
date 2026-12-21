@@ -197,6 +197,12 @@ namespace winrt::MarkdownShell::implementation
         titleBar.ButtonBackgroundColor(Windows::UI::Color{ 0, 0, 0, 0 });
         titleBar.ButtonInactiveBackgroundColor(Windows::UI::Color{ 0, 0, 0, 0 });
 
+        // 視窗圖示（工作列、Alt+Tab）：取 AppIcon.rc 的資源 1；exe 本身的圖示由資源自動帶出
+        if (auto icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED)))
+        {
+            appWindow.SetIcon(Microsoft::UI::GetIconIdFromIcon(icon));
+        }
+
         double scale = GetDpiForWindow(Microsoft::UI::GetWindowFromWindowId(appWindow.Id())) / 96.0;
         appWindow.Resize({ static_cast<int32_t>(1280 * scale), static_cast<int32_t>(820 * scale) });
 

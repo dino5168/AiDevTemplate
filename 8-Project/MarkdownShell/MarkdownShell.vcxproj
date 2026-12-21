@@ -221,6 +221,11 @@
       <SubType>Code</SubType>
     </Midl>
   </ItemGroup>
+  <!-- 程式圖示（exe、工作列、Alt+Tab），由 tools/Make-AppIcon.py 產生 -->
+  <ItemGroup>
+    <ResourceCompile Include="AppIcon.rc" />
+    <Image Include="AppIcon.ico" />
+  </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />
   </ItemGroup>
