@@ -54,8 +54,13 @@ namespace Features
             self.m_dragSource = info->path;
             args.Data().SetText(info->path.wstring());
             args.Data().RequestedOperation(DataPackageOperation::Copy);
+            self.m_hooks.dragStarted(info->path);
         }));
-        tree.DragItemsCompleted(Ui::Weak(this, [](FileTree& self, auto&&, auto&&) { self.m_dragSource.clear(); }));
+        tree.DragItemsCompleted(Ui::Weak(this, [](FileTree& self, auto&&, auto&&)
+        {
+            self.m_dragSource.clear();
+            self.m_hooks.dragEnded();
+        }));
 
         tree.AddHandler(UIElement::DragOverEvent(), box_value(DragEventHandler(Ui::Weak(this, [](FileTree& self, auto&&, DragEventArgs const& e)
         {

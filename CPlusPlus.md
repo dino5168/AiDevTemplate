@@ -217,7 +217,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入 |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
-| `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟 |
+| `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
 | `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／新分頁／設定）、分頁快捷鍵 |
 | `ImageViewer/ImageViewer.*` | 圖片分頁：背景讀檔、符合視窗／100%、Ctrl+滾輪縮放、尺寸與縮放資訊 |

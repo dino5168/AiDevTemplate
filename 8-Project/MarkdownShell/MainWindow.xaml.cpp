@@ -87,7 +87,8 @@ namespace winrt::MarkdownShell::implementation
             { m_settings.treeWidth, m_settings.shellHeight,
               m_settings.startupViewMode >= 0 ? m_settings.startupViewMode : m_settings.previewMode, m_settings.previewRatio });
 
-        m_terminal = Features::Terminal::Create({ TerminalView(), TerminalMessage(), ShellTitle(), ShellClearButton(), ShellRestartButton() }, {
+        m_terminal = Features::Terminal::Create({ TerminalView(), TerminalMessage(), ShellTitle(), ShellClearButton(), ShellRestartButton(),
+            TerminalDropZone(), TerminalDropText() }, {
             .startFolder = [this] { return m_fileTree->Root(); },
             .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); },
             .shellOptions = [this] { return m_agent->ShellOptions(); },
@@ -167,7 +168,9 @@ namespace winrt::MarkdownShell::implementation
                 }
                 m_terminal->SetLocation(folder);
                 m_terminal->Focus();
-            } });
+            },
+            .dragStarted = [this](fs::path const& path) { m_terminal->BeginFileDrag(path); },
+            .dragEnded = [this] { m_terminal->EndFileDrag(); } });
 
         m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {
             .changed = [this](Platform::Settings const& preferences) { ApplySettings(preferences, true); },

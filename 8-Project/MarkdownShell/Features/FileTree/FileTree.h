@@ -41,6 +41,8 @@ namespace Features
             std::function<void(std::filesystem::path const&)> pathDeleted;
             std::function<std::wstring(std::filesystem::path const&)> unsavedFileUnder;   // 刪除前警告用；空＝沒有
             std::function<void(std::filesystem::path const& folder)> openInTerminal;
+            std::function<void(std::filesystem::path const&)> dragStarted;   // 開始拖曳項目（可拖到別的面板）
+            std::function<void()> dragEnded;
         };
 
         static std::shared_ptr<FileTree> Create(Views views, Hooks hooks);

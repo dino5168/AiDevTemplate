@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Features/Terminal/Terminal.h"
 #include "Core/FileUrl.h"
+#include "Core/PathUtil.h"
 #include "Platform/Shell.h"
 #include "Ui/WebViewHost.h"
 #include "Ui/XamlHelpers.h"
@@ -39,6 +40,48 @@ namespace Features
             self.m_views.view.Focus(FocusState::Programmatic);
         }));
         m_views.restartButton.Click(Ui::Weak(this, [](Terminal& self, auto&&, auto&&) { self.RestartShell(); }));
+
+        // 放置區只在檔案樹拖曳時顯示（WebView2 不會把拖放交給 XAML）；接受 Copy，樹不會搬動節點
+        m_views.dropZone.DragOver(Ui::Weak(this, [](Terminal& self, auto&&, DragEventArgs const& e)
+        {
+            if (self.m_dragPath.empty()) return;
+            e.AcceptedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
+            auto ui = e.DragUIOverride();
+            ui.Caption(L"插入 @" + Core::DisplayName(self.m_dragPath));
+            ui.IsCaptionVisible(true);
+            ui.IsGlyphVisible(false);
+            e.Handled(true);
+        }));
+        m_views.dropZone.Drop(Ui::Weak(this, [](Terminal& self, auto&&, DragEventArgs const& e)
+        {
+            e.Handled(true);
+            self.DropFile();
+        }));
+    }
+
+    void Terminal::BeginFileDrag(fs::path const& path)
+    {
+        if (m_views.view.Visibility() != Visibility::Visible) return;   // WebView2 無法載入
+        m_dragPath = path;
+        m_views.dropText.Text(L"放開以插入 @" + Core::DisplayName(path));
+        m_views.dropZone.Visibility(Visibility::Visible);
+    }
+
+    void Terminal::EndFileDrag()
+    {
+        m_dragPath.clear();
+        m_views.dropZone.Visibility(Visibility::Collapsed);
+    }
+
+    void Terminal::DropFile()
+    {
+        auto path = m_dragPath.wstring();
+        EndFileDrag();
+        if (path.empty() || m_shellExited) return;
+        // 路徑有空白時加引號；用貼上（bracketed paste）送出，claude 的 @ 補全選單不會吃掉後續的 Enter
+        auto mention = path.find(L' ') == std::wstring::npos ? L"@" + path : L"@\"" + path + L"\"";
+        PostText(L"paste", mention + L" ");
+        Focus();
     }
 
     fire_and_forget Terminal::Initialize()

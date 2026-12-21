@@ -321,6 +321,12 @@
                             <TextBlock x:Name="TerminalMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Border x:Name="TerminalDropZone" Visibility="Collapsed" AllowDrop="True"
+                                    Background="{ThemeResource SmokeFillColorDefaultBrush}"
+                                    BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
+                                <TextBlock x:Name="TerminalDropText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" Margin="16" FontWeight="SemiBold" />
+                            </Border>
                         </Grid>
                     </Border>
                 </Grid>

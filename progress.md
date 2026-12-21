@@ -12,12 +12,14 @@
 - [x] 3-UI/1-Ui調整：分頁＋設定分頁（2026-12-21）→ `History/2026-12-21-Ui調整-分頁與設定.md`
 - [x] 2-Tasks/2-功能新增顯示Png：圖片分頁（2026-12-21）→ `History/2026-12-21-圖片檢視.md`
 - [x] 2-Tasks/3-Mcp功能：MCP 伺服器＋Lua 工具（2026-12-21）→ `History/2026-12-21-MCP與Lua.md`
+- [x] 2-Tasks/6-拖曳檔案：從資料夾樹拖到終端機插入 @路徑（2026-12-21）→ `History/2026-12-21-拖曳檔案到終端機.md`
+- [x] 終端機起始資料夾是 C:\：原因是使用者 pwsh 設定檔的 `Set-Location C:\`，已刪除（2026-12-21）→ `History/2026-12-21-終端機起始資料夾.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
 - Markdown 預覽：編輯／分割／預覽三種模式（Ctrl+1/2/3），使用 markdown-it、highlight.js、Mermaid、KaTeX，GitHub 風格並跟隨系統深淺色，不需網路。
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
-- 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動。
+- 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動；從資料夾樹拖檔案到終端機會插入 `@路徑 `（不按 Enter）。
 - UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
 - 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
@@ -28,7 +30,9 @@
 - 設定檔：`%LOCALAPPDATA%\MarkdownShell\settings.ini`（視窗配置、分頁、設定分頁的所有偏好，含 `mcpEnabled`）
 
 ## 下一步
+- 確認重啟 App 後分頁有還原（這次重啟視窗標題沒帶文件名稱，可能只是選在設定分頁），以及終端機停在開啟的資料夾。
+- 使用者在 App 終端機的 claude 裡實際拖檔案試 @路徑（含有空白的路徑），確認 claude 能讀到。
 - 使用者在 App 終端機實際用 claude 試 MCP 工具（`/mcp` 看清單），並試寫自己的 Lua 工具；提出要加的 app.* 函式。
 - 使用者實際操作圖片分頁、分頁與設定分頁，提出調整（專案 x64\Debug exe 已重新建置為最新版）。
 - 使用者實際在 App 終端機使用 claude，確認：權限詢問時「需要你」、Windows 通知與點通知回到 App、statusLine 額度顯示。
-- 之後：`3-UI/` 下一個調整或 `1-Plan/7-*.md`（候選項目見 `Backlog.md`，含 Agent V2）。
+- 之後：`2-Tasks/4-繪製圖形功能.md`、`2-Tasks/5-功能增加.md`，或 `3-UI/` 下一個調整（候選項目見 `Backlog.md`，含 Agent V2）。

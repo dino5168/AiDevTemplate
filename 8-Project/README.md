@@ -64,6 +64,7 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 - 支援 16／256／True Color、替代畫面（vim、less、edit）、PSReadLine（Tab 補全、歷史、語法上色）、中文輸入法與寬字元、可點擊網址（交給系統瀏覽器）。
 - 頁面量好行列數後才啟動 shell；面板大小改變時同步 `ResizePseudoConsole`。
 - shell 結束（例如輸入 `exit`）後按 Enter 重新啟動；標題列有「清除畫面」與「重新啟動」按鈕。
+- 從左側資料夾樹把檔案／資料夾拖到終端機：終端機上出現放置區，放開後在輸入列插入 `@完整路徑 `（路徑有空白時加引號，以 bracketed paste 送出），**不按 Enter**，給 claude 的 @檔案 用；按 Enter 才送出。
 - 「在終端機開啟」與開啟新資料夾時，直接送出 `Set-Location -LiteralPath '...'`。
 - 環境變數有 `NO_COLOR` 時，PowerShell 會拿掉輸出顏色（這是 PowerShell 的行為）。
 - 外觀可在「設定」分頁調整（也可以在程式關閉時直接編輯 `settings.ini`）：

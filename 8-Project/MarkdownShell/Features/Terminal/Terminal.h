@@ -1,6 +1,6 @@
 #pragma once
 // 職責：終端機：xterm.js（WebView2 + Terminal/index.html）與 ConPTY 之間轉送輸入輸出、shell 啟動／重啟。
-// 依賴：Platform/PseudoTerminal、Platform/Settings、Platform/Shell、Core/FileUrl、Ui/WebViewHost、Ui/XamlHelpers
+// 依賴：Platform/PseudoTerminal、Platform/Settings、Platform/Shell、Core/FileUrl、Core/PathUtil、Ui/WebViewHost、Ui/XamlHelpers
 // 執行緒：UI 執行緒（shell 輸出在背景執行緒累積，再批次送回 UI 執行緒）
 
 #include "Platform/PseudoTerminal.h"
@@ -24,6 +24,8 @@ namespace Features
             winrt::Microsoft::UI::Xaml::Controls::TextBlock title{ nullptr };     // shell 名稱
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase clearButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase restartButton{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Border dropZone{ nullptr };      // 拖曳檔案時疊在終端機上的放置區
+            winrt::Microsoft::UI::Xaml::Controls::TextBlock dropText{ nullptr };
         };
 
         struct Hooks
@@ -43,6 +45,9 @@ namespace Features
         bool RunCommand(std::wstring const& command);            // 當成使用者輸入送出一行指令；shell 沒在執行回傳 false
         void Focus();
         void SetAppearance(Platform::Settings const& settings);   // 字型、字級、主題、自訂顏色（立即套用）
+        // 開始／結束拖曳檔案：顯示放置區；放開時把「@路徑 」貼到輸入列（不按 Enter，給 claude 的 @檔案 用）
+        void BeginFileDrag(std::filesystem::path const& path);
+        void EndFileDrag();
 
     private:
         Terminal(Views views, Hooks hooks, Platform::Settings const& settings);
@@ -57,6 +62,7 @@ namespace Features
         void OnShellExited(DWORD code);
         void QueueOutput(std::wstring text);   // 背景執行緒
         void FlushOutput();
+        void DropFile();
 
         Views m_views;
         Hooks m_hooks;
@@ -70,5 +76,6 @@ namespace Features
         std::mutex m_pendingLock;
         std::wstring m_pendingOutput;
         bool m_flushScheduled{ false };
+        std::filesystem::path m_dragPath;   // 拖曳中的檔案（空＝沒有拖曳）
     };
 }
