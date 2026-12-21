@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 9 章　儲存服務｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch09">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第三部　Developer Platform</p>
+        <h1>第 9 章　儲存服務</h1>
+        <p class="chapter-lead">Worker 本身「記不住東西」。本章介紹 Cloudflare 的四種存放服務：KV、D1、R2、Hyperdrive，學會依資料特性挑對工具，並把它們接進 hello-worker。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說出 KV、D1、R2、Durable Objects、Hyperdrive 各自適合的情境，能依「一致性、資料形狀、大小」做選型。</li>
+        <li>理解 KV 的<strong>最終一致性</strong>，知道哪些資料可以放、哪些不能放。</li>
+        <li>用 D1 建資料庫、寫 Migration、以 Prepared Statement 安全地查詢，並用 batch 做交易式寫入。</li>
+        <li>用 R2 Binding 上傳/下載檔案，並用 Presigned URL 讓瀏覽器直傳大檔。</li>
+        <li>用 Hyperdrive 把 Worker 接到既有的 PostgreSQL / MySQL，理解連線池與查詢快取。</li>
+      </ul></div>
+
+      <!-- ===================== 9.1 ===================== -->
+      <section id="s9-1">
+        <h2>9.1　選型總覽：KV / D1 / R2 / Durable Objects / Hyperdrive 何時用哪個</h2>
+
+        <p>第 7 章說過：Worker 跑在 Isolate 裡，一個請求結束後，記憶體裡的東西隨時可能消失；而且同一時間有幾百個機房各自在跑你的程式。所以只要資料需要「留下來」或「大家看到同一份」，就必須放到外部的儲存服務。Cloudflare 提供了好幾種，每一種都是針對某一類資料設計的。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：家裡的收納</span>
+          <p><strong>KV</strong> 像貼在每個房間門口的<em>公告影本</em>：讀起來超快，但總部改了公告，各房間的影本要過一陣子才會換新。<strong>D1</strong> 像<em>一本帳簿</em>：有欄位、可以查詢與加總。<strong>R2</strong> 像<em>倉庫</em>：什麼大箱子都能放，用標籤（Key）找。<strong>Durable Objects</strong> 像<em>專人負責的櫃檯</em>：同一件事只有一個人處理，不會搶。<strong>Hyperdrive</strong> 則不是新倉庫，而是通往你<em>老家倉庫</em>（既有資料庫）的高速專線。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>強一致性<span class="en">Strong Consistency</span></dt>
+          <dd>寫入成功之後，任何人下一次讀，一定讀到新值。像銀行餘額。</dd>
+          <dt>最終一致性<span class="en">Eventual Consistency</span></dt>
+          <dd>寫入成功之後，別的地方「過一陣子」才會讀到新值；在那之前可能讀到舊值。換來的是極快的讀取。</dd>
+          <dt>物件儲存<span class="en">Object Storage</span></dt>
+          <dd>把檔案當成一個個「物件」，用一串 Key（像路徑）存取，不能改檔案中間的一段，只能整個覆寫。AWS S3 是代表。</dd>
+          <dt>出口費<span class="en">Egress Fee</span></dt>
+          <dd>資料從雲端「傳出去」給使用者時收的流量費。很多雲端供應商在這裡收很多錢；R2 不收。</dd>
+          <dt>連線池<span class="en">Connection Pool</span></dt>
+          <dd>事先開好、可以重複使用的一組資料庫連線，省去每次重新建立連線（TCP + TLS + 認證）的時間。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 360" role="img" aria-label="儲存服務選型決策圖">
+            <defs>
+              <marker id="ch09-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="360"/>
+            <rect class="svg-primary" x="280" y="16" width="200" height="40" rx="8"/>
+            <text class="svg-text-on-primary" x="380" y="41" text-anchor="middle">要存什麼資料？</text>
+
+            <line class="svg-line" x1="380" y1="56" x2="100" y2="110" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="380" y1="56" x2="290" y2="110" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="380" y1="56" x2="480" y2="110" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="380" y1="56" x2="665" y2="110" marker-end="url(#ch09-arrow1)"/>
+
+            <rect class="svg-box" x="20" y="112" width="165" height="62" rx="8"/>
+            <text class="svg-text" x="102" y="137" text-anchor="middle">讀多寫少的設定、</text>
+            <text class="svg-text" x="102" y="158" text-anchor="middle">晚幾十秒更新也沒關係</text>
+
+            <rect class="svg-box" x="205" y="112" width="165" height="62" rx="8"/>
+            <text class="svg-text" x="287" y="137" text-anchor="middle">有欄位、要查詢、</text>
+            <text class="svg-text" x="287" y="158" text-anchor="middle">要 JOIN / 排序</text>
+
+            <rect class="svg-box" x="390" y="112" width="165" height="62" rx="8"/>
+            <text class="svg-text" x="472" y="137" text-anchor="middle">檔案、圖片、影片、</text>
+            <text class="svg-text" x="472" y="158" text-anchor="middle">備份（大型二進位）</text>
+
+            <rect class="svg-box" x="575" y="112" width="165" height="62" rx="8"/>
+            <text class="svg-text" x="657" y="137" text-anchor="middle">多人同時改同一份、</text>
+            <text class="svg-text" x="657" y="158" text-anchor="middle">需要精確計數/協調</text>
+
+            <line class="svg-line" x1="102" y1="174" x2="102" y2="214" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="287" y1="174" x2="287" y2="214" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="472" y1="174" x2="472" y2="214" marker-end="url(#ch09-arrow1)"/>
+            <line class="svg-line" x1="657" y1="174" x2="657" y2="214" marker-end="url(#ch09-arrow1)"/>
+
+            <rect class="svg-accent" x="37" y="216" width="130" height="40" rx="8"/>
+            <text class="svg-text-on-accent" x="102" y="241" text-anchor="middle">Workers KV</text>
+            <rect class="svg-accent" x="222" y="216" width="130" height="40" rx="8"/>
+            <text class="svg-text-on-accent" x="287" y="241" text-anchor="middle">D1</text>
+            <rect class="svg-accent" x="407" y="216" width="130" height="40" rx="8"/>
+            <text class="svg-text-on-accent" x="472" y="241" text-anchor="middle">R2</text>
+            <rect class="svg-accent" x="592" y="216" width="130" height="40" rx="8"/>
+            <text class="svg-text-on-accent" x="657" y="241" text-anchor="middle">Durable Objects</text>
+
+            <line class="svg-line svg-dash" x1="287" y1="256" x2="287" y2="290"/>
+            <rect class="svg-soft" x="160" y="292" width="440" height="52" rx="8"/>
+            <text class="svg-text" x="380" y="314" text-anchor="middle">已經有 PostgreSQL / MySQL，不想搬資料？</text>
+            <text class="svg-text-muted" x="380" y="334" text-anchor="middle">→ Hyperdrive：保留原資料庫，從 Worker 加速連線</text>
+          </svg>
+          <figcaption>圖 9-1　依資料特性挑選儲存服務</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-1　五種儲存服務比較</caption>
+          <thead><tr><th>服務</th><th>資料形狀</th><th>一致性</th><th>單筆上限</th><th>典型用途</th><th>本書章節</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Workers KV</strong></td><td>Key → Value</td><td>最終一致（全球快取）</td><td>Value 25 MiB</td><td>功能開關、設定、翻譯字串、短網址對照</td><td>9.2</td></tr>
+            <tr><td><strong>D1</strong></td><td>關聯式資料表（SQLite）</td><td>強一致（單一主庫）</td><td>單列 2 MB；單庫 10 GB</td><td>使用者、訂單、表單紀錄</td><td>9.3</td></tr>
+            <tr><td><strong>R2</strong></td><td>物件（檔案）</td><td>強一致</td><td>單一物件約 5 TiB</td><td>使用者上傳、靜態檔、備份、日誌</td><td>9.4</td></tr>
+            <tr><td><strong>Durable Objects</strong></td><td>每個實體自帶 SQLite / KV</td><td>強一致（單執行緒）</td><td>依實體儲存</td><td>聊天室、計數器、精確限流、協作編輯</td><td>第 10 章</td></tr>
+            <tr><td><strong>Hyperdrive</strong></td><td>你既有的 PostgreSQL / MySQL</td><td>取決於原資料庫（讀取可快取）</td><td>—</td><td>既有系統上 Workers、逐步遷移</td><td>9.5</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">選型口訣</span>
+          <p>「<strong>讀快不怕舊用 KV、要查詢用 D1、是檔案用 R2、要搶同一份用 DO、已有資料庫用 Hyperdrive。</strong>」實務上常常組合使用：例如 D1 存文章資料、R2 存文章圖片、KV 存「首頁熱門文章」快取。</p>
+        </div>
+
+        <h3>它們怎麼接進 Worker：Binding</h3>
+        <p>第 8 章（表 8-2）介紹過 Binding：在 <code>wrangler.jsonc</code> 宣告之後，程式裡就能用 <code>env.名稱</code> 直接操作資源，<strong>不需要</strong>連線字串、也不需要 API Token。本章每一節都依同樣三步驟：<em>建立資源 → 在 wrangler.jsonc 宣告 Binding → 執行 <code>npx wrangler types</code> 產生型別 → 在程式中使用</em>。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：不要用全域變數當資料庫</span>
+          <p>有人會在 Worker 最外層寫 <code>const cache = new Map()</code> 當儲存。它在開發時看起來能動，但上線後每個機房、每個 Isolate 都有自己的一份，而且隨時會被回收。全域變數只適合放「可以隨時重建」的東西（例如已解析的設定）。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 9.2 ===================== -->
+      <section id="s9-2">
+        <h2>9.2　Workers KV：最終一致性的鍵值存放</h2>
+
+        <h3>這是什麼？</h3>
+        <p><span class="term" title="Key-Value Store：用一個字串 Key 找到一個值的儲存方式，像字典">Workers KV</span> 是一個全球分散的鍵值存放。資料的「正本」存在少數幾個中央位置，被讀取時會快取到讀取者附近的機房。所以<strong>熱門的 Key 讀取極快</strong>（通常幾毫秒），但寫入後要經過一段時間（通常 60 秒內，有時更久）全球各機房才會看到新值。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="KV 中央儲存與各機房快取">
+            <defs>
+              <marker id="ch09-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="270"/>
+            <rect class="svg-primary" x="290" y="20" width="180" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="380" y="44" text-anchor="middle">KV 中央儲存</text>
+            <text class="svg-text-on-primary" x="380" y="64" text-anchor="middle">（正本）</text>
+
+            <rect class="svg-soft" x="30" y="150" width="190" height="60" rx="8"/>
+            <text class="svg-text" x="125" y="175" text-anchor="middle">東京機房快取</text>
+            <text class="svg-text-muted" x="125" y="196" text-anchor="middle">flag = v2（已更新）</text>
+
+            <rect class="svg-soft" x="285" y="150" width="190" height="60" rx="8"/>
+            <text class="svg-text" x="380" y="175" text-anchor="middle">台北機房快取</text>
+            <text class="svg-text-muted" x="380" y="196" text-anchor="middle">flag = v2（已更新）</text>
+
+            <rect class="svg-soft-accent" x="540" y="150" width="190" height="60" rx="8"/>
+            <text class="svg-text" x="635" y="175" text-anchor="middle">法蘭克福機房快取</text>
+            <text class="svg-text-muted" x="635" y="196" text-anchor="middle">flag = v1（還沒過期）</text>
+
+            <line class="svg-line-primary" x1="330" y1="76" x2="140" y2="148" marker-end="url(#ch09-arrow2)"/>
+            <line class="svg-line-primary" x1="380" y1="76" x2="380" y2="148" marker-end="url(#ch09-arrow2)"/>
+            <line class="svg-line-accent svg-dash" x1="430" y1="76" x2="620" y2="148" marker-end="url(#ch09-arrow2)"/>
+
+            <text class="svg-text" x="140" y="100" text-anchor="middle">① 台北寫入 v2</text>
+            <text class="svg-text-muted" x="620" y="100" text-anchor="middle">② 快取到期後才拉新值</text>
+            <text class="svg-text-muted" x="380" y="248" text-anchor="middle">同一時間，不同地方的使用者可能讀到不同版本 → 最終才一致</text>
+          </svg>
+          <figcaption>圖 9-2　KV 的讀取快取與最終一致性</figcaption>
+        </figure>
+
+        <div class="cards">
+          <div class="card"><h4>適合放</h4><p>功能開關（feature flag）、A/B 實驗設定、轉址對照表、翻譯字串、API 金鑰白名單、快取起來的外部 API 結果、短網址 code → URL。</p></div>
+          <div class="card accent"><h4>不適合放</h4><p>庫存、餘額、計數器、「先讀再寫」的邏輯、同一個 Key 每秒寫很多次的資料。這些請用 D1 或 Durable Objects。</p></div>
+        </div>
+
+        <h3>建立 Namespace 與 Binding</h3>
+        <p>KV 的容器叫 <span class="term" title="KV 的資料容器，類似一個獨立的資料表或字典">Namespace</span>。</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler kv namespace create SETTINGS
+<span class="c"># 輸出會給你一段 kv_namespaces 設定與 id，貼進 wrangler.jsonc</span></code></pre></div>
+
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"hello-worker"</span>,
+  <span class="c">// ...第 7、8 章的設定省略</span>
+  <span class="hl"><span class="s">"kv_namespaces"</span>: [</span>
+  <span class="hl">  { <span class="s">"binding"</span>: <span class="s">"SETTINGS"</span>, <span class="s">"id"</span>: <span class="s">"&lt;Namespace ID&gt;"</span> }</span>
+  <span class="hl">]</span>
+}</code></pre></div>
+        <p>存檔後執行 <code>npx wrangler types</code>，<code>Env</code> 型別就會多出 <code>SETTINGS: KVNamespace</code>。</p>
+
+        <h3>讀寫 API</h3>
+        <div class="code"><div class="code-title">src/routes/flags.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+
+<span class="k">type</span> <span class="t">Flags</span> = { newCheckout: <span class="t">boolean</span>; banner?: <span class="t">string</span> };
+
+<span class="k">export const</span> flags = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+<span class="c">// 讀：type: "json" 直接解析；cacheTtl 讓這個機房快取 300 秒（最少 30 秒）</span>
+flags.<span class="f">get</span>(<span class="s">"/"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> value = <span class="k">await</span> c.env.SETTINGS.<span class="f">get</span>&lt;<span class="t">Flags</span>&gt;(<span class="s">"flags"</span>, { type: <span class="s">"json"</span>, cacheTtl: <span class="s">300</span> });
+  <span class="k">return</span> c.<span class="f">json</span>(value ?? { newCheckout: <span class="k">false</span> }); <span class="c">// Key 不存在時回傳 null</span>
+});
+
+<span class="c">// 寫：可加 metadata（最多 1,024 bytes）與到期時間</span>
+flags.<span class="f">put</span>(<span class="s">"/"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> body = <span class="k">await</span> c.req.<span class="f">json</span>&lt;<span class="t">Flags</span>&gt;();
+  <span class="k">await</span> c.env.SETTINGS.<span class="f">put</span>(<span class="s">"flags"</span>, <span class="t">JSON</span>.<span class="f">stringify</span>(body), {
+    metadata: { updatedAt: <span class="t">Date</span>.<span class="f">now</span>() },
+  });
+  <span class="k">return</span> c.<span class="f">json</span>({ ok: <span class="k">true</span>, note: <span class="s">"全球生效可能需要約 60 秒"</span> });
+});
+
+<span class="c">// 暫存外部 API 結果 1 小時：expirationTtl 單位是秒，最少 60</span>
+<span class="k">export async function</span> <span class="f">cachedRate</span>(env: <span class="t">Env</span>): <span class="t">Promise</span>&lt;<span class="t">number</span>&gt; {
+  <span class="k">const</span> hit = <span class="k">await</span> env.SETTINGS.<span class="f">get</span>(<span class="s">"rate:USD-TWD"</span>);
+  <span class="k">if</span> (hit) <span class="k">return</span> <span class="t">Number</span>(hit);
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://api.example.com/rate?pair=USD-TWD"</span>);
+  <span class="k">const</span> { rate } = <span class="k">await</span> res.<span class="f">json</span>&lt;{ rate: <span class="t">number</span> }&gt;();
+  <span class="k">await</span> env.SETTINGS.<span class="f">put</span>(<span class="s">"rate:USD-TWD"</span>, <span class="t">String</span>(rate), { expirationTtl: <span class="s">3600</span> });
+  <span class="k">return</span> rate;
+}</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-2　KV 常用方法</caption>
+          <thead><tr><th>方法</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td><code>get(key, { type, cacheTtl })</code></td><td>type 可為 <code>"text"</code>（預設）、<code>"json"</code>、<code>"arrayBuffer"</code>、<code>"stream"</code>。傳入 Key 陣列可一次讀多筆（算一次操作）。</td></tr>
+            <tr><td><code>getWithMetadata(key)</code></td><td>同時取得值與 metadata。</td></tr>
+            <tr><td><code>put(key, value, { expiration, expirationTtl, metadata })</code></td><td>寫入；<code>expiration</code> 是絕對時間（Unix 秒），<code>expirationTtl</code> 是幾秒後過期。</td></tr>
+            <tr><td><code>delete(key)</code></td><td>刪除；同樣需要時間傳播到全球。</td></tr>
+            <tr><td><code>list({ prefix, limit, cursor })</code></td><td>依前綴列出 Key（每次最多 1,000 個），用 <code>cursor</code> 翻頁。只回 Key 與 metadata，不含值。</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">技巧：把常用資訊塞進 metadata</span>
+          <p><code>list()</code> 不會回傳值，但會回傳 metadata。如果列表頁只需要標題與時間，就把它們放進 metadata，列出時就不必再逐一 <code>get()</code>，可省下大量讀取次數。</p>
+        </div>
+
+        <h3>命令列操作</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler kv key put --binding SETTINGS flags <span class="s">'{"newCheckout":true}'</span> --remote
+<span class="p">$</span> npx wrangler kv key get --binding SETTINGS flags --remote
+<span class="p">$</span> npx wrangler kv key list --binding SETTINGS --prefix rate: --remote
+<span class="p">$</span> npx wrangler kv bulk put seed.json --binding SETTINGS --remote   <span class="c"># 大量匯入</span></code></pre></div>
+        <p>不加 <code>--remote</code> 時，操作的是本機開發用的模擬資料（第 7 章的本機模式），不會動到線上。</p>
+
+        <h3>限制與費用</h3>
+        <div class="table-wrap"><table>
+          <caption>表 9-3　Workers KV 限制與計費（2026）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>讀取</td><td>每天 100,000 次</td><td>每月含 1,000 萬次，超額 $0.50 / 百萬</td></tr>
+            <tr><td>寫入 / 刪除 / list</td><td>各每天 1,000 次</td><td>各每月含 100 萬次，超額 $5.00 / 百萬</td></tr>
+            <tr><td>儲存</td><td>1 GB</td><td>含 1 GB，超額 $0.50 / GB-月</td></tr>
+            <tr><td>同一個 Key 寫入頻率</td><td colspan="2">每秒 1 次</td></tr>
+            <tr><td>Key / Value / metadata 大小</td><td colspan="2">512 bytes / 25 MiB / 1,024 bytes</td></tr>
+            <tr><td>每次 Worker 呼叫的操作數</td><td colspan="2">1,000 次（批次讀取算 1 次）</td></tr>
+            <tr><td><code>cacheTtl</code> 最小值</td><td colspan="2">30 秒</td></tr>
+          </tbody>
+        </table></div>
+        <p>Free 方案超過每日額度後，操作會失敗，直到 UTC 00:00（台灣時間上午 8 點）重置。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：用 KV 做計數器</span>
+          <p>「讀出 count → +1 → 寫回」在 KV 上一定會出錯：兩個機房同時讀到 5，都寫回 6；而且同一 Key 每秒只能寫 1 次，超過會收到 429 錯誤。要精確計數請用 D1 的 <code>UPDATE … SET n = n + 1</code> 或第 10 章的 Durable Objects。</p>
+        </div>
+        <div class="callout warn"><span class="box-title">陷阱：寫完馬上讀</span>
+          <p>同一個機房寫完立刻讀，通常能讀到新值；但<strong>別的機房</strong>可能還是舊值，「刪除」也一樣。後台改了設定，請在畫面上告訴使用者「約 1 分鐘內全球生效」，不要假設立即生效。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 9.3 ===================== -->
+      <section id="s9-3">
+        <h2>9.3　D1：Serverless SQLite、Migration、查詢</h2>
+
+        <h3>這是什麼？</h3>
+        <p><strong>D1</strong> 是 Cloudflare 託管的 <span class="term" title="一種輕量、單一檔案的關聯式資料庫，世界上部署量最大的資料庫引擎">SQLite</span> 資料庫。你用熟悉的 SQL 建表、查詢，但不用管主機、備份或連線數。它是 <span class="term" title="不用自己管伺服器，按用量計費的服務">Serverless</span> 的：沒有請求時不佔資源，按「讀了幾列、寫了幾列」計費。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>遷移<span class="en">Migration</span></dt>
+          <dd>一系列依序執行的 SQL 檔，用來把資料庫結構從舊版改到新版。像是資料庫的「版本控制」，每個環境都照同樣順序套用，就能保持一致。</dd>
+          <dt>預備陳述式<span class="en">Prepared Statement</span></dt>
+          <dd>SQL 與參數分開傳送：SQL 裡用 <code>?</code> 佔位，參數另外 <code>bind()</code>。資料庫不會把參數當成 SQL 執行，因此能防止 <span class="term" title="攻擊者在輸入中夾帶 SQL 片段，讓資料庫執行非預期指令">SQL Injection</span>。</dd>
+          <dt>交易<span class="en">Transaction</span></dt>
+          <dd>一組操作「全部成功或全部失敗」。D1 用 <code>batch()</code> 達成。</dd>
+          <dt>時間旅行<span class="en">Time Travel</span></dt>
+          <dd>D1 內建的時間點還原：可把資料庫倒回過去某一分鐘的狀態（Free 7 天、Paid 30 天內）。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 230" role="img" aria-label="D1 Migration 流程">
+            <defs>
+              <marker id="ch09-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="230"/>
+            <rect class="svg-box" x="20" y="30" width="200" height="120" rx="8"/>
+            <text class="svg-title" x="120" y="56" text-anchor="middle">migrations/</text>
+            <text class="svg-text" x="120" y="84" text-anchor="middle">0001_init.sql</text>
+            <text class="svg-text" x="120" y="108" text-anchor="middle">0002_add_index.sql</text>
+            <text class="svg-text-muted" x="120" y="132" text-anchor="middle">（進 Git 版本控制）</text>
+
+            <line class="svg-line" x1="220" y1="70" x2="318" y2="60" marker-end="url(#ch09-arrow3)"/>
+            <line class="svg-line" x1="220" y1="110" x2="318" y2="160" marker-end="url(#ch09-arrow3)"/>
+
+            <rect class="svg-soft" x="320" y="30" width="200" height="56" rx="8"/>
+            <text class="svg-text" x="420" y="54" text-anchor="middle">migrations apply --local</text>
+            <text class="svg-text-muted" x="420" y="74" text-anchor="middle">本機 .wrangler/state</text>
+
+            <rect class="svg-primary" x="320" y="132" width="200" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="420" y="156" text-anchor="middle">migrations apply --remote</text>
+            <text class="svg-text-on-primary" x="420" y="176" text-anchor="middle">線上 D1</text>
+
+            <rect class="svg-soft-accent" x="560" y="80" width="180" height="70" rx="8"/>
+            <text class="svg-text" x="650" y="106" text-anchor="middle">d1_migrations 表</text>
+            <text class="svg-text-muted" x="650" y="128" text-anchor="middle">記錄已套用哪些檔</text>
+            <line class="svg-line svg-dash" x1="520" y1="58" x2="558" y2="100"/>
+            <line class="svg-line svg-dash" x1="520" y1="160" x2="558" y2="130"/>
+            <text class="svg-text-muted" x="380" y="218" text-anchor="middle">已套用的檔不會重跑；只會執行新加入的檔</text>
+          </svg>
+          <figcaption>圖 9-3　D1 Migration：同一組 SQL 檔，依序套用到本機與線上</figcaption>
+        </figure>
+
+        <h3>步驟一：建立資料庫並宣告 Binding</h3>
+        <p>延續第 5 章的聯絡表單：當時只驗證了 Turnstile，現在要把表單內容存起來。</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 create hello-db
+<span class="c"># 輸出包含 database_id，貼進 wrangler.jsonc</span></code></pre></div>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>  <span class="s">"d1_databases"</span>: [
+    {
+      <span class="s">"binding"</span>: <span class="s">"DB"</span>,
+      <span class="s">"database_name"</span>: <span class="s">"hello-db"</span>,
+      <span class="s">"database_id"</span>: <span class="s">"&lt;database_id&gt;"</span>,
+      <span class="s">"migrations_dir"</span>: <span class="s">"migrations"</span>   <span class="c">// 預設就是 migrations，可省略</span>
+    }
+  ]</code></pre></div>
+
+        <h3>步驟二：寫 Migration</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 migrations create hello-db init
+<span class="c"># 產生 migrations/0001_init.sql（空檔）</span></code></pre></div>
+        <div class="code"><div class="code-title">migrations/0001_init.sql</div><pre><code><span class="k">CREATE TABLE</span> messages (
+  id          <span class="t">INTEGER</span> <span class="k">PRIMARY KEY AUTOINCREMENT</span>,
+  name        <span class="t">TEXT</span>    <span class="k">NOT NULL</span>,
+  email       <span class="t">TEXT</span>    <span class="k">NOT NULL</span>,
+  body        <span class="t">TEXT</span>    <span class="k">NOT NULL</span>,
+  attachment  <span class="t">TEXT</span>,                        <span class="c">-- R2 的 Key（9.4 節使用）</span>
+  created_at  <span class="t">INTEGER</span> <span class="k">NOT NULL</span>              <span class="c">-- Unix 毫秒</span>
+);
+<span class="k">CREATE INDEX</span> idx_messages_created <span class="k">ON</span> messages (created_at);</code></pre></div>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 migrations apply hello-db --local    <span class="c"># 先在本機試</span>
+<span class="p">$</span> npx wrangler d1 migrations apply hello-db --remote   <span class="c"># 再套用到線上</span>
+<span class="p">$</span> npx wrangler d1 execute hello-db --remote --command <span class="s">"SELECT COUNT(*) FROM messages"</span></code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：不要修改已套用的 Migration 檔</span>
+          <p>D1 用 <code>d1_migrations</code> 表記錄「哪些檔已經跑過」，只看檔名。改了舊檔內容，線上不會重跑，結果本機與線上結構不一致。要改結構，一律<strong>新增</strong>一個 Migration 檔。另外 SQLite 的 <code>ALTER TABLE</code> 能力有限（例如不能直接改欄位型別），常見作法是「建新表 → 複製資料 → 刪舊表 → 改名」。</p>
+        </div>
+
+        <h3>步驟三：在 Worker 中查詢</h3>
+        <div class="code"><div class="code-title">src/routes/contact.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> { zValidator } <span class="k">from</span> <span class="s">"@hono/zod-validator"</span>;
+<span class="k">import</span> { z } <span class="k">from</span> <span class="s">"zod"</span>;
+
+<span class="k">type</span> <span class="t">Message</span> = { id: <span class="t">number</span>; name: <span class="t">string</span>; email: <span class="t">string</span>; body: <span class="t">string</span>; created_at: <span class="t">number</span> };
+
+<span class="k">const</span> schema = z.<span class="f">object</span>({
+  name: z.<span class="f">string</span>().<span class="f">min</span>(<span class="s">1</span>).<span class="f">max</span>(<span class="s">100</span>),
+  email: z.<span class="f">string</span>().<span class="f">email</span>(),
+  body: z.<span class="f">string</span>().<span class="f">min</span>(<span class="s">1</span>).<span class="f">max</span>(<span class="s">5000</span>),
+});
+
+<span class="k">export const</span> contact = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+<span class="c">// 新增（Turnstile 驗證沿用第 5 章，此處省略）</span>
+contact.<span class="f">post</span>(<span class="s">"/"</span>, <span class="f">zValidator</span>(<span class="s">"json"</span>, schema), <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> { name, email, body } = c.req.<span class="f">valid</span>(<span class="s">"json"</span>);
+<span class="hl">  <span class="k">const</span> result = <span class="k">await</span> c.env.DB</span>
+<span class="hl">    .<span class="f">prepare</span>(<span class="s">"INSERT INTO messages (name, email, body, created_at) VALUES (?, ?, ?, ?)"</span>)</span>
+<span class="hl">    .<span class="f">bind</span>(name, email, body, <span class="t">Date</span>.<span class="f">now</span>())</span>
+<span class="hl">    .<span class="f">run</span>();</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ id: result.meta.last_row_id }, <span class="s">201</span>);
+});
+
+<span class="c">// 列表（需登入，requireAuth 來自第 8 章）</span>
+contact.<span class="f">get</span>(<span class="s">"/"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> limit = <span class="t">Math</span>.<span class="f">min</span>(<span class="t">Number</span>(c.req.<span class="f">query</span>(<span class="s">"limit"</span>) ?? <span class="s">20</span>), <span class="s">100</span>);
+  <span class="k">const</span> { results } = <span class="k">await</span> c.env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT id, name, email, body, created_at FROM messages ORDER BY created_at DESC LIMIT ?"</span>)
+    .<span class="f">bind</span>(limit)
+    .<span class="f">all</span>&lt;<span class="t">Message</span>&gt;();
+  <span class="k">return</span> c.<span class="f">json</span>(results);
+});
+
+<span class="c">// 單筆</span>
+contact.<span class="f">get</span>(<span class="s">"/:id"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> row = <span class="k">await</span> c.env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT * FROM messages WHERE id = ?"</span>)
+    .<span class="f">bind</span>(<span class="t">Number</span>(c.req.<span class="f">param</span>(<span class="s">"id"</span>)))
+    .<span class="f">first</span>&lt;<span class="t">Message</span>&gt;();          <span class="c">// 找不到回傳 null</span>
+  <span class="k">return</span> row ? c.<span class="f">json</span>(row) : c.<span class="f">notFound</span>();
+});</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-4　D1 查詢方法</caption>
+          <thead><tr><th>方法</th><th>回傳</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>.first&lt;T&gt;()</code></td><td>第一列或 <code>null</code></td><td>查單筆；<code>.first("col")</code> 直接取一個欄位值</td></tr>
+            <tr><td><code>.all&lt;T&gt;()</code></td><td><code>{ results, meta }</code></td><td>查多筆</td></tr>
+            <tr><td><code>.run()</code></td><td><code>{ success, meta }</code></td><td>INSERT / UPDATE / DELETE；<code>meta.changes</code>、<code>meta.last_row_id</code>、<code>meta.rows_read</code></td></tr>
+            <tr><td><code>.raw()</code></td><td>陣列的陣列</td><td>不需要欄位名稱時，較省記憶體</td></tr>
+            <tr><td><code>DB.batch([...])</code></td><td>每條的結果陣列</td><td>多條陳述式一次送出，<strong>全部成功或全部回滾</strong></td></tr>
+            <tr><td><code>DB.exec(sql)</code></td><td>—</td><td>執行原始 SQL（不能 bind），只適合維護腳本</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>batch：一次送出、交易式寫入</h3>
+        <p>D1 的 Worker API 沒有 <code>BEGIN / COMMIT</code>，要「全部成功或全部失敗」就用 <code>batch()</code>。它還有效能好處：多條 SQL 只跑一趟網路來回。</p>
+        <div class="code"><div class="code-title">src/routes/contact.ts（續）</div><pre><code><span class="c">// 把訊息標記為已處理，同時寫一筆稽核紀錄；任一條失敗就全部回滾</span>
+contact.<span class="f">post</span>(<span class="s">"/:id/resolve"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> id = <span class="t">Number</span>(c.req.<span class="f">param</span>(<span class="s">"id"</span>));
+  <span class="k">const</span> [upd] = <span class="k">await</span> c.env.DB.<span class="f">batch</span>([
+    c.env.DB.<span class="f">prepare</span>(<span class="s">"UPDATE messages SET resolved = 1 WHERE id = ?"</span>).<span class="f">bind</span>(id),
+    c.env.DB.<span class="f">prepare</span>(<span class="s">"INSERT INTO audit_log (action, target, at) VALUES ('resolve', ?, ?)"</span>).<span class="f">bind</span>(id, <span class="t">Date</span>.<span class="f">now</span>()),
+  ]);
+  <span class="k">return</span> c.<span class="f">json</span>({ changed: upd.meta.changes });
+});</code></pre></div>
+        <p>（上例用到的 <code>resolved</code> 欄位與 <code>audit_log</code> 表，請自行用新的 Migration <code>0002_resolve.sql</code> 加上，這正是練習題之一。）</p>
+
+        <h3>接上第 8 章的 Cron：每日清理</h3>
+        <div class="code"><div class="code-title">src/index.ts（scheduled 節錄）</div><pre><code><span class="k">async function</span> <span class="f">scheduled</span>(ctrl: <span class="t">ScheduledController</span>, env: <span class="t">Env</span>, ctx: <span class="t">ExecutionContext</span>) {
+  <span class="k">if</span> (ctrl.cron === <span class="s">"0 19 * * *"</span>) {               <span class="c">// 台灣時間凌晨 3 點</span>
+    <span class="k">const</span> cutoff = <span class="t">Date</span>.<span class="f">now</span>() - <span class="s">90</span> * <span class="s">86_400_000</span>;    <span class="c">// 保留 90 天</span>
+    <span class="k">const</span> r = <span class="k">await</span> env.DB.<span class="f">prepare</span>(<span class="s">"DELETE FROM messages WHERE created_at &lt; ?"</span>).<span class="f">bind</span>(cutoff).<span class="f">run</span>();
+    console.<span class="f">log</span>(<span class="s">`cleanup: deleted ${r.meta.changes} rows`</span>);
+  }
+}</code></pre></div>
+        <p>這個 DELETE 本來就是「冪等」的（重跑一次結果相同），符合第 8 章對 Cron 的要求。</p>
+
+        <h3>效能：索引決定帳單</h3>
+        <p>D1 依「<strong>讀取的列數</strong>」計費，不是依查詢次數。沒有索引的 <code>WHERE</code> 會掃過整張表，一張 10 萬列的表每查一次就算 10 萬列。用 <code>meta.rows_read</code> 或下列指令檢查：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 execute hello-db --remote --command <span class="s">"EXPLAIN QUERY PLAN SELECT * FROM messages WHERE email = 'a@example.com'"</span>
+<span class="c"># 看到 SCAN messages → 全表掃描，該加索引；看到 SEARCH ... USING INDEX → 有用到索引</span></code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-5　D1 限制與計費（2026）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>讀取列數</td><td>每天 500 萬列</td><td>每月含 250 億列，超額 $0.001 / 百萬列</td></tr>
+            <tr><td>寫入列數</td><td>每天 10 萬列</td><td>每月含 5,000 萬列，超額 $1.00 / 百萬列</td></tr>
+            <tr><td>儲存</td><td>總共 5 GB</td><td>含 5 GB，超額 $0.75 / GB-月</td></tr>
+            <tr><td>單一資料庫上限</td><td>500 MB</td><td>10 GB（不可調高）</td></tr>
+            <tr><td>資料庫數量</td><td>10 個</td><td>含 10 萬個</td></tr>
+            <tr><td>每次 Worker 呼叫的查詢數</td><td>50</td><td>1,000（一個 batch 算 1 次）</td></tr>
+            <tr><td>Time Travel</td><td>7 天</td><td>30 天</td></tr>
+            <tr><td>單列 / SQL 長度 / bind 參數</td><td colspan="2">2 MB / 100 KB / 100 個</td></tr>
+            <tr><td>單次查詢時間 / 結果大小</td><td colspan="2">30 秒 / 50 MB</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout note"><span class="box-title">10 GB 不夠怎麼辦？</span>
+          <p>D1 的設計方向是「<strong>很多個小資料庫</strong>」，而不是一個巨大的資料庫。多租戶 SaaS 常見作法是每個客戶一個 D1（Paid 方案含 10 萬個）。若真的需要單一大型資料庫，請考慮既有的 PostgreSQL + 9.5 節的 Hyperdrive。</p>
+        </div>
+
+        <h3>延遲與讀取複本</h3>
+        <p>D1 的主庫只在一個地區。從遠方機房查詢，要多一段網路往返。建立時可用 <code>--location</code>（例如 <code>apac</code>）指定接近使用者的地區。D1 也提供<strong>讀取複本</strong>（Read Replication）：開啟後，搭配 <code>env.DB.withSession()</code> 的 Sessions API，讀取可以就近由複本回應，同時用 <span class="term" title="D1 回傳的一個版本標記，帶著它查詢可確保至少讀到這個版本之後的資料">bookmark</span> 保證「自己剛寫的自己一定讀得到」。功能細節仍在演進，使用前請查官方文件。</p>
+
+        <h3>備份與還原：Time Travel</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 time-travel info hello-db                                   <span class="c"># 查目前的 bookmark</span>
+<span class="p">$</span> npx wrangler d1 time-travel restore hello-db --timestamp=2026-11-03T10:00:00Z <span class="c"># 倒回那個時間點</span>
+<span class="p">$</span> npx wrangler d1 export hello-db --remote --output=backup.sql                 <span class="c"># 匯出成 SQL 檔</span></code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：把 SQL 字串串起來</span>
+          <p><code>prepare(`SELECT * FROM messages WHERE email = '${email}'`)</code> 是 SQL Injection 的經典漏洞。<strong>永遠</strong>用 <code>?</code> 與 <code>bind()</code>。唯一不能 bind 的是表名、欄位名與排序方向，這些請用白名單判斷後再組字串。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 9.4 ===================== -->
+      <section id="s9-4">
+        <h2>9.4　R2：S3 相容物件儲存、零出口費、Presigned URL</h2>
+
+        <h3>這是什麼？</h3>
+        <p><strong>R2</strong> 是 Cloudflare 的物件儲存，用來放檔案：圖片、PDF、影片、備份、日誌。它有兩個最大的賣點：</p>
+        <ul>
+          <li><strong>零出口費</strong>：使用者下載多少都不收流量費，只收儲存與操作次數。對下載量大的服務（影音、遊戲素材、公開資料集）差異非常大。</li>
+          <li><strong><span class="term" title="提供與 AWS S3 相同的 API，所以現有的 S3 SDK、工具（如 rclone、aws cli）改個端點就能用">S3 相容</span></strong>：原本操作 S3 的程式與工具，改 endpoint 與金鑰就能用。</li>
+        </ul>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>儲存桶<span class="en">Bucket</span></dt>
+          <dd>放物件的容器，名稱在帳號內唯一。</dd>
+          <dt>A 類 / B 類操作<span class="en">Class A / Class B Operations</span></dt>
+          <dd>R2 的計費單位。A 類是「改變狀態」的操作（PUT、LIST、複製、建立分段上傳），較貴；B 類是「讀取」操作（GET、HEAD），較便宜。</dd>
+          <dt>預先簽署網址<span class="en">Presigned URL</span></dt>
+          <dd>一個帶有簽章與到期時間的網址，拿到的人在有效期內不需要金鑰就能上傳或下載指定的那一個檔。</dd>
+          <dt>分段上傳<span class="en">Multipart Upload</span></dt>
+          <dd>把大檔切成多段分別上傳，最後再合併；中途失敗只要重傳那一段。</dd>
+          <dt>CORS<span class="en">Cross-Origin Resource Sharing</span></dt>
+          <dd>瀏覽器的安全規則：網頁要對「別的網域」發請求，對方必須明確允許。瀏覽器直接上傳到 R2 時需要設定。</dd>
+        </dl></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-6　三種存取 R2 的方式</caption>
+          <thead><tr><th>方式</th><th>從哪裡用</th><th>認證</th><th>適合</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Workers Binding</strong></td><td>Worker 程式內（<code>env.BUCKET</code>）</td><td>不需要金鑰</td><td>需要權限檢查、轉換處理的存取</td></tr>
+            <tr><td><strong>S3 API</strong></td><td>任何地方（後端、CLI、rclone）</td><td>R2 API Token 產生的 Access Key / Secret</td><td>搬遷資料、批次作業、Presigned URL</td></tr>
+            <tr><td><strong>公開存取</strong></td><td>瀏覽器直接開</td><td>無</td><td>公開的靜態檔（綁自訂網域，可吃 CDN 快取）</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>建立 Bucket 與 Binding</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler r2 bucket create hello-uploads
+<span class="p">$</span> npx wrangler r2 object put hello-uploads/test.txt --file=./test.txt --remote</code></pre></div>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>  <span class="s">"r2_buckets"</span>: [
+    { <span class="s">"binding"</span>: <span class="s">"UPLOADS"</span>, <span class="s">"bucket_name"</span>: <span class="s">"hello-uploads"</span> }
+  ]</code></pre></div>
+
+        <h3>用 Binding 上傳與下載</h3>
+        <p>延續聯絡表單：允許附一個檔案，檔案放 R2，D1 只記錄 R2 的 Key。這就是「資料庫放中繼資料、物件儲存放本體」的標準作法。</p>
+        <div class="code"><div class="code-title">src/routes/files.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+
+<span class="k">export const</span> files = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+<span class="k">const</span> ALLOWED = [<span class="s">"image/png"</span>, <span class="s">"image/jpeg"</span>, <span class="s">"application/pdf"</span>];
+<span class="k">const</span> MAX_BYTES = <span class="s">10</span> * <span class="s">1024</span> * <span class="s">1024</span>; <span class="c">// 10 MB</span>
+
+<span class="c">// 上傳：直接把請求本體串流進 R2，不先讀進記憶體</span>
+files.<span class="f">put</span>(<span class="s">"/:name"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> type = c.req.<span class="f">header</span>(<span class="s">"content-type"</span>) ?? <span class="s">""</span>;
+  <span class="k">const</span> size = <span class="t">Number</span>(c.req.<span class="f">header</span>(<span class="s">"content-length"</span>) ?? <span class="s">0</span>);
+  <span class="k">if</span> (!ALLOWED.<span class="f">includes</span>(type)) <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"不支援的檔案類型"</span>, <span class="s">415</span>);
+  <span class="k">if</span> (size &gt; MAX_BYTES) <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"檔案太大"</span>, <span class="s">413</span>);
+
+  <span class="k">const</span> key = <span class="s">`contact/${crypto.randomUUID()}-${c.req.param("name")}`</span>;
+<span class="hl">  <span class="k">const</span> obj = <span class="k">await</span> c.env.UPLOADS.<span class="f">put</span>(key, c.req.raw.body, {</span>
+<span class="hl">    httpMetadata: { contentType: type },</span>
+<span class="hl">    customMetadata: { uploadedBy: <span class="s">"contact-form"</span> },</span>
+<span class="hl">  });</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ key, etag: obj.etag }, <span class="s">201</span>);
+});
+
+<span class="c">// 下載：帶上 Content-Type 與 ETag，並支援 304</span>
+files.<span class="f">get</span>(<span class="s">"/*"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> key = c.req.<span class="f">path</span>.<span class="f">replace</span>(<span class="s">/^\/api\/files\//</span>, <span class="s">""</span>);
+  <span class="k">const</span> obj = <span class="k">await</span> c.env.UPLOADS.<span class="f">get</span>(key, {
+    onlyIf: c.req.raw.headers,   <span class="c">// 處理 If-None-Match 等條件標頭</span>
+    range: c.req.raw.headers,    <span class="c">// 處理 Range（影片拖曳、續傳）</span>
+  });
+  <span class="k">if</span> (obj === <span class="k">null</span>) <span class="k">return</span> c.<span class="f">notFound</span>();
+
+  <span class="k">const</span> headers = <span class="k">new</span> <span class="t">Headers</span>();
+  obj.<span class="f">writeHttpMetadata</span>(headers);          <span class="c">// 寫入 Content-Type 等</span>
+  headers.<span class="f">set</span>(<span class="s">"etag"</span>, obj.httpEtag);
+  <span class="k">if</span> (!(<span class="s">"body"</span> <span class="k">in</span> obj)) <span class="k">return new</span> <span class="t">Response</span>(<span class="k">null</span>, { status: <span class="s">304</span>, headers }); <span class="c">// 條件不成立</span>
+  <span class="k">return new</span> <span class="t">Response</span>(obj.body, { headers });
+});</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-7　R2 Binding 常用方法</caption>
+          <thead><tr><th>方法</th><th>說明</th><th>計費</th></tr></thead>
+          <tbody>
+            <tr><td><code>put(key, body, options)</code></td><td>body 可為字串、ArrayBuffer、ReadableStream</td><td>A 類</td></tr>
+            <tr><td><code>get(key, { range, onlyIf })</code></td><td>回傳含 <code>body</code> 的物件，不存在則 <code>null</code></td><td>B 類</td></tr>
+            <tr><td><code>head(key)</code></td><td>只取中繼資料（大小、etag、metadata）</td><td>B 類</td></tr>
+            <tr><td><code>list({ prefix, cursor, limit, delimiter })</code></td><td>列出物件；用 <code>delimiter: "/"</code> 模擬資料夾</td><td>A 類</td></tr>
+            <tr><td><code>delete(key | keys[])</code></td><td>刪除，可一次多筆</td><td>免費</td></tr>
+            <tr><td><code>createMultipartUpload(key)</code></td><td>開始分段上傳</td><td>A 類</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：透過 Worker 上傳大檔</span>
+          <p>Worker 收到的請求本體有大小上限（Free / Pro 網域方案為 100 MB，方案越高越大）。上傳影片、大型備份這類檔案，<strong>不要</strong>經過 Worker，改用下面的 Presigned URL 讓瀏覽器直接傳到 R2，或用分段上傳。</p>
+        </div>
+
+        <h3>Presigned URL：讓瀏覽器直接上傳</h3>
+        <p>流程是：瀏覽器先跟你的 Worker 說「我要上傳一個 PDF」，Worker 檢查身分與檔案資訊後，<strong>簽出一個 10 分鐘有效、只能 PUT 這一個 Key 的網址</strong>給瀏覽器，瀏覽器再直接把檔案傳到 R2。檔案本體完全不經過 Worker。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Presigned URL 上傳流程">
+            <defs>
+              <marker id="ch09-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="260"/>
+            <rect class="svg-box" x="30" y="90" width="150" height="70" rx="8"/>
+            <text class="svg-text" x="105" y="122" text-anchor="middle">瀏覽器</text>
+            <text class="svg-text-muted" x="105" y="143" text-anchor="middle">（已登入使用者）</text>
+
+            <rect class="svg-primary" x="320" y="20" width="160" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="400" y="46" text-anchor="middle">hello-worker</text>
+            <text class="svg-text-on-primary" x="400" y="66" text-anchor="middle">簽發網址</text>
+
+            <rect class="svg-accent" x="560" y="160" width="160" height="60" rx="8"/>
+            <text class="svg-text-on-accent" x="640" y="186" text-anchor="middle">R2 S3 端點</text>
+            <text class="svg-text-on-accent" x="640" y="206" text-anchor="middle">hello-uploads</text>
+
+            <line class="svg-line-primary" x1="180" y1="100" x2="318" y2="50" marker-end="url(#ch09-arrow4)"/>
+            <text class="svg-text" x="225" y="58" text-anchor="middle">① POST /api/uploads</text>
+            <line class="svg-line-primary svg-dash" x1="320" y1="70" x2="182" y2="118" marker-end="url(#ch09-arrow4)"/>
+            <text class="svg-text-muted" x="290" y="120" text-anchor="middle">② 回傳 URL（10 分鐘）</text>
+
+            <line class="svg-line-accent" x1="180" y1="150" x2="558" y2="190" marker-end="url(#ch09-arrow4)"/>
+            <text class="svg-text" x="370" y="195" text-anchor="middle">③ PUT 檔案（不經過 Worker）</text>
+
+            <line class="svg-line svg-dash" x1="480" y1="60" x2="620" y2="158" marker-end="url(#ch09-arrow4)"/>
+            <text class="svg-text-muted" x="600" y="100" text-anchor="middle">（④ 可選：之後用 head 確認）</text>
+          </svg>
+          <figcaption>圖 9-4　Presigned URL：Worker 只負責簽名，檔案直達 R2</figcaption>
+        </figure>
+
+        <ol class="steps">
+          <li>Dashboard →「R2 Object Storage」→「Manage API tokens」→ 建立 Token，權限選 <strong>Object Read &amp; Write</strong>，並<strong>只限定</strong> <code>hello-uploads</code> 這個 Bucket。</li>
+          <li>建立後會顯示 <strong>Access Key ID</strong> 與 <strong>Secret Access Key</strong>（只顯示一次）。用 <code>npx wrangler secret put R2_ACCESS_KEY_ID</code> 與 <code>npx wrangler secret put R2_SECRET_ACCESS_KEY</code> 存成 Secret；Account ID 放在 vars 的 <code>R2_ACCOUNT_ID</code>。</li>
+          <li>安裝輕量的 SigV4 簽章套件：<code>npm i aws4fetch</code>（R2 Binding 本身不能產生 Presigned URL）。</li>
+          <li>在 Bucket 的「Settings → CORS Policy」允許你的網站來源使用 PUT（見下方設定）。</li>
+        </ol>
+
+        <div class="code"><div class="code-title">src/routes/uploads.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> { AwsClient } <span class="k">from</span> <span class="s">"aws4fetch"</span>;
+
+<span class="k">export const</span> uploads = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+uploads.<span class="f">post</span>(<span class="s">"/"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> { filename, contentType } = <span class="k">await</span> c.req.<span class="f">json</span>&lt;{ filename: <span class="t">string</span>; contentType: <span class="t">string</span> }&gt;();
+  <span class="k">if</span> (contentType !== <span class="s">"application/pdf"</span>) <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"只接受 PDF"</span>, <span class="s">415</span>);
+
+  <span class="k">const</span> r2 = <span class="k">new</span> <span class="t">AwsClient</span>({
+    accessKeyId: c.env.R2_ACCESS_KEY_ID,
+    secretAccessKey: c.env.R2_SECRET_ACCESS_KEY,
+    service: <span class="s">"s3"</span>,
+    region: <span class="s">"auto"</span>,                       <span class="c">// R2 一律用 auto</span>
+  });
+
+  <span class="k">const</span> key = <span class="s">`contact/${crypto.randomUUID()}.pdf`</span>;
+  <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(<span class="s">`https://${c.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/hello-uploads/${key}`</span>);
+  url.searchParams.<span class="f">set</span>(<span class="s">"X-Amz-Expires"</span>, <span class="s">"600"</span>);   <span class="c">// 10 分鐘；最長 7 天</span>
+
+  <span class="k">const</span> signed = <span class="k">await</span> r2.<span class="f">sign</span>(
+    <span class="k">new</span> <span class="t">Request</span>(url, { method: <span class="s">"PUT"</span>, headers: { <span class="s">"Content-Type"</span>: contentType } }),
+    { aws: { signQuery: <span class="k">true</span>, allHeaders: <span class="k">true</span> } }, <span class="c">// 把 Content-Type 也簽進去</span>
+  );
+  <span class="k">return</span> c.<span class="f">json</span>({ uploadUrl: signed.url, key, filename });
+});</code></pre></div>
+
+        <div class="code"><div class="code-title">前端（瀏覽器端）</div><pre><code><span class="k">const</span> file = input.files![<span class="s">0</span>];
+<span class="k">const</span> { uploadUrl, key } = <span class="k">await</span> (<span class="k">await</span> <span class="f">fetch</span>(<span class="s">"/api/uploads"</span>, {
+  method: <span class="s">"POST"</span>,
+  headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+  body: <span class="t">JSON</span>.<span class="f">stringify</span>({ filename: file.name, contentType: file.type }),
+})).<span class="f">json</span>();
+
+<span class="c">// Content-Type 必須與簽名時相同，否則 403 SignatureDoesNotMatch</span>
+<span class="k">await</span> <span class="f">fetch</span>(uploadUrl, { method: <span class="s">"PUT"</span>, headers: { <span class="s">"Content-Type"</span>: file.type }, body: file });</code></pre></div>
+
+        <div class="code"><div class="code-title">Bucket CORS Policy（JSON）</div><pre><code>[
+  {
+    <span class="s">"AllowedOrigins"</span>: [<span class="s">"https://example.com"</span>],
+    <span class="s">"AllowedMethods"</span>: [<span class="s">"PUT"</span>, <span class="s">"GET"</span>],
+    <span class="s">"AllowedHeaders"</span>: [<span class="s">"Content-Type"</span>],
+    <span class="s">"MaxAgeSeconds"</span>: <span class="s">3600</span>
+  }
+]</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">Presigned URL 的注意事項</span>
+          <ul>
+            <li>它就像一張<strong>無記名票</strong>：任何拿到網址的人，在有效期內都能用，而且可以重複使用。有效期請設短（幾分鐘）。</li>
+            <li>只支援 GET、HEAD、PUT、DELETE；<strong>不支援</strong> HTML 表單的 POST 上傳。</li>
+            <li>只能用在 <code>r2.cloudflarestorage.com</code> 這個 S3 端點，<strong>不能</strong>用在自訂網域。</li>
+            <li>Presigned PUT 無法限制檔案大小。若必須嚴格限制，上傳後由 Worker 用 <code>head()</code> 檢查大小，不合規就刪除。</li>
+          </ul>
+        </div>
+
+        <h3>公開 Bucket：r2.dev 與自訂網域</h3>
+        <p>公開的檔案（例如網站圖片）可以讓 Bucket 直接對外。開發測試可用 <code>r2.dev</code> 子網域，但它有速率限制、<strong>不適合正式環境</strong>。正式環境請在 Bucket 設定「Custom Domains」綁到 Cloudflare 上的網域（例如 <code>files.example.com</code>），這樣就能套用第 3 章的 Cache Rules、第 5 章的 WAF，且讀取被快取時不算 R2 操作。這也是第 6 章提過的 Cloud Connector 之外，另一種「從 R2 提供靜態檔」的方式。</p>
+
+        <h3>儲存類別與生命週期</h3>
+        <p>很少讀取的檔案（舊日誌、備份）可以放到 <strong>Infrequent Access</strong>（IA）類別，儲存費較低，但讀取要另收「取回費」，且最少計費 30 天。在 Bucket 設定「Object lifecycle rules」，可以自動把超過 N 天的物件轉成 IA，或在 N 天後刪除。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-8　R2 計費（2026）</caption>
+          <thead><tr><th>項目</th><th>Standard</th><th>Infrequent Access</th></tr></thead>
+          <tbody>
+            <tr><td>儲存</td><td>$0.015 / GB-月</td><td>$0.01 / GB-月</td></tr>
+            <tr><td>A 類操作</td><td>$4.50 / 百萬次</td><td>$9.00 / 百萬次</td></tr>
+            <tr><td>B 類操作</td><td>$0.36 / 百萬次</td><td>$0.90 / 百萬次</td></tr>
+            <tr><td>取回費</td><td>無</td><td>$0.01 / GB</td></tr>
+            <tr><td>出口流量</td><td colspan="2"><strong>免費</strong></td></tr>
+            <tr><td>每月免費額度</td><td>10 GB-月、A 類 100 萬、B 類 1,000 萬</td><td>無免費額度；最少計費 30 天</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-9　R2 主要限制</caption>
+          <thead><tr><th>項目</th><th>限制</th></tr></thead>
+          <tbody>
+            <tr><td>單一物件大小</td><td>約 5 TiB（4.995 TiB）</td></tr>
+            <tr><td>單次（非分段）上傳</td><td>5 GiB</td></tr>
+            <tr><td>分段上傳段數</td><td>最多 10,000 段</td></tr>
+            <tr><td>Key 長度 / metadata</td><td>1,024 bytes / 8,192 bytes</td></tr>
+            <tr><td>同一 Key 寫入頻率</td><td>每秒 1 次（超過回 429）</td></tr>
+            <tr><td>Bucket 數量</td><td>預設 10 萬個（超過每個 $0.10／月）</td></tr>
+            <tr><td>每個 Bucket 自訂網域</td><td>100 個</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">算一下差多少</span>
+          <p>假設每月儲存 500 GB、使用者下載 10 TB。R2：儲存約 (500 − 10) × 0.015 ≈ <strong>$7.35</strong>，加上讀取操作費，出口流量 $0。傳統雲端物件儲存光是 10 TB 出口流量通常就要數百美元。下載量越大，R2 越划算。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 9.5 ===================== -->
+      <section id="s9-5">
+        <h2>9.5　Hyperdrive：連接既有 PostgreSQL / MySQL</h2>
+
+        <h3>這是什麼、解決什麼問題？</h3>
+        <p>很多團隊已經有跑在 AWS RDS、Google Cloud SQL、Neon、Supabase 或自家機房的 PostgreSQL / MySQL，不可能為了用 Workers 就把資料搬到 D1。但直接從 Worker 連資料庫會遇到兩個問題：</p>
+        <ol>
+          <li><strong>連線很慢</strong>：每個請求都要做 TCP 握手、TLS 握手、資料庫認證，可能要 6～7 趟往返。若資料庫在美國、使用者在台灣，光連線就花掉幾百毫秒。</li>
+          <li><strong>連線數爆掉</strong>：Workers 可以瞬間擴展成上千個 Isolate，每個都開連線，資料庫的 <code>max_connections</code> 很快被吃光。</li>
+        </ol>
+        <p><strong>Hyperdrive</strong> 在 Cloudflare 網路裡幫你維護一個靠近資料庫的<strong>連線池</strong>，Worker 只需要連到「附近的 Hyperdrive」；它還會<strong>快取讀取查詢</strong>的結果。你的程式碼幾乎不用改，仍然用 <code>pg</code>、<code>postgres</code>、<code>mysql2</code> 這些標準驅動程式。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 250" role="img" aria-label="Hyperdrive 連線池架構">
+            <defs>
+              <marker id="ch09-arrow5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="250"/>
+            <rect class="svg-box" x="20" y="30" width="140" height="40" rx="6"/>
+            <text class="svg-text" x="90" y="55" text-anchor="middle">Worker（台北）</text>
+            <rect class="svg-box" x="20" y="105" width="140" height="40" rx="6"/>
+            <text class="svg-text" x="90" y="130" text-anchor="middle">Worker（東京）</text>
+            <rect class="svg-box" x="20" y="180" width="140" height="40" rx="6"/>
+            <text class="svg-text" x="90" y="205" text-anchor="middle">Worker（雪梨）</text>
+
+            <rect class="svg-primary" x="250" y="70" width="200" height="110" rx="10"/>
+            <text class="svg-text-on-primary" x="350" y="102" text-anchor="middle">Hyperdrive</text>
+            <text class="svg-text-on-primary" x="350" y="128" text-anchor="middle">查詢快取（讀取）</text>
+            <text class="svg-text-on-primary" x="350" y="152" text-anchor="middle">連線池（靠近 DB）</text>
+
+            <line class="svg-line" x1="160" y1="50" x2="248" y2="95" marker-end="url(#ch09-arrow5)"/>
+            <line class="svg-line" x1="160" y1="125" x2="248" y2="125" marker-end="url(#ch09-arrow5)"/>
+            <line class="svg-line" x1="160" y1="200" x2="248" y2="155" marker-end="url(#ch09-arrow5)"/>
+            <text class="svg-text-muted" x="205" y="240" text-anchor="middle">短距離、快速</text>
+
+            <line class="svg-line-accent" x1="450" y1="112" x2="568" y2="112" marker-end="url(#ch09-arrow5)"/>
+            <line class="svg-line-accent" x1="450" y1="138" x2="568" y2="138" marker-end="url(#ch09-arrow5)"/>
+            <text class="svg-text-muted" x="510" y="98" text-anchor="middle">少量、重複使用</text>
+
+            <rect class="svg-accent" x="570" y="85" width="170" height="80" rx="10"/>
+            <text class="svg-text-on-accent" x="655" y="118" text-anchor="middle">PostgreSQL / MySQL</text>
+            <text class="svg-text-on-accent" x="655" y="142" text-anchor="middle">（既有資料庫）</text>
+          </svg>
+          <figcaption>圖 9-5　Hyperdrive：大量 Worker 共用少量、已暖好的資料庫連線</figcaption>
+        </figure>
+
+        <h3>步驟一：建立 Hyperdrive 設定</h3>
+        <p>先在資料庫建立一個<strong>專用帳號</strong>，只給這個應用需要的權限。然後：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler hyperdrive create legacy-db \
+    --connection-string=<span class="s">"postgres://app_user:密碼@db.example.com:5432/shop"</span>
+<span class="c"># 輸出包含 id，貼進 wrangler.jsonc</span></code></pre></div>
+        <p>資料庫不想開放到公網？可以搭配第 12 章的 Cloudflare Tunnel，讓 Hyperdrive 經由 Tunnel 連進私有網路。</p>
+
+        <h3>步驟二：宣告 Binding</h3>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>  <span class="s">"compatibility_flags"</span>: [<span class="s">"nodejs_compat"</span>],   <span class="c">// 資料庫驅動需要（第 7 章已開啟）</span>
+  <span class="s">"hyperdrive"</span>: [
+    {
+      <span class="s">"binding"</span>: <span class="s">"LEGACY_DB"</span>,
+      <span class="s">"id"</span>: <span class="s">"&lt;Hyperdrive ID&gt;"</span>,
+      <span class="c">// 本機開發時直接連這個資料庫（例如 Docker 起的 Postgres）</span>
+      <span class="s">"localConnectionString"</span>: <span class="s">"postgres://dev:dev@localhost:5432/shop"</span>
+    }
+  ]</code></pre></div>
+
+        <h3>步驟三：在 Worker 中使用（PostgreSQL）</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm i postgres</code></pre></div>
+        <div class="code"><div class="code-title">src/routes/products.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> postgres <span class="k">from</span> <span class="s">"postgres"</span>;
+
+<span class="k">type</span> <span class="t">Product</span> = { id: <span class="t">number</span>; name: <span class="t">string</span>; price: <span class="t">number</span> };
+
+<span class="k">export const</span> products = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+products.<span class="f">get</span>(<span class="s">"/"</span>, <span class="k">async</span> (c) =&gt; {
+<span class="hl">  <span class="c">// 每個請求建立一個 client；connectionString 指向「附近的 Hyperdrive」，不是原資料庫</span></span>
+<span class="hl">  <span class="k">const</span> sql = <span class="f">postgres</span>(c.env.LEGACY_DB.connectionString, { max: <span class="s">5</span>, fetch_types: <span class="k">false</span> });</span>
+  <span class="k">try</span> {
+    <span class="c">// postgres.js 的標籤樣板會自動參數化，安全</span>
+    <span class="k">const</span> rows = <span class="k">await</span> sql&lt;<span class="t">Product</span>[]&gt;<span class="s">`SELECT id, name, price FROM products WHERE active = true ORDER BY id LIMIT 50`</span>;
+    <span class="k">return</span> c.<span class="f">json</span>(rows);
+  } <span class="k">finally</span> {
+    c.executionCtx.<span class="f">waitUntil</span>(sql.<span class="f">end</span>());   <span class="c">// 回應後再關閉，不拖慢使用者</span>
+  }
+});</code></pre></div>
+
+        <div class="callout note"><span class="box-title">MySQL 怎麼寫？</span>
+          <p>Hyperdrive 同樣支援 MySQL，驅動程式用 <code>mysql2</code>：以 <code>env.LEGACY_DB.host</code>、<code>user</code>、<code>password</code>、<code>database</code>、<code>port</code> 建立連線，並加上 <code>disableEval: true</code>（Workers 不允許 <code>eval</code>）。其他用法與 Node.js 相同。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：把 client 放在全域變數</span>
+          <p>不要在檔案最外層建立 <code>postgres()</code> 並跨請求共用。Workers 的 I/O 物件不能跨請求使用，會出現「Cannot perform I/O on behalf of a different request」錯誤。<strong>每個請求建一個 client</strong>；真正昂貴的連線已經由 Hyperdrive 池化了，這裡建 client 很便宜。</p>
+        </div>
+
+        <h3>查詢快取</h3>
+        <p>Hyperdrive 預設會快取<strong>讀取查詢</strong>的結果：</p>
+        <ul>
+          <li>預設 <code>max_age</code> 60 秒（最長可設 1 小時），<code>stale_while_revalidate</code> 15 秒。</li>
+          <li>寫入（INSERT、UPDATE…）永遠不快取；呼叫 <code>NOW()</code>、<code>RANDOM()</code> 等函式的查詢也不快取。</li>
+          <li><strong>寫入後不會自動讓快取失效</strong>：剛改完資料，接下來最多 60 秒內同樣的 SELECT 可能還是舊結果。</li>
+        </ul>
+
+        <div class="callout tip"><span class="box-title">技巧：兩個 Binding，一個快取、一個不快取</span>
+          <p>對同一個資料庫建兩個 Hyperdrive 設定：一般的（有快取），以及加了 <code>--caching-disabled</code> 的。商品列表用前者；購物車、結帳這種必須讀到最新資料的查詢用後者。</p>
+        </div>
+
+        <div class="table-wrap"><table>
+          <caption>表 9-10　Hyperdrive 限制與計費（2026）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>查詢次數</td><td>每天 100,000 次</td><td>不限</td></tr>
+            <tr><td>Hyperdrive 設定數</td><td>10</td><td>25</td></tr>
+            <tr><td>到原資料庫的連線數（每個設定）</td><td>約 20</td><td>約 100</td></tr>
+            <tr><td>單一查詢最長時間</td><td colspan="2">60 秒</td></tr>
+            <tr><td>可快取的最大結果</td><td colspan="2">50 MB</td></tr>
+            <tr><td>費用</td><td colspan="2">連線池、查詢快取、流量皆不另收費（包含在 Workers 方案中）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Hyperdrive 不會讓資料庫變近</span>
+          <p>Hyperdrive 省掉的是「建立連線」的成本，以及可快取的讀取。若一個請求依序跑 10 條<strong>不能快取</strong>的查詢，而資料庫在遠方，每條仍要跨洋一趟。解法是減少往返次數（合併查詢、用 JOIN），或用 Smart Placement 讓 Worker 跑在靠近資料庫的地方（第 13 章談效能觀測時會再提）。</p>
+        </div>
+
+        <h3>D1 還是 Hyperdrive？</h3>
+        <div class="table-wrap"><table>
+          <caption>表 9-11　D1 vs Hyperdrive</caption>
+          <thead><tr><th></th><th>D1</th><th>Hyperdrive + 既有資料庫</th></tr></thead>
+          <tbody>
+            <tr><td>資料庫在哪</td><td>Cloudflare 託管</td><td>你自己的（任何雲或機房）</td></tr>
+            <tr><td>SQL 方言</td><td>SQLite</td><td>PostgreSQL / MySQL 全部功能</td></tr>
+            <tr><td>容量</td><td>單庫 10 GB</td><td>依你的資料庫</td></tr>
+            <tr><td>維運</td><td>幾乎為零</td><td>資料庫本身仍需你維運</td></tr>
+            <tr><td>適合</td><td>新專案、多租戶小庫、邊緣應用</td><td>既有系統、需要大型資料庫或 PG 擴充（如 PostGIS）</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>Worker 本身不保存狀態，資料要放到外部儲存；依「一致性、資料形狀、大小」選型（圖 9-1、表 9-1）。</li>
+          <li><strong>KV</strong>：讀取極快、全球快取，但最終一致（約 60 秒）、同 Key 每秒只能寫 1 次。適合設定與快取，<strong>不適合</strong>計數器。</li>
+          <li><strong>D1</strong>：Serverless SQLite。用 Migration 管理結構、用 <code>prepare().bind()</code> 防 SQL Injection、用 <code>batch()</code> 做交易。按「讀寫列數」計費，索引很重要；單庫 10 GB，設計上偏好多個小庫。</li>
+          <li><strong>R2</strong>：S3 相容、零出口費。Worker 內用 Binding；大檔用 Presigned URL 讓瀏覽器直傳；公開檔案綁自訂網域並吃 CDN 快取。</li>
+          <li><strong>Hyperdrive</strong>：替既有 PostgreSQL / MySQL 提供連線池與讀取快取，程式用標準驅動程式即可；注意快取在寫入後不會自動失效。</li>
+          <li>需要強一致的「單一實體」（聊天室、精確計數）時，請看第 10 章的 Durable Objects。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li><strong>功能開關</strong>：建立 KV Namespace <code>SETTINGS</code>，實作 <code>GET /api/flags</code>。用 <code>wrangler kv key put --remote</code> 修改值，觀察多久之後 API 才回傳新值（可加上 <code>cacheTtl: 30</code> 比較差異）。</li>
+          <li><strong>新增 Migration</strong>：寫 <code>migrations/0002_resolve.sql</code>，替 <code>messages</code> 加上 <code>resolved INTEGER NOT NULL DEFAULT 0</code> 欄位並建立 <code>audit_log</code> 表，先 <code>--local</code> 再 <code>--remote</code> 套用，最後讓 9.3 節的 <code>/:id/resolve</code> 能正常運作。</li>
+          <li><strong>索引實驗</strong>：用 <code>EXPLAIN QUERY PLAN</code> 檢查 <code>WHERE email = ?</code> 的查詢，加上索引前後比較 <code>meta.rows_read</code>。</li>
+          <li><strong>附件上傳</strong>：建立 R2 Bucket <code>hello-uploads</code>，實作 Presigned URL 上傳 PDF；上傳完成後把 Key 存進 <code>messages.attachment</code>。思考：要如何防止有人拿到網址後上傳超大檔案？</li>
+          <li><strong>思考題</strong>：一個電商網站有「商品資料（50 萬筆，經常搜尋）」「商品圖片」「首頁推薦清單（每 10 分鐘更新）」「每項商品剩餘庫存」，各該放在哪種儲存？說明理由。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 2 章　DNS 與網域｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch02">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第一部　基礎觀念</p>
+        <h1>第 2 章　DNS 與網域</h1>
+        <p class="chapter-lead">DNS 是 Cloudflare 的「入口」：把網域接上來、選對記錄與 Proxy 狀態，後面所有功能才會生效。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>知道 Full Setup 與 Partial (CNAME) Setup 的差異，並能完成把網域接上 Cloudflare 的流程。</li>
+        <li>認識常用的 DNS 記錄類型，判斷每筆記錄該用 Proxied（橘雲）還是 DNS only（灰雲）。</li>
+        <li>理解 CNAME Flattening、Wildcard 記錄與 TTL 的行為，避開常見的生效延遲問題。</li>
+        <li>知道 DNSSEC 在防什麼，並能正確啟用（以及搬家時正確關閉）。</li>
+        <li>了解 Cloudflare Registrar 的優缺點與轉入條件。</li>
+      </ul></div>
+
+      <div class="term-box"><span class="box-title">先複習：DNS 三個角色</span><dl>
+        <dt>網域註冊商<span class="en">Registrar</span></dt>
+        <dd>你「買」網域的地方，例如 GoDaddy、Namecheap、Gandi、Cloudflare Registrar。它負責向上層登記「這個網域歸誰、由哪幾台 Nameserver 負責」。</dd>
+        <dt>權威 DNS<span class="en">Authoritative DNS / Nameserver</span></dt>
+        <dd>真正保存 DNS 記錄、回答「<code>www.example.com</code> 的 IP 是多少」的伺服器。接上 Cloudflare 之後，這個角色通常就交給 Cloudflare。</dd>
+        <dt>遞迴解析器<span class="en">Recursive Resolver</span></dt>
+        <dd>替使用者四處查詢並把結果<strong>快取</strong>起來的伺服器，例如 ISP 的 DNS、<code>1.1.1.1</code>、<code>8.8.8.8</code>。它快取多久由 TTL 決定。</dd>
+      </dl></div>
+
+      <!-- ===================== 2.1 ===================== -->
+      <section id="s2-1">
+        <h2>2.1　把網域接上 Cloudflare：Full Setup vs Partial (CNAME) Setup</h2>
+
+        <p>第 1 章說過，Cloudflare 靠 DNS「站到」你的伺服器前面。要讓 Cloudflare 回答你網域的 DNS 查詢，有兩種接法：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 290" role="img" aria-label="Full Setup 與 Partial Setup 比較">
+            <defs>
+              <marker id="ch02-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="290" class="svg-bg"/>
+            <text x="185" y="28" text-anchor="middle" class="svg-title">Full Setup（建議）</text>
+            <rect x="35" y="50" width="300" height="44" rx="8" class="svg-box"/>
+            <text x="185" y="77" text-anchor="middle" class="svg-text">Registrar：Nameserver 改成 Cloudflare</text>
+            <line x1="185" y1="94" x2="185" y2="126" class="svg-line-primary" marker-end="url(#ch02-arrow1)"/>
+            <rect x="35" y="128" width="300" height="76" rx="8" class="svg-primary"/>
+            <text x="185" y="155" text-anchor="middle" class="svg-text-on-primary">Cloudflare DNS（權威）</text>
+            <text x="185" y="177" text-anchor="middle" class="svg-text-on-primary">全部記錄都在這裡管理</text>
+            <text x="185" y="195" text-anchor="middle" class="svg-text-on-primary">www → 橘雲 / mail → 灰雲</text>
+            <text x="185" y="235" text-anchor="middle" class="svg-text-muted">所有方案皆可（含 Free）</text>
+            <text x="185" y="255" text-anchor="middle" class="svg-text-muted">享有 DNS 本身的 DDoS 防護</text>
+
+            <line x1="380" y1="20" x2="380" y2="275" class="svg-line svg-dash"/>
+
+            <text x="570" y="28" text-anchor="middle" class="svg-title">Partial (CNAME) Setup</text>
+            <rect x="420" y="50" width="300" height="76" rx="8" class="svg-box"/>
+            <text x="570" y="77" text-anchor="middle" class="svg-text">原本的 DNS 服務商（權威）</text>
+            <text x="570" y="99" text-anchor="middle" class="svg-text-muted">www CNAME</text>
+            <text x="570" y="117" text-anchor="middle" class="svg-text-muted">www.example.com.cdn.cloudflare.net</text>
+            <line x1="570" y1="126" x2="570" y2="156" class="svg-line-accent" marker-end="url(#ch02-arrow1)"/>
+            <rect x="420" y="158" width="300" height="46" rx="8" class="svg-accent"/>
+            <text x="570" y="186" text-anchor="middle" class="svg-text-on-accent">Cloudflare Edge（只代理指定的主機名）</text>
+            <text x="570" y="235" text-anchor="middle" class="svg-text-muted">僅 Business / Enterprise</text>
+            <text x="570" y="255" text-anchor="middle" class="svg-text-muted">適合「DNS 不能搬」的公司</text>
+          </svg>
+          <figcaption>圖 2-1　兩種把網域接上 Cloudflare 的方式</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table><caption>表 2-1　Full Setup 與 Partial Setup 比較</caption>
+          <thead><tr><th></th><th>Full Setup</th><th>Partial (CNAME) Setup</th></tr></thead>
+          <tbody>
+            <tr><td>權威 DNS</td><td>Cloudflare</td><td>維持原本的 DNS 服務商</td></tr>
+            <tr><td>怎麼接</td><td>到 Registrar 把 Nameserver 改成 Cloudflare 指定的兩台</td><td>在原 DNS 把要代理的主機名 CNAME 到 <code>&lt;主機名&gt;.cdn.cloudflare.net</code></td></tr>
+            <tr><td>可用方案</td><td>所有方案</td><td>僅 Business、Enterprise</td></tr>
+            <tr><td>DNS 層 DDoS 防護</td><td>有</td><td>沒有（DNS 不在 Cloudflare）</td></tr>
+            <tr><td>根網域（<code>example.com</code>）</td><td>可直接代理</td><td>原 DNS 服務商要支援 CNAME Flattening 才行</td></tr>
+          </tbody>
+        </table></div>
+        <p>本教材都使用 <strong>Full Setup</strong>。它是最常見、Free 方案就能用的方式。</p>
+
+        <h3>操作：用 Full Setup 加入網域</h3>
+        <ol class="steps">
+          <li>Dashboard 首頁點 <em>Add a domain</em>（或 <em>Onboard a domain</em>），輸入根網域 <code>example.com</code>（不要加 <code>www</code>）。</li>
+          <li>選擇「快速掃描 DNS 記錄」。Cloudflare 會猜測你現有的記錄並匯入，但<strong>常常不完整</strong>（例如漏掉少用的子網域、TXT 驗證記錄）。最好先從原 DNS 服務商匯出 Zone File（BIND 格式），再用 <em>Import</em> 匯入。</li>
+          <li>選擇方案（練習選 Free）。</li>
+          <li><strong>逐筆核對 DNS 記錄</strong>：特別是 MX、TXT（SPF、DKIM）與各種驗證記錄。漏掉 MX 會導致收不到信。</li>
+          <li>Cloudflare 會給你兩台 Nameserver，例如 <code>ada.ns.cloudflare.com</code>、<code>bob.ns.cloudflare.com</code>（每個帳號分配到的名字不同）。到你的 <strong>Registrar</strong> 把 Nameserver 換成這兩台。</li>
+          <li>若原本有開 DNSSEC，<strong>先到 Registrar 關掉</strong>（見 2.4 節），否則切換期間網域可能整個解析失敗。</li>
+          <li>等待生效：通常幾分鐘到幾小時，最長可能 24～48 小時（取決於上層 TLD 的快取）。生效後 Zone 狀態會從 <em>Pending</em> 變成 <em>Active</em>，Cloudflare 也會寄 Email 通知。</li>
+        </ol>
+
+        <h3>確認 Nameserver 是否已切換</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># 查詢網域目前的 Nameserver（Windows 可用 nslookup，或 Git Bash / WSL 的 dig）</span>
+<span class="p">$</span> nslookup -type=NS example.com 1.1.1.1
+example.com     nameserver = ada.ns.cloudflare.com
+example.com     nameserver = bob.ns.cloudflare.com
+
+<span class="p">$</span> dig +short NS example.com @1.1.1.1
+ada.ns.cloudflare.com.
+bob.ns.cloudflare.com.</code></pre></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：搬家改地址</span>
+          <p>Registrar 像戶政事務所，記錄「這戶人家的信件由哪個郵局處理」；Nameserver 就是那間郵局。改 Nameserver 等於登記換郵局：新郵局（Cloudflare）要先把你的通訊錄（DNS 記錄）抄好，登記生效前，有些寄件人還會照舊地址寄到舊郵局。所以搬家期間，<strong>新舊兩邊的記錄要保持一致</strong>。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>在 Cloudflare 加了網域、卻沒去 Registrar 改 Nameserver</strong>：Zone 會一直是 Pending，設定都不生效。Pending 太久（目前約 28 天）的 Zone 可能會被自動移除。</li>
+            <li><strong>改錯地方</strong>：Nameserver 要在「Registrar」改，不是在原本 DNS 服務商的記錄頁面新增 NS 記錄。兩者有時是同一家公司，介面容易混淆。</li>
+            <li><strong>Free 方案的記錄數上限</strong>：2024 年 9 月 1 日以後建立的 Free Zone，每個 Zone 最多 200 筆記錄（之前建立的是 1,000 筆；Pro / Business 為 3,500 筆）。記錄很多的網域要先確認。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 2.2 ===================== -->
+      <section id="s2-2">
+        <h2>2.2　記錄類型與 Proxy 狀態（橘雲 / 灰雲）</h2>
+
+        <h3>常用記錄類型</h3>
+        <div class="table-wrap"><table><caption>表 2-2　常用 DNS 記錄類型</caption>
+          <thead><tr><th>類型</th><th>做什麼</th><th>範例</th><th>可否 Proxied</th></tr></thead>
+          <tbody>
+            <tr><td><code>A</code></td><td>主機名 → IPv4</td><td><code>www → 203.0.113.10</code></td><td>可以</td></tr>
+            <tr><td><code>AAAA</code></td><td>主機名 → IPv6</td><td><code>www → 2001:db8::10</code></td><td>可以</td></tr>
+            <tr><td><code>CNAME</code></td><td>主機名 → 另一個主機名（別名）</td><td><code>blog → myblog.example-host.net</code></td><td>可以</td></tr>
+            <tr><td><code>MX</code></td><td>這個網域的郵件伺服器</td><td><code>@ → mail.example.com（優先序 10）</code></td><td>不行</td></tr>
+            <tr><td><code>TXT</code></td><td>任意文字，常用於 SPF、DKIM、DMARC、網域所有權驗證</td><td><code>@ → "v=spf1 include:_spf.google.com ~all"</code></td><td>不行</td></tr>
+            <tr><td><code>CAA</code></td><td>限制哪些憑證機構（CA）可以替此網域簽發憑證</td><td><code>@ → 0 issue "letsencrypt.org"</code></td><td>不行</td></tr>
+            <tr><td><code>NS</code></td><td>把子網域委派給其他 Nameserver</td><td><code>dev → ns1.other-dns.com</code></td><td>不行</td></tr>
+            <tr><td><code>SRV</code></td><td>指定服務的主機與 Port（如 VoIP、遊戲伺服器）</td><td><code>_sip._tcp → 10 5 5060 sip.example.com</code></td><td>不行</td></tr>
+          </tbody>
+        </table></div>
+        <p>在 Dashboard 中，名稱欄填 <code>@</code> 代表根網域（Zone Apex，即 <code>example.com</code> 本身）。另外有一種特殊目標：Worker 的 <strong>Custom Domain</strong> 會自動替你建立 DNS 記錄（第 7 章），不必自己填 IP。</p>
+
+        <h3>橘雲與灰雲</h3>
+        <p>只有 <code>A</code>、<code>AAAA</code>、<code>CNAME</code> 可以切換 Proxy 狀態。這個開關決定了「這個主機名的流量要不要經過 Cloudflare」：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Proxied 與 DNS only 的解析結果差異">
+            <defs>
+              <marker id="ch02-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="260" class="svg-bg"/>
+            <!-- Proxied -->
+            <text x="20" y="35" class="svg-title">Proxied（橘雲）</text>
+            <rect x="20" y="50" width="110" height="44" rx="8" class="svg-box"/>
+            <text x="75" y="77" text-anchor="middle" class="svg-text">使用者</text>
+            <rect x="200" y="50" width="200" height="44" rx="8" class="svg-accent"/>
+            <text x="300" y="70" text-anchor="middle" class="svg-text-on-accent">Cloudflare Edge</text>
+            <text x="300" y="87" text-anchor="middle" class="svg-text-on-accent">104.21.x.x（Anycast）</text>
+            <rect x="470" y="50" width="150" height="44" rx="8" class="svg-primary"/>
+            <text x="545" y="77" text-anchor="middle" class="svg-text-on-primary">Origin 203.0.113.10</text>
+            <line x1="130" y1="72" x2="198" y2="72" class="svg-line-primary" marker-end="url(#ch02-arrow2)"/>
+            <line x1="400" y1="72" x2="468" y2="72" class="svg-line-primary" marker-end="url(#ch02-arrow2)"/>
+            <text x="640" y="68" class="svg-text-muted">真實 IP 隱藏</text>
+            <text x="640" y="86" class="svg-text-muted">快取/WAF 生效</text>
+            <!-- DNS only -->
+            <text x="20" y="155" class="svg-title">DNS only（灰雲）</text>
+            <rect x="20" y="170" width="110" height="44" rx="8" class="svg-box"/>
+            <text x="75" y="197" text-anchor="middle" class="svg-text">使用者</text>
+            <rect x="200" y="170" width="200" height="44" rx="8" class="svg-soft"/>
+            <text x="300" y="190" text-anchor="middle" class="svg-text">Cloudflare DNS</text>
+            <text x="300" y="207" text-anchor="middle" class="svg-text-muted">只回答 IP，不經手流量</text>
+            <rect x="470" y="170" width="150" height="44" rx="8" class="svg-primary"/>
+            <text x="545" y="197" text-anchor="middle" class="svg-text-on-primary">Origin 203.0.113.10</text>
+            <line x1="130" y1="185" x2="198" y2="185" class="svg-line svg-dash" marker-end="url(#ch02-arrow2)"/>
+            <path d="M75,214 C75,250 545,250 545,216" class="svg-line-accent" fill="none" marker-end="url(#ch02-arrow2)"/>
+            <text x="310" y="245" text-anchor="middle" class="svg-text-muted">流量直接連到 Origin（虛線為 DNS 查詢）</text>
+            <text x="640" y="188" class="svg-text-muted">真實 IP 公開</text>
+            <text x="640" y="206" class="svg-text-muted">無 Cloudflare 功能</text>
+          </svg>
+          <figcaption>圖 2-2　橘雲與灰雲的差別：查到的 IP 不同，流量路徑就不同</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table><caption>表 2-3　Proxied 與 DNS only 比較</caption>
+          <thead><tr><th></th><th>Proxied（橘雲）</th><th>DNS only（灰雲）</th></tr></thead>
+          <tbody>
+            <tr><td>DNS 查詢回傳</td><td>Cloudflare 的 Anycast IP</td><td>你填的真實 IP / 主機名</td></tr>
+            <tr><td>CDN、WAF、Rules、Workers Route</td><td>生效</td><td>不生效</td></tr>
+            <tr><td>支援的流量</td><td>HTTP / HTTPS，且只限特定 Port（見下方）</td><td>任何協定、任何 Port</td></tr>
+            <tr><td>TTL</td><td>固定為 Auto（300 秒），不能改</td><td>可自訂（非 Enterprise 最短 60 秒）</td></tr>
+            <tr><td>適合</td><td>網站、API</td><td>郵件伺服器、SSH、資料庫、遊戲伺服器、第三方驗證要求的記錄</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout note"><span class="box-title">Proxied 只接受這些 Port</span>
+          <p>HTTP：<code>80</code>、<code>8080</code>、<code>8880</code>、<code>2052</code>、<code>2082</code>、<code>2086</code>、<code>2095</code><br>
+          HTTPS：<code>443</code>、<code>2053</code>、<code>2083</code>、<code>2087</code>、<code>2096</code>、<code>8443</code><br>
+          其他 Port（例如 <code>3000</code>、<code>22</code>）的連線在 Edge 就會被丟掉。若 Origin 的服務跑在其他 Port，可以讓使用者走 443，再用 Origin Rules 把回源 Port 改掉（第 6 章）；非 HTTP 的 TCP/UDP 服務則要用 Spectrum（付費）或 Cloudflare Tunnel（第 12 章）。</p>
+        </div>
+
+        <h3>用指令看出差別</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> dig +short www.example.com      <span class="c"># 橘雲：回傳 Cloudflare 的 IP</span>
+104.21.32.1
+172.67.150.2
+
+<span class="p">$</span> dig +short mail.example.com     <span class="c"># 灰雲：回傳真實 IP</span>
+203.0.113.10</code></pre></div>
+
+        <h3>用 Wrangler 以外的方式管理記錄：API</h3>
+        <p>DNS 記錄也能用 API 管理，適合自動化（例如每次部署新環境就建一個子網域）。以下是用 TypeScript 呼叫 Cloudflare API 建立一筆 Proxied 記錄的範例（Token 需要 <em>Zone → DNS → Edit</em> 權限）：</p>
+        <div class="code"><div class="code-title">scripts/create-record.ts</div><pre><code><span class="k">const</span> zoneId = process.env.CF_ZONE_ID!;
+<span class="k">const</span> token = process.env.CLOUDFLARE_API_TOKEN!;
+
+<span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(
+  <span class="s">`https://api.cloudflare.com/client/v4/zones/${zoneId}/dns_records`</span>,
+  {
+    method: <span class="s">"POST"</span>,
+    headers: {
+      Authorization: <span class="s">`Bearer ${token}`</span>,
+      <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span>,
+    },
+    body: JSON.<span class="f">stringify</span>({
+      type: <span class="s">"A"</span>,
+      name: <span class="s">"staging"</span>,          <span class="c">// 會變成 staging.example.com</span>
+      content: <span class="s">"203.0.113.20"</span>,
+<span class="hl">      proxied: <span class="k">true</span>,            <span class="c">// 橘雲</span></span>
+      ttl: 1,                  <span class="c">// 1 代表 Auto</span>
+      comment: <span class="s">"建立於 CI"</span>,
+    }),
+  },
+);
+
+<span class="k">const</span> data = (<span class="k">await</span> res.<span class="f">json</span>()) <span class="k">as</span> { success: <span class="t">boolean</span>; errors: <span class="t">unknown</span>[] };
+<span class="k">if</span> (!data.success) <span class="k">throw new</span> <span class="t">Error</span>(JSON.<span class="f">stringify</span>(data.errors));
+console.<span class="f">log</span>(<span class="s">"建立完成"</span>);</code></pre></div>
+        <p>正式的基礎設施管理建議改用 Terraform（Cloudflare 有官方 Provider），讓記錄的變更也能走 Code Review。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>郵件伺服器不能橘雲</strong>：MX 指向的主機（例如 <code>mail.example.com</code>）必須是灰雲，因為 Cloudflare 不代理 SMTP。而且這筆灰雲記錄會<strong>洩漏同一台主機的真實 IP</strong>，所以網站與郵件最好放在不同主機。</li>
+            <li><strong>第三方服務驗證失敗</strong>：有些 SaaS（例如某些 CDN、郵件服務、憑證驗證）要求某筆 CNAME 必須「看得到原本的目標」，這時要設成灰雲。</li>
+            <li><strong>多層代理</strong>：CNAME 指向「另一個也用 Cloudflare 的網域」時，行為依對方設定而定，有時會出現 1014 錯誤（跨帳號 CNAME）。對方若是 SaaS 業者，通常要使用 Cloudflare for SaaS 才能正確串接。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 2.3 ===================== -->
+      <section id="s2-3">
+        <h2>2.3　CNAME Flattening、Wildcard、TTL</h2>
+
+        <h3>CNAME Flattening：讓根網域也能用 CNAME</h3>
+        <p>DNS 標準規定：<strong>根網域（<code>example.com</code>）不能有 CNAME</strong>，因為根網域一定還有 NS、SOA、MX 等記錄，而 CNAME 不能和其他記錄共存。問題是很多託管服務（例如 Vercel、Heroku、各種 SaaS）只給你一個主機名、不給固定 IP。</p>
+        <p>Cloudflare 的解法是 <span class="term" title="Cloudflare 代替解析器先把 CNAME 鏈追到底，直接回傳最後的 IP">CNAME Flattening</span>：你照樣在 <code>@</code> 填 CNAME，但 Cloudflare 回答查詢時，會<strong>自己先去查出 CNAME 目標的 IP</strong>，再把 IP 當成 A/AAAA 記錄回傳。對外看起來完全符合標準。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 200" role="img" aria-label="CNAME Flattening 流程">
+            <defs>
+              <marker id="ch02-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="200" class="svg-bg"/>
+            <rect x="20" y="70" width="130" height="56" rx="8" class="svg-box"/>
+            <text x="85" y="95" text-anchor="middle" class="svg-text">解析器</text>
+            <text x="85" y="113" text-anchor="middle" class="svg-text-muted">查 example.com A</text>
+            <rect x="260" y="60" width="220" height="76" rx="8" class="svg-primary"/>
+            <text x="370" y="86" text-anchor="middle" class="svg-text-on-primary">Cloudflare DNS</text>
+            <text x="370" y="106" text-anchor="middle" class="svg-text-on-primary">設定：@ CNAME</text>
+            <text x="370" y="124" text-anchor="middle" class="svg-text-on-primary">app.host-provider.net</text>
+            <rect x="590" y="70" width="150" height="56" rx="8" class="svg-soft"/>
+            <text x="665" y="95" text-anchor="middle" class="svg-text">app.host-provider.net</text>
+            <text x="665" y="113" text-anchor="middle" class="svg-text-muted">→ 198.51.100.7</text>
+            <line x1="150" y1="88" x2="258" y2="88" class="svg-line-primary" marker-end="url(#ch02-arrow3)"/>
+            <line x1="480" y1="88" x2="588" y2="88" class="svg-line svg-dash" marker-end="url(#ch02-arrow3)"/>
+            <text x="534" y="78" text-anchor="middle" class="svg-text-muted">② 代查</text>
+            <line x1="258" y1="112" x2="152" y2="112" class="svg-line-accent" marker-end="url(#ch02-arrow3)"/>
+            <text x="205" y="160" text-anchor="middle" class="svg-text">③ 回傳 A 198.51.100.7</text>
+            <text x="205" y="178" text-anchor="middle" class="svg-text-muted">（看不到 CNAME）</text>
+            <text x="205" y="60" text-anchor="middle" class="svg-text-muted">① 查詢</text>
+          </svg>
+          <figcaption>圖 2-3　CNAME Flattening：Cloudflare 先追完 CNAME，再回傳 IP</figcaption>
+        </figure>
+
+        <ul>
+          <li><strong>根網域</strong>的 CNAME：所有方案都會自動 Flatten。</li>
+          <li><strong>Proxied 的 CNAME</strong>：本來就回傳 Cloudflare 的 IP，等於自動 Flatten。</li>
+          <li><strong>灰雲的子網域 CNAME</strong>：預設照常回傳 CNAME。付費方案可以選擇「Flatten 所有 CNAME」或逐筆設定，但這會讓需要看到 CNAME 的第三方驗證失敗，非必要不要開。</li>
+        </ul>
+
+        <h3>Wildcard 記錄</h3>
+        <p>名稱填 <code>*</code> 的記錄（例如 <code>*.example.com</code>）會匹配<strong>所有沒有被明確定義的子網域</strong>。常見用途是多租戶 SaaS：每個客戶有自己的子網域 <code>alice.example.com</code>、<code>bob.example.com</code>，全部指向同一個應用程式（或同一個 Worker），由程式依 <code>Host</code> 標頭判斷是哪個客戶。</p>
+        <div class="code"><div class="code-title">src/index.ts（Worker 依子網域分流的概念）</div><pre><code><span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request: <span class="t">Request</span>): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="k">const</span> host = <span class="k">new</span> <span class="t">URL</span>(request.url).hostname;   <span class="c">// alice.example.com</span>
+    <span class="k">const</span> tenant = host.<span class="f">split</span>(<span class="s">"."</span>)[0];              <span class="c">// alice</span>
+    <span class="k">return new</span> <span class="t">Response</span>(<span class="s">`歡迎，${tenant}`</span>);
+  },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>;</code></pre></div>
+        <p>Wildcard 記錄在所有方案都可以設為 Proxied。規則如下：</p>
+        <ul>
+          <li><strong>明確記錄優先</strong>：有 <code>www</code> 記錄時，<code>www.example.com</code> 不會走 Wildcard。</li>
+          <li><strong>只匹配一層</strong>：<code>*.example.com</code> 匹配 <code>a.example.com</code>，但不匹配 <code>x.a.example.com</code>。</li>
+          <li><strong>憑證</strong>：Cloudflare 免費的 Universal SSL 憑證涵蓋 <code>example.com</code> 和 <code>*.example.com</code>（一層），所以一層的 Wildcard 可直接用 HTTPS；更深層的子網域需要 Advanced Certificate（第 4 章）。</li>
+        </ul>
+
+        <h3>TTL：為什麼改了記錄卻沒生效？</h3>
+        <p><span class="term" title="Time To Live：解析器可以快取這筆記錄多久（秒）">TTL</span> 是告訴遞迴解析器「這個答案可以記住多久」。在 Cloudflare 上：</p>
+        <div class="table-wrap"><table><caption>表 2-4　Cloudflare 的 TTL 規則</caption>
+          <thead><tr><th>情況</th><th>TTL</th></tr></thead>
+          <tbody>
+            <tr><td>Proxied 記錄</td><td>固定 Auto = 300 秒，不能修改</td></tr>
+            <tr><td>DNS only 記錄，選 Auto</td><td>300 秒</td></tr>
+            <tr><td>DNS only 記錄，自訂</td><td>非 Enterprise 最短 60 秒，Enterprise 最短 30 秒；最長 1 天</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">技巧：要搬主機前先調低 TTL</span>
+          <p>如果灰雲記錄的 TTL 設成 1 天，改 IP 之後最壞要等 1 天全世界才都更新。正確做法：<strong>搬家前一天</strong>先把 TTL 調成 60～300 秒，等舊的長 TTL 過期後再改 IP，搬完再調回來。Proxied 記錄則不用煩惱：使用者拿到的永遠是 Cloudflare 的 IP，你換 Origin IP 時，Cloudflare 內部<strong>立刻</strong>生效。這也是橘雲的隱藏好處。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：「本機快取」騙了你</span>
+          <p>確認記錄時，不要只用瀏覽器看。作業系統、瀏覽器、路由器都有自己的 DNS 快取。用 <code>nslookup 名稱 1.1.1.1</code> 直接問公開解析器，或用 <code>dig 名稱 @ada.ns.cloudflare.com</code> 直接問權威 Nameserver，才知道 Cloudflare 端是否已經是新值。Windows 可用 <code>ipconfig /flushdns</code> 清除本機快取。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 2.4 ===================== -->
+      <section id="s2-4">
+        <h2>2.4　DNSSEC</h2>
+
+        <p>DNS 原本的設計沒有任何驗證：解析器收到一個答案，無法確認它真的來自權威 Nameserver。攻擊者若能偽造回應（<span class="term" title="把偽造的 DNS 答案塞進解析器的快取，讓所有使用者被導到錯誤 IP">DNS 快取汙染</span>），就能把使用者導到假網站。<strong>DNSSEC</strong> 替 DNS 記錄加上數位簽章，讓解析器能驗證答案沒被竄改。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>DNSSEC<span class="en">DNS Security Extensions</span></dt>
+          <dd>DNS 的簽章機制。它保證「答案是真的」，但<strong>不加密</strong>內容（加密查詢是 DoH / DoT 的工作）。</dd>
+          <dt>DS 記錄<span class="en">Delegation Signer</span></dt>
+          <dd>放在上一層（例如 <code>.com</code>）的一筆記錄，內容是你網域簽章金鑰的「指紋」。上層透過它擔保你的金鑰，形成從根一路往下的<strong>信任鏈</strong>。DS 記錄要透過 Registrar 提交。</dd>
+        </dl></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：公文用印</span>
+          <p>DNSSEC 像公文蓋官印：每份公文（DNS 答案）都有章（簽章），而這顆章有沒有效，要看上級機關的「印鑑登記簿」（DS 記錄）。上級又被更上級擔保，一路到根。任何一層登記錯了，整份公文都會被當成偽造的拒收。</p>
+        </div>
+
+        <h3>操作：啟用 DNSSEC</h3>
+        <ol class="steps">
+          <li>進入 Zone → <em>DNS</em> → <em>Settings</em>，按 <em>Enable DNSSEC</em>。</li>
+          <li>Cloudflare 會顯示 DS 記錄資訊（Key Tag、Algorithm、Digest Type、Digest）。</li>
+          <li>到 Registrar 的 DNSSEC 設定頁填入這些值。若網域就在 Cloudflare Registrar，這一步會自動完成。</li>
+          <li>等待上層生效（數小時到一兩天），Dashboard 狀態會變成 <em>Success</em>。</li>
+        </ol>
+        <div class="code"><div class="code-title">終端機：驗證</div><pre><code><span class="p">$</span> dig +short DS example.com @1.1.1.1
+2371 13 2 1F987CC6583E92DF0890718C42…
+
+<span class="p">$</span> dig example.com @1.1.1.1 +dnssec | grep flags
+;; flags: qr rd ra <span class="hl">ad</span>; QUERY: 1, ANSWER: 2 …   <span class="c"># 出現 ad = 驗證通過</span></code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：DNSSEC 是「搬家殺手」</span>
+          <p>DNSSEC 設錯的後果不是「比較不安全」，而是<strong>網域整個解析失敗</strong>（支援驗證的解析器會回 SERVFAIL）。最常見的情境：</p>
+          <ul>
+            <li><strong>搬到 Cloudflare 時</strong>：Registrar 上還留著舊 DNS 服務商的 DS 記錄，換 Nameserver 後簽章對不上。→ 先在 Registrar 刪除 DS、等一兩天，再換 Nameserver。</li>
+            <li><strong>從 Cloudflare 搬走、或在 Cloudflare 帳號間移轉時</strong>：同理，先關掉 DNSSEC 並移除 DS，再搬。</li>
+            <li><strong>在 Cloudflare 按了 Disable，但沒到 Registrar 刪除 DS</strong>：同樣會壞。一定要兩邊都處理。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 2.5 ===================== -->
+      <section id="s2-5">
+        <h2>2.5　Cloudflare Registrar</h2>
+
+        <p>Cloudflare 也是網域註冊商。它的賣點是<strong>成本價</strong>：只收註冊局（Registry）與 ICANN 的費用，不加價，續約也是同價，沒有「首年特價、第二年翻倍」的套路。WHOIS 個資預設隱藏，也不推銷其他附加服務。</p>
+
+        <div class="cards">
+          <div class="card"><h4>優點</h4><p>成本價、續約不漲價；與 Cloudflare DNS 自動整合，DNSSEC 一鍵完成；2FA 與帳號權限沿用 Cloudflare 帳號。</p></div>
+          <div class="card accent"><h4>限制</h4><p><strong>必須使用 Cloudflare Nameserver</strong>（Full Setup），不能指向其他 DNS 服務；不支援 Partial Setup；並非所有 TLD 都能買（例如部分國家網域）。</p></div>
+        </div>
+
+        <h3>新註冊或轉入</h3>
+        <ul>
+          <li><strong>新註冊</strong>：Dashboard → <em>Domain Registration</em> → <em>Register Domains</em>，搜尋名稱、付款即可。網域會自動建成 Zone。</li>
+          <li><strong>從其他 Registrar 轉入</strong>，條件如下：
+            <ul>
+              <li>網域必須先以 Full Setup 加入 Cloudflare，且狀態為 <em>Active</em>。</li>
+              <li>註冊或上次轉移後必須滿 <strong>60 天</strong>（ICANN 規定；<code>.uk</code> 例外）。</li>
+              <li>在原 Registrar 解除轉移鎖（Transfer Lock）並取得授權碼（Auth Code / EPP Code）。</li>
+              <li>轉入時需付一年費用，多數 gTLD 會<strong>加一年</strong>到期日（<code>.uk</code>、<code>.nz</code> 不加）；總效期最多 10 年。</li>
+            </ul>
+          </li>
+        </ul>
+
+        <div class="callout tip"><span class="box-title">要不要把網域轉到 Cloudflare？</span>
+          <p>如果你已經決定 DNS 長期放在 Cloudflare，轉過來通常比較便宜，也少一個要管理的帳號。但若公司規定 DNS 與註冊商要分開（避免單一帳號被盜就失去一切），或未來可能改用其他 DNS 服務，就留在原 Registrar，只把 Nameserver 指到 Cloudflare 即可。<strong>兩種做法對 Cloudflare 功能完全沒有差別。</strong></p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>網域是最重要的資產</strong>：放網域的帳號一定要開 2FA，並至少有兩位管理員（Super Administrator），避免唯一的人離職或遺失手機。</li>
+            <li><strong>開啟自動續約並確認付款方式有效</strong>：網域過期後網站、Email 會同時停擺，且過了寬限期可能被別人搶註。</li>
+            <li>想轉出 Cloudflare 時，因為 Cloudflare Registrar 不允許外部 Nameserver，要<strong>先完成轉出</strong>，再到新 Registrar 改 Nameserver；並記得先處理 DNSSEC（2.4 節）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>接上 Cloudflare 最常用 <strong>Full Setup</strong>：到 Registrar 把 Nameserver 改成 Cloudflare 指定的兩台；Partial (CNAME) Setup 僅限 Business / Enterprise。</li>
+          <li>只有 A、AAAA、CNAME 能切 Proxy。<strong>橘雲</strong>：回傳 Cloudflare IP、功能生效、只限特定 HTTP(S) Port；<strong>灰雲</strong>：只做 DNS，真實 IP 公開。郵件主機必須灰雲。</li>
+          <li>CNAME Flattening 讓根網域也能指向主機名；Wildcard 只匹配一層且明確記錄優先；Proxied 記錄 TTL 固定 300 秒，灰雲最短 60 秒，搬主機前先調低 TTL。</li>
+          <li>DNSSEC 防止 DNS 答案被偽造，但 DS 記錄設錯會讓網域整個失效；<strong>搬家前先關 DNSSEC 並刪 DS</strong>。</li>
+          <li>Cloudflare Registrar 以成本價販售網域，但必須使用 Cloudflare Nameserver。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>把你的練習網域以 Full Setup 加入 Cloudflare（Free 方案），完成 Nameserver 切換，並用 <code>nslookup -type=NS</code> 確認。</li>
+          <li>建立兩筆記錄：<code>web</code>（A，橘雲）和 <code>direct</code>（A，灰雲），指向同一個 IP。分別用 <code>dig +short</code> 和 <code>curl -sI</code> 比較兩者的 IP 與回應標頭（找找看 <code>cf-ray</code>）。</li>
+          <li>建立一筆 <code>*</code> 的 Proxied 記錄，再用 <code>curl -sI https://anything.你的網域</code> 測試。接著加一筆明確的 <code>anything</code> 記錄（灰雲），觀察結果怎麼變。</li>
+          <li>啟用 DNSSEC 並在 Registrar 填入 DS 記錄，用 <code>dig +dnssec</code> 確認出現 <code>ad</code> 旗標。</li>
+          <li>思考題：你的公司網站和郵件伺服器跑在同一台主機上，網站已經橘雲。攻擊者還有辦法找到真實 IP 嗎？該怎麼改善？</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

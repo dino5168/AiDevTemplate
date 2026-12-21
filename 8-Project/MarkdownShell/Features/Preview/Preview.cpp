@@ -72,31 +72,9 @@ namespace Features
     // 圖片等本機檔案：只提供開啟的資料夾或目前檔案所在資料夾底下的檔案
     void Preview::OnResourceRequested(CoreWebView2WebResourceRequestedEventArgs const& args)
     {
-        auto env = m_views.view.CoreWebView2().Environment();
-        auto notFound = [&] { args.Response(env.CreateWebResourceResponse(nullptr, 404, L"Not Found", L"")); };
-
         auto file = Core::UrlToFile(std::wstring(args.Request().Uri()));
-        std::error_code ec;
-        if (!file || !(Core::IsUnder(*file, m_root) || Core::IsUnder(*file, m_docFolder)) || !fs::is_regular_file(*file, ec))
-        {
-            notFound();
-            return;
-        }
-        com_ptr<IStream> stream;
-        if (FAILED(SHCreateStreamOnFileEx(file->c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, stream.put())))
-        {
-            notFound();
-            return;
-        }
-        winrt::Windows::Storage::Streams::IRandomAccessStream content{ nullptr };
-        if (FAILED(CreateRandomAccessStreamOverStream(stream.get(), BSOS_DEFAULT,
-            guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(), put_abi(content))))
-        {
-            notFound();
-            return;
-        }
-        args.Response(env.CreateWebResourceResponse(content, 200, L"OK",
-            L"Content-Type: " + Core::ContentTypeFor(*file) + L"\r\nCache-Control: no-cache"));
+        bool allowed = file && (Core::IsUnder(*file, m_root) || Core::IsUnder(*file, m_docFolder));
+        args.Response(Ui::FileResponse(m_views.view.CoreWebView2().Environment(), allowed ? *file : fs::path()));
     }
 
     void Preview::SetRoot(fs::path const& root)

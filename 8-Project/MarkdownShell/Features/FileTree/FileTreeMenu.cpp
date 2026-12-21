@@ -119,6 +119,10 @@ namespace Features
         if (!isRoot && !info->isDirectory && Core::IsOpenable(target))
         {
             add(L"在新分頁開啟", L"\uE141", [target](FileTree& self) { self.m_hooks.openFile(target, true); }, L"Ctrl+點選");
+            if (Core::IsWebPage(target))
+            {
+                add(L"以原始碼開啟", L"\uE206", [target](FileTree& self) { self.m_hooks.openSource(target); }, L"Ctrl+U");
+            }
             menu.Items().Append(MenuFlyoutSeparator());
         }
         add(L"新增檔案", L"\uE0CD", [folder](FileTree& self) { self.NewItem(folder, false); });

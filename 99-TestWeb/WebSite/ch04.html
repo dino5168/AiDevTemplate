@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 4 章　SSL/TLS｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch04">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第二部　Application Services</p>
+        <h1>第 4 章　SSL/TLS</h1>
+        <p class="chapter-lead">Cloudflare 站在使用者和你的伺服器中間，所以加密有「兩段」。本章教你把兩段都鎖好，並確保只有 Cloudflare 能連到你的 Origin。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>畫得出「瀏覽器 ↔ Edge」與「Edge ↔ Origin」兩段連線，說明各加密模式在每一段做了什麼。</li>
+        <li>說明為什麼 Flexible 和 Full 不安全，並把網站設定為 Full (strict)。</li>
+        <li>分清楚 Edge 憑證（給瀏覽器看）和 Origin CA 憑證（給 Cloudflare 看），知道 Universal SSL 的涵蓋範圍。</li>
+        <li>正確啟用 Always Use HTTPS、HSTS、最低 TLS 版本，並知道 HSTS 設錯的後果。</li>
+        <li>用 Authenticated Origin Pulls 讓 Origin 只接受 Cloudflare 的連線，並了解 mTLS 如何驗證用戶端。</li>
+      </ul></div>
+
+      <div class="term-box"><span class="box-title">本章基本名詞</span><dl>
+        <dt>TLS<span class="en">Transport Layer Security</span></dt>
+        <dd>HTTPS 的加密協定。SSL 是它的前身，已經淘汰，但大家（包括 Cloudflare 的選單）還是習慣說「SSL」。本書兩者混用時都是指 TLS。</dd>
+        <dt>憑證<span class="en">Certificate</span></dt>
+        <dd>一份由<span class="term" title="Certificate Authority，被瀏覽器、作業系統信任的發證機構，例如 Let's Encrypt、Google Trust Services。">CA</span>簽名的「身分證」，證明「這把公鑰屬於 www.example.com」。瀏覽器只信任它內建清單裡的 CA 所簽的憑證。</dd>
+        <dt>TLS 終止<span class="en">TLS Termination</span></dt>
+        <dd>在某個點把加密連線解開、讀到明文。Cloudflare 必須在 Edge 解開 TLS，才能做快取、WAF、Workers。</dd>
+        <dt>SAN<span class="en">Subject Alternative Name</span></dt>
+        <dd>憑證上列出的「這張憑證適用哪些網域名稱」。</dd>
+      </dl></div>
+
+      <div class="callout analogy"><span class="box-title">生活比喻：兩段運鈔車</span>
+        <p>使用者把錢（資料）交給 Cloudflare 的分行（Edge），分行再送到總行（Origin）。「使用者 → 分行」這段有沒有用運鈔車，是瀏覽器網址列的鎖頭告訴你的；但「分行 → 總行」這段，使用者完全看不到。Flexible 模式就像前半段用運鈔車、後半段改用機車載現金──網址列照樣顯示鎖頭，其實一點都不安全。</p>
+      </div>
+
+      <!-- ===================== 4.1 ===================== -->
+      <section id="s4-1">
+        <h2>4.1　加密模式：Off / Flexible / Full / Full (strict)</h2>
+
+        <p>在 Dashboard 的 <strong>SSL/TLS → Overview</strong> 可以選擇加密模式。它決定的是<strong>Cloudflare 連回 Origin 時</strong>怎麼做；瀏覽器到 Edge 那段，只要不是 Off，就都有 HTTPS。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 330" role="img" aria-label="各加密模式的兩段連線">
+            <rect class="svg-bg" x="0" y="0" width="760" height="330" rx="12"/>
+            <text class="svg-title" x="110" y="30" text-anchor="middle">模式</text>
+            <text class="svg-title" x="330" y="30" text-anchor="middle">瀏覽器 → Edge</text>
+            <text class="svg-title" x="590" y="30" text-anchor="middle">Edge → Origin</text>
+
+            <rect class="svg-box" x="20" y="48" width="180" height="44" rx="6"/><text class="svg-text" x="110" y="75" text-anchor="middle">Off</text>
+            <rect class="svg-soft-accent" x="230" y="48" width="200" height="44" rx="6"/><text class="svg-text" x="330" y="75" text-anchor="middle">HTTP 明文</text>
+            <rect class="svg-soft-accent" x="460" y="48" width="280" height="44" rx="6"/><text class="svg-text" x="600" y="75" text-anchor="middle">HTTP 明文</text>
+
+            <rect class="svg-box" x="20" y="102" width="180" height="44" rx="6"/><text class="svg-text" x="110" y="129" text-anchor="middle">Flexible</text>
+            <rect class="svg-soft" x="230" y="102" width="200" height="44" rx="6"/><text class="svg-text" x="330" y="129" text-anchor="middle">HTTPS</text>
+            <rect class="svg-soft-accent" x="460" y="102" width="280" height="44" rx="6"/><text class="svg-text" x="600" y="129" text-anchor="middle">HTTP 明文 ⚠</text>
+
+            <rect class="svg-box" x="20" y="156" width="180" height="44" rx="6"/><text class="svg-text" x="110" y="183" text-anchor="middle">Full</text>
+            <rect class="svg-soft" x="230" y="156" width="200" height="44" rx="6"/><text class="svg-text" x="330" y="183" text-anchor="middle">HTTPS</text>
+            <rect class="svg-soft-accent" x="460" y="156" width="280" height="44" rx="6"/><text class="svg-text" x="600" y="183" text-anchor="middle">HTTPS，但不驗證憑證 ⚠</text>
+
+            <rect class="svg-primary" x="20" y="210" width="180" height="44" rx="6"/><text class="svg-text-on-primary" x="110" y="237" text-anchor="middle">Full (strict) ✔</text>
+            <rect class="svg-soft" x="230" y="210" width="200" height="44" rx="6"/><text class="svg-text" x="330" y="237" text-anchor="middle">HTTPS</text>
+            <rect class="svg-soft" x="460" y="210" width="280" height="44" rx="6"/><text class="svg-text" x="600" y="237" text-anchor="middle">HTTPS，驗證憑證</text>
+
+            <rect class="svg-box" x="20" y="264" width="180" height="44" rx="6"/><text class="svg-text" x="110" y="285" text-anchor="middle">Strict</text><text class="svg-text-muted" x="110" y="301" text-anchor="middle">(SSL-Only Origin Pull)</text>
+            <rect class="svg-soft" x="230" y="264" width="200" height="44" rx="6"/><text class="svg-text" x="330" y="291" text-anchor="middle">HTTP 或 HTTPS</text>
+            <rect class="svg-soft" x="460" y="264" width="280" height="44" rx="6"/><text class="svg-text" x="600" y="291" text-anchor="middle">一律 HTTPS，驗證憑證</text>
+          </svg>
+          <figcaption>圖 4-1　各加密模式在兩段連線上的差別</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 4-1　加密模式比較</caption>
+          <thead><tr><th>模式</th><th>Origin 需要什麼</th><th>風險</th><th>建議</th></tr></thead>
+          <tbody>
+            <tr><td>Off</td><td>不用憑證</td><td>全程明文；瀏覽器顯示「不安全」</td><td>不要用</td></tr>
+            <tr><td>Flexible</td><td>不用憑證（只開 80 port）</td><td>後半段明文，網路上的人能看到、能竄改</td><td>只當過渡</td></tr>
+            <tr><td>Full</td><td>有 HTTPS 即可，自簽、名稱不符都接受</td><td>任何人都能假冒你的 Origin（中間人攻擊）</td><td>只當過渡</td></tr>
+            <tr><td>Full (strict)</td><td>有效憑證：公開 CA 或 Cloudflare Origin CA，名稱要相符、未過期</td><td>兩段都安全</td><td><strong>預設選這個</strong></td></tr>
+            <tr><td>Strict (SSL-Only Origin Pull)</td><td>同 Full (strict)</td><td>同上；且使用者用 HTTP 來時也用 HTTPS 回源</td><td>Enterprise 進階選項</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Automatic SSL/TLS</h3>
+        <p>新版 Dashboard 在這頁最上方多了一個 <strong>Automatic SSL/TLS</strong>（自動）選項，其他模式則歸在 <strong>Custom</strong> 底下。開啟 Automatic 後，Cloudflare 會用 <code>Cloudflare-SSLDetector</code> 這個 User-Agent 大約每月掃描一次你的 Origin，判斷它能支援的最安全模式，然後<strong>逐步</strong>升級（先 1% 流量，再每次加 10%）；回源失敗就自動退回。它只會往更安全的方向調整，不會自動降級。</p>
+        <p>如果你很清楚 Origin 的狀態，建議直接選 Custom → <strong>Full (strict)</strong>，行為比較可預測。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱 1：Flexible 造成無限重新導向</span>
+          <p>Flexible 模式下，Cloudflare 用 <strong>HTTP</strong> 連回 Origin。如果 Origin（例如 WordPress、Nginx）自己設定了「HTTP 一律轉到 HTTPS」，就會發生：Cloudflare 用 HTTP 問 → Origin 說去 HTTPS → 瀏覽器用 HTTPS 再來 → Cloudflare 又用 HTTP 問……瀏覽器最後顯示 <code>ERR_TOO_MANY_REDIRECTS</code>。正解是讓 Origin 支援 HTTPS 並改用 Full (strict)，而不是關掉 Origin 的轉址。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱 2：切到 Full (strict) 後出現 526</span>
+          <p>Cloudflare 驗證 Origin 憑證失敗時，會回 <strong>526 Invalid SSL Certificate</strong>；Origin 根本沒開 443 或 TLS 交握失敗則是 <strong>525 SSL Handshake Failed</strong>。常見原因：憑證過期、憑證上的名稱和 DNS 記錄的主機名稱不符、Origin 只送了伺服器憑證卻沒送中繼憑證。切換前先用下面的指令自己檢查 Origin。</p>
+        </div>
+
+        <div class="code"><div class="code-title">終端機：直接檢查 Origin 的憑證（繞過 Cloudflare）</div><pre><code><span class="c"># 203.0.113.10 換成你的 Origin IP；--resolve 讓 curl 不經過 DNS 直接連 Origin</span>
+<span class="p">$</span> curl -svo /dev/null https://www.example.com --resolve www.example.com:443:203.0.113.10 2&gt;&amp;1 | grep -E <span class="s">"subject|issuer|expire|SSL certificate"</span>
+*  subject: CN=www.example.com
+*  expire date: Jan 30 12:00:00 2027 GMT
+*  issuer: C=US; O=Let's Encrypt; CN=R11
+<span class="hl">*  SSL certificate verify ok.</span></code></pre></div>
+        <p>如果你用的是 Cloudflare Origin CA 憑證（4.2 節），這裡會顯示 <code>verify failed</code>，這是正常的：只有 Cloudflare 信任它，curl 不信任。</p>
+
+        <h3>範例：用 API 把一批網域改為 Full (strict)</h3>
+        <p>帳號裡有很多 Zone 時，逐一點 Dashboard 很累。需要一個具備 <strong>Zone → Zone Settings → Edit</strong> 權限的 API Token：</p>
+        <div class="code"><div class="code-title">scripts/harden-tls.ts</div><pre><code><span class="k">const</span> TOKEN = process.env.CF_API_TOKEN!;
+<span class="k">const</span> API = <span class="s">"https://api.cloudflare.com/client/v4"</span>;
+
+<span class="k">async function</span> <span class="f">setSetting</span>(zoneId: <span class="t">string</span>, name: <span class="t">string</span>, value: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">void</span>&gt; {
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">`${API}/zones/${zoneId}/settings/${name}`</span>, {
+    method: <span class="s">"PATCH"</span>,
+    headers: { Authorization: <span class="s">`Bearer ${TOKEN}`</span>, <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+    body: JSON.<span class="f">stringify</span>({ value }),
+  });
+  <span class="k">const</span> data = (<span class="k">await</span> res.<span class="f">json</span>()) <span class="k">as</span> { success: <span class="t">boolean</span>; errors: <span class="t">unknown</span>[] };
+  <span class="k">if</span> (!data.success) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`${name}: ${JSON.stringify(data.errors)}`</span>);
+}
+
+<span class="k">const</span> zoneIds = process.env.CF_ZONE_IDS!.<span class="f">split</span>(<span class="s">","</span>);
+<span class="k">for</span> (<span class="k">const</span> id <span class="k">of</span> zoneIds) {
+<span class="hl">  <span class="k">await</span> <span class="f">setSetting</span>(id, <span class="s">"ssl"</span>, <span class="s">"strict"</span>);              <span class="c">// Full (strict)</span></span>
+  <span class="k">await</span> <span class="f">setSetting</span>(id, <span class="s">"always_use_https"</span>, <span class="s">"on"</span>);       <span class="c">// 4.3 節</span>
+  <span class="k">await</span> <span class="f">setSetting</span>(id, <span class="s">"min_tls_version"</span>, <span class="s">"1.2"</span>);       <span class="c">// 4.3 節</span>
+  console.<span class="f">log</span>(<span class="s">`✔ ${id}`</span>);
+}</code></pre></div>
+        <p><code>ssl</code> 設定的值對應：<code>off</code>、<code>flexible</code>、<code>full</code>、<code>strict</code>。</p>
+      </section>
+
+      <!-- ===================== 4.2 ===================== -->
+      <section id="s4-2">
+        <h2>4.2　Edge 憑證、Origin CA 憑證</h2>
+
+        <p>圖 4-1 的兩段連線，各自需要一張憑證，而且「給誰看」不一樣：</p>
+        <div class="cards">
+          <div class="card"><h4>Edge 憑證</h4><p>放在 Cloudflare Edge 上，<strong>給瀏覽器驗證</strong>。必須是公開 CA 簽發的，瀏覽器才信任。通常由 Cloudflare 自動申請、自動續期，你不用管。</p></div>
+          <div class="card accent"><h4>Origin 憑證</h4><p>裝在你的 Origin 伺服器上，<strong>給 Cloudflare 驗證</strong>（Full (strict) 時）。可以用 Let's Encrypt 等公開憑證，也可以用 Cloudflare 免費發的 Origin CA 憑證。</p></div>
+        </div>
+
+        <h3>Edge 憑證的種類</h3>
+        <div class="table-wrap"><table>
+          <caption>表 4-2　Edge 憑證選項</caption>
+          <thead><tr><th>類型</th><th>涵蓋範圍</th><th>費用</th><th>適合情境</th></tr></thead>
+          <tbody>
+            <tr><td>Universal SSL</td><td>Full Setup：<code>example.com</code> 與<strong>一層</strong>子網域 <code>*.example.com</code><br>Partial (CNAME) Setup：每個 Proxied 的主機名稱各自一張</td><td><span class="tag">免費，所有方案</span></td><td>大部分網站</td></tr>
+            <tr><td>Advanced Certificate</td><td>自訂主機名稱（包含多層，如 <code>*.api.example.com</code>）、可選 CA、效期、加密套件</td><td><span class="tag accent">付費加購（Advanced Certificate Manager）</span></td><td>多層子網域、要在遷移前先發好憑證</td></tr>
+            <tr><td>Total TLS</td><td>為每個 Proxied 的主機名稱自動發憑證，不論深度</td><td><span class="tag accent">需 Advanced Certificate Manager</span></td><td>子網域很多、層數很深</td></tr>
+            <tr><td>Custom Certificate</td><td>上傳你自己買的憑證（例如 OV / EV）</td><td><span class="tag accent">Business 以上</span></td><td>法規或客戶要求特定 CA</td></tr>
+          </tbody>
+        </table></div>
+
+        <ul>
+          <li>Universal SSL 憑證效期 <strong>90 天</strong>，到期前 30 天自動續期；簽發的 CA 由 Cloudflare 決定（例如 Let's Encrypt、Google Trust Services），可能會變動。</li>
+          <li>Universal SSL 只會在網域於 Cloudflare 上<strong>變成 Active 之後</strong>才簽發。剛換 Nameserver 的前幾分鐘到幾小時，HTTPS 可能還不能用。</li>
+          <li>Cloudflare 只發「3 個月以內」效期的憑證，目的是限制金鑰外洩的損害、強迫自動化。</li>
+        </ul>
+
+        <div class="callout warn"><span class="box-title">陷阱：兩層子網域的憑證錯誤（第 2 章的伏筆）</span>
+          <p><code>*.example.com</code> 只涵蓋 <code>api.example.com</code>，<strong>不涵蓋</strong> <code>v2.api.example.com</code>。如果你建了一筆 Proxied 的 <code>v2.api</code> 記錄，瀏覽器會出現憑證錯誤（<code>NET::ERR_CERT_COMMON_NAME_INVALID</code>）。解法：改名成一層（<code>v2-api.example.com</code>，最省事），或加購 Advanced Certificate Manager。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：CAA 記錄擋住簽發</span>
+          <p>第 2 章介紹過 CAA 記錄（限定哪些 CA 能為你的網域發憑證）。如果你只允許 <code>letsencrypt.org</code>，而 Cloudflare 要用其他 CA 續期，就會失敗。Cloudflare 在 Universal SSL 啟用時通常會自動補上需要的 CAA 記錄；自己手動加 CAA 時，記得保留它們。</p>
+        </div>
+
+        <h3>Origin CA 憑證：Cloudflare 免費發給 Origin 的憑證</h3>
+        <p>Origin CA 是 Cloudflare 自己的私有 CA。它發的憑證<strong>只有 Cloudflare 信任</strong>，瀏覽器不信任，但效期可以很長（最長 15 年），而且免費，非常適合「Origin 只透過 Cloudflare 對外」的架構。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 4-3　Origin 憑證兩種選擇</caption>
+          <thead><tr><th></th><th>公開 CA（如 Let's Encrypt）</th><th>Cloudflare Origin CA</th></tr></thead>
+          <tbody>
+            <tr><td>瀏覽器信任</td><td>是</td><td><strong>否</strong></td></tr>
+            <tr><td>效期</td><td>90 天，要自動續期（certbot 等）</td><td>可選，最長 15 年</td></tr>
+            <tr><td>灰雲 / 暫停 Cloudflare 時</td><td>仍可正常使用</td><td>瀏覽器會出現憑證錯誤</td></tr>
+            <tr><td>到期通知</td><td>看你的工具</td><td>Cloudflare <strong>不會通知</strong>，要自己記</td></tr>
+            <tr><td>適合</td><td>Origin 也可能直接對外</td><td>Origin 只給 Cloudflare 連</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：建立 Origin CA 憑證並裝到 Nginx</h3>
+        <ol class="steps">
+          <li>進入 <strong>SSL/TLS → Origin Server</strong>，按 <strong>Create Certificate</strong>。</li>
+          <li>選 <strong>Generate private key and CSR with Cloudflare</strong>，金鑰類型選 <strong>ECC</strong>（較快）或 RSA（相容性最好）。</li>
+          <li>Hostnames 預設已填 <code>example.com</code> 和 <code>*.example.com</code>；需要的話再加。萬用字元同樣只涵蓋一層，一張憑證最多 200 個名稱，不能放 IP。</li>
+          <li>選擇效期（例如 15 年），按 <strong>Create</strong>。</li>
+          <li>把 <strong>Origin Certificate</strong> 存成 <code>/etc/ssl/cf-origin.pem</code>，<strong>Private Key</strong> 存成 <code>/etc/ssl/cf-origin.key</code>。<strong>私鑰只會顯示這一次</strong>，關掉頁面就拿不到了。</li>
+          <li>設定 Nginx（如下），重新載入後，把加密模式改為 Full (strict)。</li>
+        </ol>
+
+        <div class="code"><div class="code-title">/etc/nginx/conf.d/example.conf</div><pre><code>server {
+    listen 443 ssl;
+    http2 on;
+    server_name example.com www.example.com;
+
+<span class="hl">    ssl_certificate     /etc/ssl/cf-origin.pem;</span>
+<span class="hl">    ssl_certificate_key /etc/ssl/cf-origin.key;</span>
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+    }
+}</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">在雲端平台上的 Origin</span>
+          <p>如果 Origin 是 Vercel、Render、AWS ALB、Cloud Run 這類平台，它們通常已經自動提供公開 CA 憑證，直接選 Full (strict) 就好，不必用 Origin CA。如果 Origin 是 Cloudflare 自己的 Workers 或 Pages，就沒有「回源」這一段，加密模式不影響它們。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 4.3 ===================== -->
+      <section id="s4-3">
+        <h2>4.3　HSTS、Always Use HTTPS、最低 TLS 版本</h2>
+
+        <p>有了憑證，下一步是確保使用者<strong>一定</strong>走 HTTPS，而且用的是夠新的 TLS 版本。這些設定都在 <strong>SSL/TLS → Edge Certificates</strong> 頁面。</p>
+
+        <h3>Always Use HTTPS 與 Automatic HTTPS Rewrites</h3>
+        <ul>
+          <li><strong>Always Use HTTPS</strong>：所有 <code>http://</code> 請求都在 Edge 回 301 轉到 <code>https://</code>。開了它，Origin 就不必自己做轉址（也避開 4.1 節的無限轉址陷阱）。</li>
+          <li><strong>Automatic HTTPS Rewrites</strong>：把 HTML 裡寫死的 <code>http://</code> 資源連結（圖片、JS）改寫成 <code>https://</code>，減少「混合內容」（Mixed Content）警告。只會改寫確定支援 HTTPS 的網址。</li>
+        </ul>
+
+        <h3>HSTS：叫瀏覽器「以後只准用 HTTPS」</h3>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>HSTS<span class="en">HTTP Strict Transport Security</span></dt>
+          <dd>網站在 HTTPS 回應裡送出 <code>Strict-Transport-Security</code> 標頭，瀏覽器記住後，在 max-age 期間內，即使使用者打 <code>http://</code> 也會在<strong>本機</strong>直接改成 <code>https://</code>，連第一個明文請求都不送。</dd>
+          <dt>HSTS 預載清單<span class="en">HSTS Preload List</span></dt>
+          <dd>內建在 Chrome、Firefox、Safari 等瀏覽器的網域清單。在清單上的網域，連「第一次造訪」都強制 HTTPS。要自己到 hstspreload.org 申請。</dd>
+        </dl></div>
+
+        <p>Always Use HTTPS 已經會轉址了，為什麼還要 HSTS？因為轉址前那個 <code>http://</code> 請求本身是明文，在咖啡店 Wi-Fi 上可能被攔截竄改（SSL Stripping 攻擊）。HSTS 讓瀏覽器根本不送出那個明文請求。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 4-4　Cloudflare HSTS 設定項目</caption>
+          <thead><tr><th>選項</th><th>說明</th><th>建議</th></tr></thead>
+          <tbody>
+            <tr><td>Enable HSTS</td><td>在 HTTPS 回應加上 HSTS 標頭（HTTP 回應不會加）</td><td>確認全站 HTTPS 正常後再開</td></tr>
+            <tr><td>Max Age</td><td>瀏覽器記住多久：停用，或 1～12 個月</td><td>先用 1 個月觀察，再拉到 6～12 個月</td></tr>
+            <tr><td>Apply HSTS policy to subdomains</td><td>加上 <code>includeSubDomains</code>，所有子網域都要 HTTPS</td><td>先盤點<strong>所有</strong>子網域，包括內部系統</td></tr>
+            <tr><td>Preload</td><td>加上 <code>preload</code>，表示同意加入預載清單（需 Max Age 12 個月）</td><td>確定長期不會回頭再開</td></tr>
+            <tr><td>No-Sniff Header</td><td>加上 <code>X-Content-Type-Options: nosniff</code></td><td>建議開</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：HSTS 是「單行道」</span>
+          <p>HSTS 一旦被瀏覽器記住，在 Max Age 到期前你<strong>無法撤回</strong>。如果之後把 DNS 改成灰雲、暫停 Cloudflare、把 Nameserver 搬走、或關掉 HTTPS，而新環境沒有有效憑證，這些使用者就<strong>完全連不上</strong>你的網站，而且沒有「仍要繼續」的按鈕。開了 <code>includeSubDomains</code>，所有還只有 HTTP 的內部子網域也會一起壞掉。Preload 更嚴重：從清單移除要等瀏覽器改版，往往要數個月。</p>
+        </div>
+
+        <h3>最低 TLS 版本與 TLS 1.3</h3>
+        <ul>
+          <li><strong>Minimum TLS Version</strong>：拒絕比這個版本舊的 TLS 連線。TLS 1.0 / 1.1 已被各大瀏覽器淘汰，也是 PCI DSS 等合規標準禁止的。建議設 <strong>TLS 1.2</strong>；只有內部或確定用戶端都很新的 API，才考慮直接設 1.3。</li>
+          <li><strong>TLS 1.3</strong>：開關另外在同一頁。TLS 1.3 交握更快（少一次來回）、移除了不安全的演算法，建議開啟。</li>
+          <li>這是整個 Zone 的設定；要針對單一主機名稱設不同的最低版本，需要 Advanced Certificate Manager（目前只能用 API 設定）。</li>
+        </ul>
+
+        <div class="callout note"><span class="box-title">設 TLS 1.2 會擋到誰？</span>
+          <p>主要是很舊的裝置：Android 4.4 以前的系統、Windows 7 上未更新的 IE、某些嵌入式設備或舊版 Java 7 用戶端。如果你的 API 有 IoT 或企業舊系統客戶，調整前先看 Analytics 裡的 TLS 版本分布。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 4.4 ===================== -->
+      <section id="s4-4">
+        <h2>4.4　Authenticated Origin Pulls 與 mTLS</h2>
+
+        <p>前面幾節保護的是「連線加密」。但還有一個大洞：<strong>你的 Origin IP 如果外洩，攻擊者可以繞過 Cloudflare 直接打 Origin</strong>，WAF、DDoS 防護、Rate Limiting 全部失效。第 1 章答應過要介紹「鎖住 Origin」的方法，本節講其中一種。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>雙向 TLS<span class="en">mTLS, Mutual TLS</span></dt>
+          <dd>一般 TLS 只有伺服器出示憑證；mTLS 則是<strong>雙方都出示憑證</strong>，伺服器也會驗證用戶端的「用戶端憑證」（Client Certificate）。</dd>
+          <dt>Authenticated Origin Pulls（AOP）</dt>
+          <dd>Cloudflare 回源時，以「用戶端」身分出示一張用戶端憑證；你的 Origin 開啟 mTLS 驗證，沒有這張憑證的連線一律拒絕。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="Authenticated Origin Pulls 與 Client mTLS 的位置">
+            <defs><marker id="ch04-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="270" rx="12"/>
+            <rect class="svg-box" x="20" y="70" width="150" height="70" rx="10"/>
+            <text class="svg-title" x="95" y="100" text-anchor="middle">用戶端</text>
+            <text class="svg-text-muted" x="95" y="122" text-anchor="middle">瀏覽器 / IoT / App</text>
+
+            <rect class="svg-primary" x="300" y="70" width="160" height="70" rx="10"/>
+            <text class="svg-text-on-primary" x="380" y="110" text-anchor="middle">Cloudflare Edge</text>
+
+            <rect class="svg-box" x="590" y="70" width="150" height="70" rx="10"/>
+            <text class="svg-title" x="665" y="110" text-anchor="middle">Origin</text>
+
+            <path class="svg-line" d="M170,105 L300,105" marker-end="url(#ch04-arrow1)"/>
+            <path class="svg-line-primary" d="M460,105 L590,105" marker-end="url(#ch04-arrow1)"/>
+
+            <rect class="svg-soft" x="170" y="160" width="140" height="56" rx="8"/>
+            <text class="svg-text" x="240" y="184" text-anchor="middle">Client mTLS</text>
+            <text class="svg-text-muted" x="240" y="204" text-anchor="middle">Edge 驗證用戶端</text>
+
+            <rect class="svg-soft-accent" x="450" y="160" width="150" height="56" rx="8"/>
+            <text class="svg-text" x="525" y="184" text-anchor="middle">AOP</text>
+            <text class="svg-text-muted" x="525" y="204" text-anchor="middle">Origin 驗證 Cloudflare</text>
+
+            <rect class="svg-box" x="560" y="20" width="180" height="36" rx="6"/>
+            <text class="svg-text" x="650" y="43" text-anchor="middle">攻擊者直連 → 拒絕</text>
+            <path class="svg-line-accent svg-dash" d="M650,56 L650,70" marker-end="url(#ch04-arrow1)"/>
+          </svg>
+          <figcaption>圖 4-2　Client mTLS 保護「進 Edge」，AOP 保護「進 Origin」</figcaption>
+        </figure>
+
+        <h3>AOP 的三個層級</h3>
+        <div class="table-wrap"><table>
+          <caption>表 4-5　Authenticated Origin Pulls 層級（所有方案皆可用）</caption>
+          <thead><tr><th>層級</th><th>用哪張用戶端憑證</th><th>能證明什麼</th></tr></thead>
+          <tbody>
+            <tr><td>Global</td><td>Cloudflare 提供、<strong>所有 Cloudflare 客戶共用</strong>的憑證</td><td>只能證明「來自 Cloudflare 網路」，不能證明「來自你的帳號」</td></tr>
+            <tr><td>Zone-level</td><td>你自己上傳的憑證，套用到整個 Zone</td><td>來自 Cloudflare，而且是<strong>你的</strong> Zone</td></tr>
+            <tr><td>Per-hostname</td><td>你上傳的憑證，只套用到指定主機名稱</td><td>同上，可以不同主機用不同憑證</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Global AOP 不夠</span>
+          <p>只用 Global 憑證時，攻擊者可以自己註冊一個 Cloudflare 帳號，把他的網域 DNS 指向<strong>你的</strong> Origin IP，Cloudflare 回源時一樣會出示那張共用憑證，你的 Origin 照樣放行。要真正確認「是我的帳號」，請用 Zone-level 或 Per-hostname 並上傳自己的憑證。此外，AOP 只在 Full / Full (strict) 模式下有作用，Off 和 Flexible 回源根本沒有 TLS。</p>
+        </div>
+
+        <h3>操作：啟用 Zone-level AOP</h3>
+        <ol class="steps">
+          <li>自己產生一張用戶端憑證（可用公司內部 CA，或用 OpenSSL 自簽一個 CA 再簽發）。</li>
+          <li>用 API 上傳憑證與私鑰：<code>POST /zones/{zone_id}/origin_tls_client_auth</code>（Body 含 <code>certificate</code>、<code>private_key</code>）。</li>
+          <li>在 Zone 開啟 AOP：Dashboard <strong>SSL/TLS → Origin Server → Authenticated Origin Pulls</strong> 打開；或呼叫 <code>PUT /zones/{zone_id}/origin_tls_client_auth/settings</code>，Body 為 <code>{"enabled": true}</code>。</li>
+          <li>Origin 設定只信任你的 CA 簽出的用戶端憑證（如下）。先確認 Cloudflare 已經在送憑證，再把 Origin 改成「必須驗證」，否則會中斷服務。</li>
+        </ol>
+
+        <div class="code"><div class="code-title">/etc/nginx/conf.d/example.conf（加上用戶端憑證驗證）</div><pre><code>server {
+    listen 443 ssl;
+    server_name example.com www.example.com;
+    ssl_certificate     /etc/ssl/cf-origin.pem;
+    ssl_certificate_key /etc/ssl/cf-origin.key;
+
+<span class="c">    # 只接受由我的 CA 簽發的用戶端憑證（Zone-level AOP 上傳的那張）</span>
+<span class="hl">    ssl_client_certificate /etc/ssl/my-aop-ca.pem;</span>
+<span class="hl">    ssl_verify_client on;</span>
+
+    location / { proxy_pass http://127.0.0.1:3000; }
+}</code></pre></div>
+
+        <p>如果 Origin 是 Node.js，直接在 TLS 層驗證也可以：</p>
+        <div class="code"><div class="code-title">origin/src/https-server.ts</div><pre><code><span class="k">import</span> { createServer } <span class="k">from</span> <span class="s">"node:https"</span>;
+<span class="k">import</span> { readFileSync } <span class="k">from</span> <span class="s">"node:fs"</span>;
+<span class="k">import type</span> { <span class="t">TLSSocket</span> } <span class="k">from</span> <span class="s">"node:tls"</span>;
+
+<span class="k">const</span> server = <span class="f">createServer</span>(
+  {
+    cert: <span class="f">readFileSync</span>(<span class="s">"/etc/ssl/cf-origin.pem"</span>),
+    key: <span class="f">readFileSync</span>(<span class="s">"/etc/ssl/cf-origin.key"</span>),
+<span class="hl">    ca: <span class="f">readFileSync</span>(<span class="s">"/etc/ssl/my-aop-ca.pem"</span>), <span class="c">// 信任的用戶端 CA</span></span>
+<span class="hl">    requestCert: <span class="k">true</span>,                          <span class="c">// 要求用戶端出示憑證</span></span>
+<span class="hl">    rejectUnauthorized: <span class="k">true</span>,                   <span class="c">// 驗證失敗直接中斷 TLS 交握</span></span>
+  },
+  (req, res) =&gt; {
+    <span class="k">const</span> peer = (req.socket <span class="k">as</span> <span class="t">TLSSocket</span>).<span class="f">getPeerCertificate</span>();
+    res.<span class="f">end</span>(<span class="s">`hello, client CN=${peer.subject?.CN}`</span>);
+  },
+);
+
+server.<span class="f">listen</span>(<span class="s">443</span>);</code></pre></div>
+
+        <div class="callout note"><span class="box-title">其他鎖住 Origin 的方法</span>
+          <p>AOP 是在 TLS 層驗證。另外兩種常見做法：(1) 防火牆只允許 Cloudflare 的 IP 範圍（<code>cloudflare.com/ips</code> 有公開清單），簡單但 Global AOP 同樣的問題──其他 Cloudflare 客戶也來自這些 IP；(2) <strong>Cloudflare Tunnel</strong>：Origin 主動向外連到 Cloudflare，完全不開放任何入站 port，是最徹底的做法（第 12 章介紹）。Tunnel 本身已經有身分驗證，所以 AOP 對 Tunnel 主機名稱沒有作用。</p>
+        </div>
+
+        <h3>Client mTLS：在 Edge 驗證用戶端</h3>
+        <p>反方向的情境：你的 API 只給「自家 App 或 IoT 裝置」呼叫，希望沒有合法用戶端憑證的請求在 Edge 就被擋下。做法：</p>
+        <ol class="steps">
+          <li>進入 <strong>SSL/TLS → Client Certificates</strong>，按 <strong>Create Client Certificate</strong>，由 Cloudflare 託管的 CA 簽發用戶端憑證，再把它裝到你的裝置或 App 中（自帶 CA 的 BYOCA 需 Enterprise）。</li>
+          <li>在同一頁的 <strong>Hosts</strong> 加入要啟用 mTLS 的主機名稱，例如 <code>api</code>（會自動補上 <code>.example.com</code>）。</li>
+          <li>啟用後 Cloudflare 會<strong>要求並驗證</strong>憑證，但不會自動擋人。要再建一條 WAF 自訂規則（Dashboard 有 <strong>Create mTLS Rule</strong> 範本），例如：</li>
+        </ol>
+        <div class="code"><div class="code-title">WAF 自訂規則：沒有有效用戶端憑證就封鎖（動作：Block）</div><pre><code>(http.host eq <span class="s">"api.example.com"</span> and not cf.tls_client_auth.cert_verified)</code></pre></div>
+        <p>如果 API 後面是 Worker，也可以在程式裡讀 <code>request.cf.tlsClientAuth</code> 做更細的判斷（例如依憑證序號辨識是哪一台裝置），第 7、8 章會用到 <code>request.cf</code>。WAF 規則語法則在第 5 章詳述。</p>
+
+        <div class="callout tip"><span class="box-title">瀏覽器使用者怎麼辦？</span>
+          <p>用戶端憑證對一般網頁使用者很不友善（要安裝憑證、瀏覽器會跳選擇視窗）。如果是「只有員工能進的後台」，改用第 12 章的 Cloudflare Access（用公司帳號登入）會好得多。mTLS 主要用在機器對機器（M2M）、IoT 與行動 App。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>經過 Cloudflare 的連線有兩段。加密模式決定的是 Edge → Origin 這段；<strong>預設請選 Full (strict)</strong>，Flexible 和 Full 都只能當過渡。</li>
+          <li>Edge 憑證給瀏覽器看，Universal SSL 免費、自動續期，但只涵蓋一層子網域；多層需要 Advanced Certificate Manager。</li>
+          <li>Origin 憑證給 Cloudflare 看，可用公開 CA 或免費的 Origin CA（最長 15 年，只有 Cloudflare 信任，不會通知到期）。</li>
+          <li>Always Use HTTPS 處理轉址，HSTS 讓瀏覽器連明文請求都不送；HSTS 是單行道，開 <code>includeSubDomains</code>、<code>preload</code> 前務必盤點。最低 TLS 版本建議 1.2，並開啟 TLS 1.3。</li>
+          <li>AOP 讓 Origin 只接受 Cloudflare（而且要用自己的憑證才能確認是自己的帳號）；Client mTLS 搭配 WAF 規則在 Edge 驗證用戶端。最徹底的鎖法是第 12 章的 Tunnel。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>到 <strong>SSL/TLS → Overview</strong> 確認目前的加密模式。用本章的 <code>curl --resolve</code> 指令直接檢查 Origin 憑證，判斷能否安全切到 Full (strict)。</li>
+          <li>為你的網域建立一張 Origin CA 憑證，裝到測試用的 Nginx（或本章的 Node.js 範例），切成 Full (strict)，確認網站正常。再故意把 DNS 改成灰雲，觀察瀏覽器出現什麼錯誤，然後改回來。</li>
+          <li>開啟 Always Use HTTPS，用 <code>curl -I http://www.example.com</code> 確認回 301。把 HSTS 的 Max Age 設為 1 個月（先不要開 includeSubDomains 和 Preload），用 <code>curl -sI https://...</code> 找到 <code>strict-transport-security</code> 標頭。</li>
+          <li>把最低 TLS 版本設為 1.2，執行 <code>curl --tlsv1.1 --tls-max 1.1 https://www.example.com</code> 確認連線被拒絕。</li>
+          <li>思考題：同事說「我們已經用防火牆只放行 Cloudflare 的 IP，所以不需要 AOP」。這個說法有什麼漏洞？你會怎麼補？</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

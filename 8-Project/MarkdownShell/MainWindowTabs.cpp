@@ -86,7 +86,7 @@ namespace winrt::MarkdownShell::implementation
         bool light = theme == L"light";
         bool dark = theme == L"dark";
         RootGrid().RequestedTheme(light ? ElementTheme::Light : dark ? ElementTheme::Dark : ElementTheme::Default);
-        Ui::SetColorScheme(theme, { Preview(), TerminalView() });
+        Ui::SetColorScheme(theme, { Preview(), TerminalView(), PdfView(), SiteView() });
 
         // 標題列的系統按鈕（最小化／最大化／關閉）不在 XAML 樹內，要另外設定；null＝跟隨系統
         using ColorRef = winrt::Windows::Foundation::IReference<winrt::Windows::UI::Color>;

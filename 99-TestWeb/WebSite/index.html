@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cloudflare 教材｜給軟體設計師的實戰指南</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="index">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <section class="hero">
+        <h1>Cloudflare 實戰教材</h1>
+        <p>從「一個請求怎麼穿過 Cloudflare」開始，一路學到在邊緣寫 TypeScript 程式、存資料、接 AI，最後做出一個完整的服務。</p>
+      </section>
+
+      <h2 id="about">這份教材適合誰</h2>
+      <p>適合<strong>已經會寫程式、懂 HTTP 和部署概念的軟體設計師</strong>。網路相關的觀念（例如 DNS、TLS）只講到「夠用」的程度，重點放在怎麼用 Cloudflare 把網站變快、變安全，以及怎麼在 Cloudflare 上開發應用程式。</p>
+      <p>文中出現的專有名詞都會用白話解釋，例如：</p>
+      <div class="term-box">
+        <span class="box-title">名詞解釋</span>
+        <dl>
+          <dt>Edge（邊緣）<span class="en">Edge</span></dt>
+          <dd>指「離使用者最近的那台伺服器」。Cloudflare 在全球數百個城市都有機房，使用者的請求會先到最近的機房處理，不必一路連到你的主機。</dd>
+          <dt>Origin（源站）<span class="en">Origin Server</span></dt>
+          <dd>你自己的伺服器，也就是網站或 API 真正的所在地。</dd>
+        </dl>
+      </div>
+
+      <h2 id="path">學習路線</h2>
+      <div class="cards">
+        <a class="card" href="ch01.html"><h4>第一部　基礎觀念</h4><p>Cloudflare 的全貌、帳號結構，以及 DNS 怎麼接。</p></a>
+        <a class="card" href="ch03.html"><h4>第二部　加速與防護</h4><p>快取、HTTPS、WAF 與 Rules，讓網站又快又安全。</p></a>
+        <a class="card accent" href="ch07.html"><h4>第三部　邊緣開發</h4><p>Workers、KV、D1、R2、Durable Objects 和 AI。</p></a>
+        <a class="card" href="ch12.html"><h4>第四部　Zero Trust 與維運</h4><p>Tunnel、Access、日誌、API 與 Terraform。</p></a>
+        <a class="card accent" href="ch14.html"><h4>第五部　綜合實作</h4><p>從零做出一個全端短網址服務。</p></a>
+      </div>
+
+      <div class="callout tip">
+        <span class="box-title">建議讀法</span>
+        <p>第 0～2 章請先讀完。之後如果你最想學開發，可以直接跳到第 7 章；第 3～6 章等需要上線正式網站時再回來看。</p>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

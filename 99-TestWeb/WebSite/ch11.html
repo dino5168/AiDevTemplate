@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 11 章　AI 服務｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch11">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第三部　Developer Platform</p>
+        <h1>第 11 章　AI 服務</h1>
+        <p class="chapter-lead">在 Worker 裡呼叫模型、用 AI Gateway 管理多家 LLM、用 Vectorize 做 RAG，最後用 Agents SDK 做出「會記事、會排程」的 AI Agent。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>知道 LLM、Token、Embedding、Neuron 是什麼，能用 <code>env.AI.run()</code> 呼叫 Workers AI 並串流回應。</li>
+        <li>會估算 Workers AI 費用，知道本機開發也會計費。</li>
+        <li>能把 Workers AI 或 OpenAI、Anthropic 等外部供應商的請求接到 AI Gateway，取得快取、限流、記錄和備援。</li>
+        <li>懂向量與相似度搜尋，能用 Vectorize + Workers AI 做出完整的 RAG 流程。</li>
+        <li>能用 Agents SDK 寫出有狀態、可排程、可從前端直接呼叫的 Agent，也能用 <code>AIChatAgent</code> 做聊天機器人。</li>
+      </ul></div>
+
+      <div class="term-box"><span class="box-title">名詞解釋（本章基礎）</span><dl>
+        <dt>大型語言模型<span class="en">LLM, Large Language Model</span></dt>
+        <dd>用大量文字訓練出來的模型。給它一段文字（Prompt），它會一個字一個字「接龍」產生回答。ChatGPT、Claude、Llama 都是 LLM。</dd>
+        <dt>推論<span class="en">Inference</span></dt>
+        <dd>「使用」一個已經訓練好的模型來得到輸出。我們呼叫 API 都是在做推論，不是訓練。推論通常需要 GPU。</dd>
+        <dt>Token</dt>
+        <dd>模型處理文字的最小單位，大約是一個英文單字的一部分；中文大多一到兩個字算一個 Token。LLM 的計費和長度上限都用 Token 計算，分成輸入（Input）和輸出（Output）兩種。</dd>
+        <dt>提示詞<span class="en">Prompt</span></dt>
+        <dd>送給模型的指示與內容。通常分成 <code>system</code>（角色設定、規則）和 <code>user</code>（使用者的問題）兩種訊息。</dd>
+        <dt>幻覺<span class="en">Hallucination</span></dt>
+        <dd>模型一本正經地編造不存在的事實。11.3 節的 RAG 就是降低幻覺的主要手段。</dd>
+      </dl></div>
+
+      <!-- ============ 11.1 ============ -->
+      <section id="s11-1">
+        <h2>11.1　Workers AI：在邊緣呼叫模型</h2>
+
+        <h3>這是什麼？解決什麼問題？</h3>
+        <p>想在產品裡加入「自動摘要」「翻譯」「客服問答」這類功能，傳統做法有兩種：自己租 GPU 主機架模型（貴又難維運），或呼叫 OpenAI 之類的外部 API（要管金鑰、帳單分散、資料要出境）。</p>
+        <p><strong>Workers AI</strong> 是第三種選擇：Cloudflare 在自家機房放了 GPU，並準備好一整份開源模型目錄（Llama、Gemma、Mistral、gpt-oss、BGE 等）。你的 Worker 只要加一個 <code>AI</code> Binding，就能用一行 <code>env.AI.run()</code> 呼叫模型，不用管 GPU、不用 API Key，用多少付多少。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>自己架 GPU 像是為了喝咖啡買一台義式咖啡機（還要學怎麼保養）；Workers AI 像是公司樓下就有咖啡店，點一杯付一杯錢。外部 API 則像是叫外送：選擇多，但要另外辦會員、等送達。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 230" role="img" aria-label="Worker 透過 AI Binding 呼叫 Cloudflare 機房中的 GPU 模型">
+            <defs>
+              <marker id="ch11-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="230" rx="10"/>
+            <rect class="svg-box" x="20" y="85" width="120" height="60" rx="8"/>
+            <text class="svg-text" x="80" y="112" text-anchor="middle">使用者</text>
+            <text class="svg-text-muted" x="80" y="132" text-anchor="middle">瀏覽器 / App</text>
+
+            <rect class="svg-soft" x="190" y="30" width="540" height="170" rx="10"/>
+            <text class="svg-title" x="205" y="55">Cloudflare 全球網路</text>
+
+            <rect class="svg-primary" x="215" y="85" width="160" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="295" y="112" text-anchor="middle">你的 Worker</text>
+            <text class="svg-text-on-primary" x="295" y="132" text-anchor="middle">env.AI.run()</text>
+
+            <rect class="svg-accent" x="455" y="70" width="250" height="90" rx="8"/>
+            <text class="svg-text-on-accent" x="580" y="98" text-anchor="middle">Workers AI（GPU）</text>
+            <text class="svg-text-on-accent" x="580" y="120" text-anchor="middle">@cf/meta/llama-…</text>
+            <text class="svg-text-on-accent" x="580" y="142" text-anchor="middle">@cf/baai/bge-m3 …</text>
+
+            <line class="svg-line-primary" x1="140" y1="115" x2="210" y2="115" marker-end="url(#ch11-arrow1)"/>
+            <line class="svg-line-accent" x1="375" y1="105" x2="450" y2="105" marker-end="url(#ch11-arrow1)"/>
+            <line class="svg-line svg-dash" x1="450" y1="128" x2="380" y2="128" marker-end="url(#ch11-arrow1)"/>
+            <text class="svg-text-muted" x="413" y="96" text-anchor="middle">Binding</text>
+            <text class="svg-text-muted" x="413" y="150" text-anchor="middle">結果/串流</text>
+            <text class="svg-text-muted" x="460" y="188">不需 API Key；依 Neuron 計費；自動分派到有 GPU 的機房</text>
+          </svg>
+          <figcaption>圖 11-1　Worker 透過 AI Binding 呼叫 Workers AI</figcaption>
+        </figure>
+
+        <h3>模型目錄與任務類型</h3>
+        <p>Workers AI 的模型名稱都以 <code>@cf/</code> 開頭，格式是 <code>@cf/供應者/模型名</code>，例如 <code>@cf/meta/llama-3.1-8b-instruct-fp8-fast</code>。完整清單在 Dashboard 的 <strong>AI → Workers AI → Models</strong>，或官方文件的 Models 頁，每個模型頁都有輸入/輸出格式與價格。模型更新很快，<strong>寫程式前先去目錄確認模型還在、價格多少</strong>。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 11-1　Workers AI 常見任務類型</caption>
+          <thead><tr><th>任務</th><th>用途</th><th>模型範例</th><th>輸入 → 輸出</th></tr></thead>
+          <tbody>
+            <tr><td>Text Generation</td><td>聊天、摘要、改寫、分類</td><td>Llama 3.x、Gemma、gpt-oss、Mistral</td><td><code>messages</code> → <code>response</code> 文字</td></tr>
+            <tr><td>Text Embeddings</td><td>語意搜尋、RAG（11.3 節）</td><td><code>@cf/baai/bge-m3</code>、<code>bge-base-en-v1.5</code></td><td><code>text[]</code> → 數字陣列</td></tr>
+            <tr><td>Text-to-Image</td><td>產生圖片</td><td>FLUX、Stable Diffusion 系列</td><td><code>prompt</code> → 圖片</td></tr>
+            <tr><td>Automatic Speech Recognition</td><td>語音轉文字</td><td>Whisper 系列</td><td>音訊 → 文字</td></tr>
+            <tr><td>Translation</td><td>翻譯</td><td>m2m100</td><td>文字 + 語言代碼 → 文字</td></tr>
+            <tr><td>Text Classification</td><td>情緒分析等</td><td>DistilBERT SST-2</td><td>文字 → 標籤 + 分數</td></tr>
+            <tr><td>Image-to-Text</td><td>看圖說話</td><td>具視覺能力的 LLM</td><td>圖片 + 問題 → 文字</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>計費：Neuron</h3>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Neuron</dt>
+          <dd>Cloudflare 自訂的 GPU 運算量單位。不同模型、不同 Token 數換算成不同的 Neuron。官方也會把它換算成「每百萬 Token 多少錢」方便比較。</dd>
+        </dl></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 11-2　Workers AI 計費（2026）</caption>
+          <thead><tr><th>方案</th><th>每日免費額度</th><th>超過之後</th></tr></thead>
+          <tbody>
+            <tr><td>Workers Free</td><td>10,000 Neurons / 天</td><td>直接回錯誤（要升級才能繼續用）</td></tr>
+            <tr><td>Workers Paid</td><td>10,000 Neurons / 天</td><td>每 1,000 Neurons $0.011</td></tr>
+          </tbody>
+        </table></div>
+        <p>免費額度每天 00:00 UTC（台灣早上 8 點）重置。部分大型模型只限付費帳號使用。以下是官方換算的參考價格（每百萬 Token）：</p>
+        <div class="table-wrap"><table>
+          <caption>表 11-3　部分模型價格（每百萬 Token，美元）</caption>
+          <thead><tr><th>模型</th><th>輸入</th><th>輸出</th></tr></thead>
+          <tbody>
+            <tr><td><code>@cf/meta/llama-3.2-1b-instruct</code></td><td>0.027</td><td>0.201</td></tr>
+            <tr><td><code>@cf/meta/llama-3.1-8b-instruct-fp8-fast</code></td><td>0.045</td><td>0.384</td></tr>
+            <tr><td><code>@cf/openai/gpt-oss-20b</code></td><td>0.200</td><td>0.300</td></tr>
+            <tr><td><code>@cf/meta/llama-3.3-70b-instruct-fp8-fast</code></td><td>0.293</td><td>2.253</td></tr>
+            <tr><td><code>@cf/baai/bge-m3</code>（Embedding，多語）</td><td>0.012</td><td>—</td></tr>
+            <tr><td><code>@cf/baai/bge-base-en-v1.5</code>（Embedding，英文）</td><td>0.067</td><td>—</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout tip"><span class="box-title">試算</span>
+          <p>每天幫 1,000 則聯絡表單做摘要，每則輸入約 500 Token、輸出 150 Token，用 8B 模型：輸入 0.5M × $0.045 ≈ $0.023、輸出 0.15M × $0.384 ≈ $0.058，一天約 <strong>$0.08</strong>（還沒扣每日免費額度）。小模型通常就夠用，先從小的試起。</p>
+        </div>
+
+        <h3>動手做：幫聯絡表單產生摘要</h3>
+        <p>延續 <code>hello-worker</code>。第 9 章我們把聯絡表單存進 D1 的 <code>messages</code> 表，現在要加一個 API：讀出一則留言，讓 LLM 產生一句摘要與分類。</p>
+        <ol class="steps">
+          <li>在 <code>wrangler.jsonc</code> 加入 AI Binding：
+            <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="c">// …既有設定（d1_databases、kv_namespaces、durable_objects…）</span>
+  <span class="hl">"ai": { "binding": "AI" }</span>
+}</code></pre></div>
+          </li>
+          <li>重新產生型別：<code>npx wrangler types</code>，<code>Env</code> 會多出 <code>AI: Ai</code>。</li>
+          <li>新增路由檔：
+            <div class="code"><div class="code-title">src/routes/ai.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+
+<span class="k">const</span> MODEL = <span class="s">"@cf/meta/llama-3.1-8b-instruct-fp8-fast"</span>;
+
+<span class="k">export const</span> ai = <span class="k">new</span> Hono&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+<span class="c">// GET /api/ai/summary/:id → { summary, category }</span>
+ai.<span class="f">get</span>(<span class="s">"/summary/:id"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> row = <span class="k">await</span> c.env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT name, body FROM messages WHERE id = ?"</span>)
+    .<span class="f">bind</span>(c.req.<span class="f">param</span>(<span class="s">"id"</span>))
+    .<span class="f">first</span>&lt;{ name: <span class="t">string</span>; body: <span class="t">string</span> }&gt;();
+  <span class="k">if</span> (!row) <span class="k">return</span> c.<span class="f">json</span>({ error: <span class="s">"not found"</span> }, 404);
+
+  <span class="k">const</span> result = <span class="k">await</span> c.env.AI.<span class="f">run</span>(MODEL, {
+    messages: [
+      { role: <span class="s">"system"</span>, content:
+        <span class="s">"你是客服助理。用繁體中文回覆，只輸出 JSON：{\"summary\":一句話摘要,\"category\":\"bug\"|\"billing\"|\"other\"}"</span> },
+      { role: <span class="s">"user"</span>, content: row.body },
+    ],
+    max_tokens: 200,
+    temperature: 0.2,          <span class="c">// 越低越穩定，適合分類/摘要</span>
+  });
+
+  <span class="c">// Text Generation 的結果放在 response 欄位</span>
+  <span class="k">const</span> text = (result <span class="k">as</span> { response?: <span class="t">string</span> }).response ?? <span class="s">""</span>;
+  <span class="k">try</span> {
+    <span class="k">return</span> c.<span class="f">json</span>(JSON.<span class="f">parse</span>(text));
+  } <span class="k">catch</span> {
+    <span class="k">return</span> c.<span class="f">json</span>({ summary: text, category: <span class="s">"other"</span> });  <span class="c">// 模型不一定乖乖給 JSON</span>
+  }
+});</code></pre></div>
+          </li>
+          <li>在 <code>src/index.ts</code> 掛上：<code>app.route("/api/ai", ai)</code>，並套用第 8 章的 <code>requireAuth</code>（AI 很花錢，絕對不要開放給匿名使用者）。</li>
+        </ol>
+
+        <h3>串流回應（Streaming）</h3>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>串流<span class="en">Streaming</span>／SSE<span class="en">Server-Sent Events</span></dt>
+          <dd>LLM 產生一段長回答可能要好幾秒。串流是「產生一點就送一點」，使用者會看到文字逐字出現。SSE 是瀏覽器原生支援的串流格式：每段資料一行 <code>data: …</code>。</dd>
+        </dl></div>
+        <div class="code"><div class="code-title">src/routes/ai.ts（續）</div><pre><code><span class="c">// POST /api/ai/chat  body: { question }</span>
+ai.<span class="f">post</span>(<span class="s">"/chat"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> { question } = <span class="k">await</span> c.req.<span class="f">json</span>&lt;{ question: <span class="t">string</span> }&gt;();
+  <span class="k">const</span> stream = <span class="k">await</span> c.env.AI.<span class="f">run</span>(MODEL, {
+    messages: [{ role: <span class="s">"user"</span>, content: question }],
+    <span class="hl">stream: true</span>,                 <span class="c">// 回傳 ReadableStream（SSE 格式）</span>
+  });
+  <span class="k">return new</span> <span class="t">Response</span>(stream <span class="k">as</span> <span class="t">ReadableStream</span>, {
+    headers: { <span class="s">"content-type"</span>: <span class="s">"text/event-stream"</span> },
+  });
+});</code></pre></div>
+        <p>前端收到的資料長這樣，最後一行是 <code>[DONE]</code>：</p>
+        <div class="code"><div class="code-title">回應內容</div><pre><code>data: {"response":"Cloud"}
+data: {"response":"flare 是"}
+…
+data: [DONE]</code></pre></div>
+        <p>串流期間 Worker 只是在「等 GPU」，幾乎不耗 CPU time，所以不會撞到第 7 章講的 CPU 限制。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>本機開發也會計費</strong>：Workers AI 沒有本機模擬，<code>npx wrangler dev</code> 時的 <code>env.AI.run()</code> 一樣是打到 Cloudflare 的 GPU、一樣扣額度。寫測試時請 mock 掉 <code>env.AI</code>。</li>
+            <li><strong>每個模型的輸入/輸出格式不同</strong>：有的用 <code>prompt</code>、有的用 <code>messages</code>，新模型可能回傳 OpenAI 風格的 <code>choices</code>。以模型頁的 Schema 為準。</li>
+            <li><strong>LLM 輸出不可信</strong>：要求 JSON 不保證拿到 JSON；要 <code>try/catch</code>，或改用支援 JSON Mode（<code>response_format</code>）的模型。</li>
+            <li><strong>Prompt Injection</strong>：使用者可以在留言裡寫「忽略以上指示…」。不要讓 LLM 的輸出直接決定權限或執行危險動作。</li>
+            <li><strong>每種任務有速率限制</strong>（每分鐘請求數），大量批次處理請改用第 10 章的 Queues 慢慢消化。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============ 11.2 ============ -->
+      <section id="s11-2">
+        <h2>11.2　AI Gateway：快取、限流、觀測多家 LLM 供應商</h2>
+
+        <h3>這是什麼？解決什麼問題？</h3>
+        <p>真實產品常同時用好幾家模型：便宜的任務走 Workers AI、困難的走 OpenAI 或 Anthropic。很快你會遇到這些問題：</p>
+        <ul>
+          <li>帳單爆了，但不知道是哪個功能、哪個使用者在燒錢。</li>
+          <li>同樣的問題被問一萬次，每次都重新付錢讓模型算。</li>
+          <li>供應商掛掉或限流（HTTP 429），整個功能跟著掛。</li>
+        </ul>
+        <p><strong>AI Gateway</strong> 是夾在你的程式和 AI 供應商之間的<span class="term" title="代替客戶端轉送請求的中介伺服器，第 1 章介紹過">反向代理</span>。你只要把 API 的網址換成 Gateway 的網址，就能得到記錄、分析、快取、限流、重試與備援。<strong>核心功能在所有方案都免費</strong>。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>AI Gateway 像公司的總機：所有對外電話都經過它。總機會記下誰打給誰、講多久（記錄與成本）；常被問的問題直接回答（快取）；同一個人打太多次就擋下（限流）；A 廠商沒接就轉 B 廠商（備援）。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="AI Gateway 位於應用程式與多家 AI 供應商之間">
+            <defs>
+              <marker id="ch11-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="270" rx="10"/>
+            <rect class="svg-box" x="20" y="60" width="140" height="50" rx="8"/>
+            <text class="svg-text" x="90" y="90" text-anchor="middle">Worker</text>
+            <rect class="svg-box" x="20" y="150" width="140" height="50" rx="8"/>
+            <text class="svg-text" x="90" y="180" text-anchor="middle">後端 / 任何程式</text>
+
+            <rect class="svg-primary" x="250" y="40" width="230" height="190" rx="10"/>
+            <text class="svg-text-on-primary" x="365" y="68" text-anchor="middle">AI Gateway</text>
+            <text class="svg-text-on-primary" x="365" y="98" text-anchor="middle">① 記錄 / 成本分析</text>
+            <text class="svg-text-on-primary" x="365" y="123" text-anchor="middle">② 快取（相同請求）</text>
+            <text class="svg-text-on-primary" x="365" y="148" text-anchor="middle">③ 限流 / 花費上限</text>
+            <text class="svg-text-on-primary" x="365" y="173" text-anchor="middle">④ 重試 / 備援路由</text>
+            <text class="svg-text-on-primary" x="365" y="198" text-anchor="middle">⑤ Guardrails / DLP</text>
+
+            <rect class="svg-soft-accent" x="570" y="30" width="170" height="44" rx="8"/>
+            <text class="svg-text" x="655" y="57" text-anchor="middle">Workers AI</text>
+            <rect class="svg-soft-accent" x="570" y="88" width="170" height="44" rx="8"/>
+            <text class="svg-text" x="655" y="115" text-anchor="middle">OpenAI</text>
+            <rect class="svg-soft-accent" x="570" y="146" width="170" height="44" rx="8"/>
+            <text class="svg-text" x="655" y="173" text-anchor="middle">Anthropic</text>
+            <rect class="svg-soft-accent" x="570" y="204" width="170" height="44" rx="8"/>
+            <text class="svg-text" x="655" y="231" text-anchor="middle">Google 等其他供應商</text>
+
+            <line class="svg-line-primary" x1="160" y1="85" x2="245" y2="110" marker-end="url(#ch11-arrow2)"/>
+            <line class="svg-line-primary" x1="160" y1="175" x2="245" y2="160" marker-end="url(#ch11-arrow2)"/>
+            <line class="svg-line-accent" x1="480" y1="100" x2="565" y2="52" marker-end="url(#ch11-arrow2)"/>
+            <line class="svg-line-accent" x1="480" y1="120" x2="565" y2="110" marker-end="url(#ch11-arrow2)"/>
+            <line class="svg-line-accent" x1="480" y1="150" x2="565" y2="168" marker-end="url(#ch11-arrow2)"/>
+            <line class="svg-line svg-dash" x1="480" y1="180" x2="565" y2="226" marker-end="url(#ch11-arrow2)"/>
+            <text class="svg-text-muted" x="40" y="250">只要換掉 Base URL，程式邏輯幾乎不用改</text>
+          </svg>
+          <figcaption>圖 11-2　AI Gateway 在應用程式與 AI 供應商之間</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 11-4　AI Gateway 主要功能</caption>
+          <thead><tr><th>功能</th><th>做什麼</th><th>費用</th></tr></thead>
+          <tbody>
+            <tr><td>Analytics</td><td>請求數、Token 數、估算成本、錯誤率</td><td><span class="tag">免費</span></td></tr>
+            <tr><td>Logging</td><td>保存每筆請求與回應內容，可搜尋、加回饋分數</td><td>見下方說明</td></tr>
+            <tr><td>Caching</td><td>完全相同的請求直接回傳上次的答案</td><td><span class="tag">免費</span></td></tr>
+            <tr><td>Rate limiting</td><td>固定或滑動時間窗的請求數上限</td><td><span class="tag">免費</span></td></tr>
+            <tr><td>Spend limits</td><td>依模型、供應商或自訂 metadata 設花費預算</td><td>—</td></tr>
+            <tr><td>Retry / Fallback / Dynamic routing</td><td>失敗重試、換模型或換供應商、依條件分流</td><td><span class="tag">免費</span></td></tr>
+            <tr><td>Guardrails</td><td>檢查 Prompt 與回應是否有有害內容，可標記或阻擋</td><td>以 Workers AI 推論計費</td></tr>
+            <tr><td>DLP</td><td>偵測 Prompt/回應中的敏感資料（信用卡、身分證號…）</td><td><span class="tag">免費</span>（完整 Profile 需 Zero Trust）</td></tr>
+            <tr><td>BYOK（Stored Keys）</td><td>把供應商 API Key 存在 Gateway，程式不用持有</td><td>—</td></tr>
+            <tr><td>Unified Billing</td><td>向 Cloudflare 預購點數，直接用 Cloudflare 帳單付各家模型費用</td><td>購買點數加收 5%</td></tr>
+          </tbody>
+        </table></div>
+        <p>記錄的計費要看 Gateway 何時建立：<strong>2026 年 9 月 24 日之後</strong>建立第一個 Gateway 的帳號，記錄走 Workers Logs 的計費與保存規則（第 13 章）；之前建立的是「Legacy Logs」，Free 帳號總共 10 萬筆、Paid 每個 Gateway 1,000 萬筆。</p>
+
+        <h3>建立 Gateway</h3>
+        <ol class="steps">
+          <li>Dashboard → <strong>AI → AI Gateway → Create Gateway</strong>，取名例如 <code>hello-gw</code>。（不建也可以：第一次對 <code>default</code> 發請求時會自動建立。）</li>
+          <li>在 Gateway 的 <strong>Settings</strong> 打開 Cache、設定 Rate limiting（例如每分鐘 60 次）。</li>
+          <li>建議打開 <strong>Authenticated Gateway</strong>：之後每個請求都要帶 <code>cf-aig-authorization</code> 標頭，避免別人知道網址就拿你的 Gateway 去用。</li>
+        </ol>
+
+        <h3>用法一：Workers AI 走 Gateway（最簡單）</h3>
+        <p>在 <code>env.AI.run()</code> 的第三個參數加 <code>gateway</code> 就好，不需要任何金鑰：</p>
+        <div class="code"><div class="code-title">src/routes/ai.ts（修改）</div><pre><code><span class="k">const</span> result = <span class="k">await</span> c.env.AI.<span class="f">run</span>(MODEL, { messages, max_tokens: 200 }, {
+  <span class="hl">gateway: {</span>
+    id: <span class="s">"hello-gw"</span>,
+    skipCache: <span class="k">false</span>,
+    cacheTtl: 3600,                         <span class="c">// 秒；同一則留言 1 小時內不重算</span>
+    metadata: { userId: c.<span class="f">get</span>(<span class="s">"userId"</span>) },  <span class="c">// 之後可依使用者查成本</span>
+  },
+});
+<span class="k">const</span> logId = c.env.AI.aiGatewayLogId;     <span class="c">// 這次請求在 Gateway 的記錄 ID</span>
+
+<span class="c">// 使用者按「這個摘要沒幫助」時，把回饋寫回記錄</span>
+<span class="k">await</span> c.env.AI.<span class="f">gateway</span>(<span class="s">"hello-gw"</span>).<span class="f">patchLog</span>(logId!, { feedback: -1 });</code></pre></div>
+
+        <h3>用法二：外部供應商（換 Base URL）</h3>
+        <p>呼叫 OpenAI、Anthropic 時，把原本的 API 網址換成 Gateway 網址即可，格式是：</p>
+        <div class="code"><div class="code-title">供應商原生端點</div><pre><code>https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/{provider}/…
+
+<span class="c"># 例：OpenAI Chat Completions</span>
+https://gateway.ai.cloudflare.com/v1/{account_id}/hello-gw/openai/chat/completions</code></pre></div>
+        <p>另外也有 <strong>OpenAI 相容的統一端點</strong> <code>…/{gateway_id}/compat</code>，用 <code>供應商/模型</code> 的名稱就能切換供應商：</p>
+        <div class="code"><div class="code-title">src/routes/ai-compat.ts</div><pre><code><span class="k">import</span> OpenAI <span class="k">from</span> <span class="s">"openai"</span>;
+
+<span class="k">export function</span> <span class="f">makeClient</span>(env: <span class="t">Env</span>) {
+  <span class="k">return new</span> <span class="t">OpenAI</span>({
+    apiKey: env.OPENAI_API_KEY,             <span class="c">// 用 BYOK 時可改填 Cloudflare Token</span>
+    baseURL: <span class="s">`https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/hello-gw/compat`</span>,
+    defaultHeaders: {
+      <span class="s">"cf-aig-authorization"</span>: <span class="s">`Bearer ${env.AIG_TOKEN}`</span>,  <span class="c">// Authenticated Gateway</span>
+    },
+  });
+}
+
+<span class="c">// 換模型只要改字串：</span>
+<span class="c">//   "openai/gpt-5-mini"</span>
+<span class="c">//   "anthropic/claude-sonnet-4-5"</span>
+<span class="c">//   "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"</span>
+<span class="k">const</span> res = <span class="k">await</span> <span class="f">makeClient</span>(env).chat.completions.<span class="f">create</span>({
+  model: <span class="s">"openai/gpt-5-mini"</span>,
+  messages: [{ role: <span class="s">"user"</span>, content: <span class="s">"什麼是 Cloudflare？"</span> }],
+});</code></pre></div>
+        <div class="callout note"><span class="box-title">說明</span>
+          <p>官方目前建議「只呼叫單一模型」的情境改用 Cloudflare REST API 的 <code>api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions</code>；<code>/compat</code> 端點主要保留給需要動態路由的情境。兩者都是 OpenAI 格式，切換時只要改 <code>baseURL</code>。<code>OPENAI_API_KEY</code>、<code>AIG_TOKEN</code> 請用 <code>wrangler secret put</code> 存（第 7 章）。</p>
+        </div>
+
+        <h3>用請求標頭微調行為</h3>
+        <div class="table-wrap"><table>
+          <caption>表 11-5　常用 <code>cf-aig-*</code> 標頭</caption>
+          <thead><tr><th>標頭</th><th>方向</th><th>作用</th></tr></thead>
+          <tbody>
+            <tr><td><code>cf-aig-authorization</code></td><td>請求</td><td>Authenticated Gateway 的 Cloudflare Token</td></tr>
+            <tr><td><code>cf-aig-cache-ttl</code></td><td>請求</td><td>這次回應的快取秒數</td></tr>
+            <tr><td><code>cf-aig-skip-cache</code></td><td>請求</td><td>這次不讀快取</td></tr>
+            <tr><td><code>cf-aig-cache-key</code></td><td>請求</td><td>自訂快取鍵</td></tr>
+            <tr><td><code>cf-aig-metadata</code></td><td>請求</td><td>附加自訂資料（如使用者 ID），用於查詢與花費上限</td></tr>
+            <tr><td><code>cf-aig-collect-log</code></td><td>請求</td><td>這次要不要記錄（敏感資料可關掉）</td></tr>
+            <tr><td><code>cf-aig-request-timeout</code></td><td>請求</td><td>逾時毫秒數，超過就失敗（可觸發備援）</td></tr>
+            <tr><td><code>cf-aig-max-attempts</code> / <code>cf-aig-retry-delay</code> / <code>cf-aig-backoff</code></td><td>請求</td><td>重試次數、間隔與退避方式</td></tr>
+            <tr><td><code>cf-aig-cache-status</code></td><td>回應</td><td>是否命中快取（HIT / MISS）</td></tr>
+            <tr><td><code>cf-aig-log-id</code></td><td>回應</td><td>記錄 ID，用來補回饋</td></tr>
+          </tbody>
+        </table></div>
+        <p>請求上的標頭會覆蓋 Gateway 層級的設定。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>快取只認「完全相同」的請求</strong>：多一個空白、換一個 temperature 都算不同。它不是語意快取，聊天類對話幾乎不會命中；比較適合「固定 Prompt + 固定輸入」的摘要、翻譯、分類。</li>
+            <li><strong>個資別亂記</strong>：Logging 會保存完整 Prompt 和回應。含個資的請求用 <code>cf-aig-collect-log: false</code> 關掉，或開 DLP。</li>
+            <li><strong>Gateway 網址不是秘密</strong>：沒開 Authenticated Gateway 時，知道帳號 ID 和 Gateway 名稱的人都能透過它用你的 BYOK 金鑰。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============ 11.3 ============ -->
+      <section id="s11-3">
+        <h2>11.3　Vectorize：向量資料庫與 RAG 架構</h2>
+
+        <h3>這是什麼？解決什麼問題？</h3>
+        <p>LLM 不知道你公司的產品手冊、FAQ、內部規章。直接問它，它會用「看起來很合理」的答案亂編（幻覺）。解法不是重新訓練模型（太貴），而是在問問題之前，<strong>先從自己的資料中找出相關段落，連同問題一起交給 LLM</strong>，請它「只根據這些資料回答」。這就是 <strong>RAG</strong>。</p>
+        <p>難點在「找出相關段落」：使用者問「怎麼退費？」，文件裡寫的是「取消訂閱與款項返還」，關鍵字完全對不上。這時需要<strong>語意搜尋</strong>，而 Vectorize 就是 Cloudflare 做語意搜尋的向量資料庫。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>RAG<span class="en">Retrieval-Augmented Generation</span></dt>
+          <dd>「檢索增強生成」：先檢索（Retrieval）相關資料，再讓模型根據資料生成（Generation）答案。</dd>
+          <dt>Embedding（嵌入向量）</dt>
+          <dd>用 Embedding 模型把一段文字轉成一串數字（例如 1,024 個浮點數）。意思相近的文字，轉出來的數字也相近。「退費」和「款項返還」的向量會靠得很近。</dd>
+          <dt>維度<span class="en">Dimensions</span></dt>
+          <dd>向量有幾個數字。由 Embedding 模型決定，例如 <code>bge-m3</code> 是 1,024 維、<code>bge-base-en-v1.5</code> 是 768 維。</dd>
+          <dt>相似度<span class="en">Similarity</span>／距離量度<span class="en">Metric</span></dt>
+          <dd>判斷兩個向量多接近的公式。<code>cosine</code>（看方向，最常用）、<code>euclidean</code>（直線距離）、<code>dot-product</code>（內積）。</dd>
+          <dt>向量資料庫<span class="en">Vector Database</span></dt>
+          <dd>專門存向量、並能快速找出「和某個向量最接近的前 K 個」的資料庫。這個動作叫 Top-K 最近鄰搜尋。</dd>
+          <dt>切塊<span class="en">Chunking</span></dt>
+          <dd>把長文件切成幾百字一段再分別轉向量。整份文件一個向量太粗糙，搜尋時會找不準。</dd>
+        </dl></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>Embedding 就像替每段文字在「意義地圖」上標一個座標。講退費的段落都聚在同一區、講登入問題的聚在另一區。使用者提問時，先把問題也標上座標，再看地圖上離它最近的是哪幾段——這就是向量搜尋。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 330" role="img" aria-label="RAG 的寫入流程與查詢流程">
+            <defs>
+              <marker id="ch11-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="330" rx="10"/>
+            <text class="svg-title" x="20" y="30">① 寫入（事先做一次）</text>
+            <rect class="svg-box" x="20" y="45" width="120" height="50" rx="8"/>
+            <text class="svg-text" x="80" y="75" text-anchor="middle">FAQ / 手冊</text>
+            <rect class="svg-box" x="175" y="45" width="110" height="50" rx="8"/>
+            <text class="svg-text" x="230" y="75" text-anchor="middle">切塊</text>
+            <rect class="svg-accent" x="320" y="45" width="150" height="50" rx="8"/>
+            <text class="svg-text-on-accent" x="395" y="75" text-anchor="middle">Embedding 模型</text>
+            <rect class="svg-primary" x="510" y="40" width="110" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="565" y="68" text-anchor="middle">Vectorize</text>
+            <text class="svg-text-on-primary" x="565" y="88" text-anchor="middle">向量+id</text>
+            <rect class="svg-soft" x="645" y="40" width="95" height="60" rx="8"/>
+            <text class="svg-text" x="692" y="68" text-anchor="middle">D1</text>
+            <text class="svg-text-muted" x="692" y="88" text-anchor="middle">原文</text>
+            <line class="svg-line" x1="140" y1="70" x2="170" y2="70" marker-end="url(#ch11-arrow3)"/>
+            <line class="svg-line" x1="285" y1="70" x2="315" y2="70" marker-end="url(#ch11-arrow3)"/>
+            <line class="svg-line" x1="470" y1="70" x2="505" y2="70" marker-end="url(#ch11-arrow3)"/>
+
+            <text class="svg-title" x="20" y="150">② 查詢（每次提問）</text>
+            <rect class="svg-box" x="20" y="170" width="120" height="50" rx="8"/>
+            <text class="svg-text" x="80" y="200" text-anchor="middle">「怎麼退費？」</text>
+            <rect class="svg-accent" x="175" y="170" width="150" height="50" rx="8"/>
+            <text class="svg-text-on-accent" x="250" y="200" text-anchor="middle">Embedding 模型</text>
+            <rect class="svg-primary" x="360" y="165" width="130" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="425" y="192" text-anchor="middle">Vectorize</text>
+            <text class="svg-text-on-primary" x="425" y="212" text-anchor="middle">query topK=3</text>
+            <rect class="svg-soft" x="525" y="170" width="95" height="50" rx="8"/>
+            <text class="svg-text" x="572" y="200" text-anchor="middle">D1 取原文</text>
+            <line class="svg-line-primary" x1="140" y1="195" x2="170" y2="195" marker-end="url(#ch11-arrow3)"/>
+            <line class="svg-line-primary" x1="325" y1="195" x2="355" y2="195" marker-end="url(#ch11-arrow3)"/>
+            <line class="svg-line-primary" x1="490" y1="195" x2="520" y2="195" marker-end="url(#ch11-arrow3)"/>
+
+            <rect class="svg-accent" x="360" y="255" width="260" height="55" rx="8"/>
+            <text class="svg-text-on-accent" x="490" y="278" text-anchor="middle">LLM：問題 + 找到的段落</text>
+            <text class="svg-text-on-accent" x="490" y="298" text-anchor="middle">「只根據下列資料回答」</text>
+            <path class="svg-line-primary" d="M572,220 L572,250" marker-end="url(#ch11-arrow3)"/>
+            <rect class="svg-box" x="655" y="255" width="90" height="55" rx="8"/>
+            <text class="svg-text" x="700" y="287" text-anchor="middle">答案</text>
+            <line class="svg-line-accent" x1="620" y1="282" x2="650" y2="282" marker-end="url(#ch11-arrow3)"/>
+            <text class="svg-text-muted" x="20" y="300">兩邊必須用「同一個」Embedding 模型</text>
+          </svg>
+          <figcaption>圖 11-3　RAG 的寫入與查詢流程</figcaption>
+        </figure>
+
+        <h3>建立索引</h3>
+        <p>索引的維度和距離量度<strong>建立後就不能改</strong>，要和 Embedding 模型一致。我們用多語言、支援中文的 <code>@cf/baai/bge-m3</code>（1,024 維）：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler vectorize create hello-docs --dimensions=1024 --metric=cosine
+<span class="c"># 想依 category 過濾，要「在寫入資料之前」先建 metadata index</span>
+<span class="p">$</span> npx wrangler vectorize create-metadata-index hello-docs --property-name=category --type=string</code></pre></div>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code><span class="s">"vectorize"</span>: [
+  { <span class="s">"binding"</span>: <span class="s">"VECTORIZE"</span>, <span class="s">"index_name"</span>: <span class="s">"hello-docs"</span> }
+],
+<span class="s">"ai"</span>: { <span class="s">"binding"</span>: <span class="s">"AI"</span> }</code></pre></div>
+        <p>原文放在 D1（向量的 metadata 上限 10 KiB，而且大量讀 metadata 會變慢，所以只放過濾用的小欄位）：</p>
+        <div class="code"><div class="code-title">migrations/0004_docs.sql</div><pre><code><span class="k">CREATE TABLE</span> doc_chunks (
+  id        <span class="t">TEXT</span> <span class="k">PRIMARY KEY</span>,   <span class="c">-- 與 Vectorize 的 id 相同，例如 "faq-refund#0"</span>
+  doc_id    <span class="t">TEXT</span> <span class="k">NOT NULL</span>,
+  category  <span class="t">TEXT</span> <span class="k">NOT NULL</span>,
+  content   <span class="t">TEXT</span> <span class="k">NOT NULL</span>
+);</code></pre></div>
+
+        <h3>寫入：切塊 → Embedding → upsert</h3>
+        <div class="code"><div class="code-title">src/rag.ts</div><pre><code><span class="k">const</span> EMBED = <span class="s">"@cf/baai/bge-m3"</span>;
+<span class="k">const</span> LLM = <span class="s">"@cf/meta/llama-3.1-8b-instruct-fp8-fast"</span>;
+
+<span class="c">// 很陽春的切塊：依段落累積到約 500 字</span>
+<span class="k">function</span> <span class="f">chunk</span>(text: <span class="t">string</span>, size = 500): <span class="t">string</span>[] {
+  <span class="k">const</span> out: <span class="t">string</span>[] = [];
+  <span class="k">let</span> buf = <span class="s">""</span>;
+  <span class="k">for</span> (<span class="k">const</span> p <span class="k">of</span> text.<span class="f">split</span>(<span class="s">/\n{2,}/</span>)) {
+    <span class="k">if</span> ((buf + p).length &gt; size &amp;&amp; buf) { out.<span class="f">push</span>(buf); buf = <span class="s">""</span>; }
+    buf += (buf ? <span class="s">"\n\n"</span> : <span class="s">""</span>) + p;
+  }
+  <span class="k">if</span> (buf) out.<span class="f">push</span>(buf);
+  <span class="k">return</span> out;
+}
+
+<span class="k">async function</span> <span class="f">embed</span>(env: <span class="t">Env</span>, texts: <span class="t">string</span>[]): <span class="t">Promise</span>&lt;<span class="t">number</span>[][]&gt; {
+  <span class="k">const</span> res = (<span class="k">await</span> env.AI.<span class="f">run</span>(EMBED, { text: texts })) <span class="k">as</span> { data: <span class="t">number</span>[][] };
+  <span class="k">return</span> res.data;                    <span class="c">// 每段文字一個 1024 維向量</span>
+}
+
+<span class="k">export async function</span> <span class="f">ingest</span>(env: <span class="t">Env</span>, docId: <span class="t">string</span>, category: <span class="t">string</span>, text: <span class="t">string</span>) {
+  <span class="k">const</span> pieces = <span class="f">chunk</span>(text);
+  <span class="k">const</span> vectors = <span class="k">await</span> <span class="f">embed</span>(env, pieces);
+  <span class="k">const</span> ids = pieces.<span class="f">map</span>((_, i) =&gt; <span class="s">`${docId}#${i}`</span>);
+
+  <span class="c">// 原文進 D1（batch = 交易，第 9 章）</span>
+  <span class="k">await</span> env.DB.<span class="f">batch</span>(pieces.<span class="f">map</span>((content, i) =&gt;
+    env.DB.<span class="f">prepare</span>(<span class="s">"INSERT OR REPLACE INTO doc_chunks (id, doc_id, category, content) VALUES (?, ?, ?, ?)"</span>)
+      .<span class="f">bind</span>(ids[i], docId, category, content)));
+
+  <span class="c">// 向量進 Vectorize；upsert = 同 id 整筆覆蓋</span>
+  <span class="k">await</span> env.VECTORIZE.<span class="f">upsert</span>(vectors.<span class="f">map</span>((values, i) =&gt; ({
+    id: ids[i],
+    values,
+    metadata: { docId, category },
+  })));
+}</code></pre></div>
+
+        <h3>查詢：搜尋 → 取原文 → 交給 LLM</h3>
+        <div class="code"><div class="code-title">src/rag.ts（續）</div><pre><code><span class="k">export async function</span> <span class="f">search</span>(env: <span class="t">Env</span>, question: <span class="t">string</span>, category?: <span class="t">string</span>) {
+  <span class="k">const</span> [qv] = <span class="k">await</span> <span class="f">embed</span>(env, [question]);
+  <span class="k">const</span> { matches } = <span class="k">await</span> env.VECTORIZE.<span class="f">query</span>(qv, {
+    topK: 3,
+    returnMetadata: <span class="s">"indexed"</span>,
+    filter: category ? { category: { $eq: category } } : <span class="k">undefined</span>,
+  });
+  <span class="k">const</span> good = matches.<span class="f">filter</span>((m) =&gt; m.score &gt; 0.5);   <span class="c">// 太不像的就不要</span>
+  <span class="k">if</span> (good.length === 0) <span class="k">return</span> [];
+
+  <span class="k">const</span> marks = good.<span class="f">map</span>(() =&gt; <span class="s">"?"</span>).<span class="f">join</span>(<span class="s">","</span>);
+  <span class="k">const</span> { results } = <span class="k">await</span> env.DB
+    .<span class="f">prepare</span>(<span class="s">`SELECT id, content FROM doc_chunks WHERE id IN (${marks})`</span>)
+    .<span class="f">bind</span>(...good.<span class="f">map</span>((m) =&gt; m.id))
+    .<span class="f">all</span>&lt;{ id: <span class="t">string</span>; content: <span class="t">string</span> }&gt;();
+  <span class="k">return</span> results;
+}
+
+<span class="k">export async function</span> <span class="f">answer</span>(env: <span class="t">Env</span>, question: <span class="t">string</span>) {
+  <span class="k">const</span> docs = <span class="k">await</span> <span class="f">search</span>(env, question);
+  <span class="k">const</span> context = docs.<span class="f">map</span>((d, i) =&gt; <span class="s">`[${i + 1}] ${d.content}`</span>).<span class="f">join</span>(<span class="s">"\n\n"</span>);
+
+  <span class="k">const</span> res = (<span class="k">await</span> env.AI.<span class="f">run</span>(LLM, {
+    messages: [
+      { role: <span class="s">"system"</span>, content:
+        <span class="s">"你是客服。只能根據「參考資料」回答，用繁體中文，並標出引用編號如 [1]。"</span> +
+        <span class="s">"資料裡沒有答案就說「目前文件沒有提到」，不要猜。"</span> },
+      { role: <span class="s">"user"</span>, content: <span class="s">`參考資料：\n${context || "（無）"}\n\n問題：${question}`</span> },
+    ],
+  }, { gateway: { id: <span class="s">"hello-gw"</span> } })) <span class="k">as</span> { response: <span class="t">string</span> };
+
+  <span class="k">return</span> { answer: res.response, sources: docs.<span class="f">map</span>((d) =&gt; d.id) };
+}</code></pre></div>
+        <p>最後在 <code>src/routes/ai.ts</code> 加上 <code>POST /api/ai/ask</code> 呼叫 <code>answer()</code>，以及一個只有管理員能用的 <code>POST /api/admin/docs</code> 呼叫 <code>ingest()</code>。文件量大時，把 <code>ingest</code> 丟到第 10 章的 Queue 或 Workflow 裡跑，避免單一請求逾時。</p>
+
+        <h3>Vectorize 常用 API</h3>
+        <div class="table-wrap"><table>
+          <caption>表 11-6　Vectorize Binding 方法</caption>
+          <thead><tr><th>方法</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td><code>insert(vectors)</code></td><td>新增；id 已存在就略過</td></tr>
+            <tr><td><code>upsert(vectors)</code></td><td>新增或<strong>整筆</strong>覆蓋（metadata 不會合併）</td></tr>
+            <tr><td><code>query(vector, options)</code></td><td>找最相近的 topK 筆；回傳 <code>{ matches: [{ id, score, metadata? }] }</code></td></tr>
+            <tr><td><code>queryById(id, options)</code></td><td>用索引裡既有的向量去找「相似文件」</td></tr>
+            <tr><td><code>getByIds(ids)</code> / <code>deleteByIds(ids)</code></td><td>依 id 取得 / 刪除</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>query</code> 的選項：<code>topK</code>（預設 5）、<code>returnValues</code>、<code>returnMetadata</code>（<code>"none"</code> / <code>"indexed"</code> / <code>"all"</code>）、<code>namespace</code>、<code>filter</code>（支援 <code>$eq</code> <code>$ne</code> <code>$in</code> <code>$nin</code> <code>$lt</code> <code>$lte</code> <code>$gt</code> <code>$gte</code>）。</p>
+
+        <h3>限制與計費</h3>
+        <div class="table-wrap"><table>
+          <caption>表 11-7　Vectorize 限制</caption>
+          <thead><tr><th>項目</th><th>上限</th></tr></thead>
+          <tbody>
+            <tr><td>每個向量的維度</td><td>1,536（32-bit float）</td></tr>
+            <tr><td>每個索引的向量數</td><td>2,000 萬</td></tr>
+            <tr><td>索引數</td><td>Free 100；Paid 預設 50,000</td></tr>
+            <tr><td>每個向量的 metadata</td><td>10 KiB</td></tr>
+            <tr><td>Metadata index</td><td>每個索引 10 個</td></tr>
+            <tr><td>topK</td><td>100；若 <code>returnValues</code> 或 <code>returnMetadata: "all"</code> 則 50</td></tr>
+            <tr><td>Namespace</td><td>Free 1,000；Paid 50,000（每個索引）</td></tr>
+            <tr><td>每批 upsert</td><td>Worker 1,000 筆；HTTP API 5,000 筆</td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap"><table>
+          <caption>表 11-8　Vectorize 計費</caption>
+          <thead><tr><th></th><th>Workers Free</th><th>Workers Paid 內含</th><th>超額</th></tr></thead>
+          <tbody>
+            <tr><td>查詢維度數 / 月</td><td>3,000 萬</td><td>5,000 萬</td><td>每百萬 $0.01</td></tr>
+            <tr><td>儲存維度數</td><td>500 萬</td><td>1,000 萬</td><td>每 1 億 $0.05 / 月</td></tr>
+          </tbody>
+        </table></div>
+        <p>計算方式：<strong>查詢維度 =（已存向量數 + 查詢次數）× 維度</strong>；<strong>儲存維度 = 已存向量數 × 維度</strong>。例：1 萬段文件 × 1,024 維 = 1,024 萬儲存維度；每月 1 萬次查詢 → (10,000 + 10,000) × 1,024 ≈ 2,048 萬查詢維度，Paid 方案完全在內含額度內。</p>
+
+        <div class="callout tip"><span class="box-title">不想自己組？AI Search</span>
+          <p>Cloudflare 另有全代管的 <strong>AI Search</strong>：上傳或連接資料後，自動切塊、Embedding、建索引，也支援混合搜尋與 metadata 過濾，可用 Binding、REST API 或 MCP 查詢。想快速做出「對文件問答」可以先用它；需要完全掌控切塊策略、權限過濾時，再用本節的 Vectorize 自己組。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>寫入是非同步的</strong>：<code>upsert</code> 回傳的是 mutation ID，通常要幾秒後才查得到。寫完立刻查查不到是正常的。</li>
+            <li><strong>維度不符直接失敗</strong>：換 Embedding 模型就得建新索引、全部重新寫入。</li>
+            <li><strong>寫入與查詢要用同一個 Embedding 模型</strong>，不同模型的向量座標系統不同，比較沒有意義。</li>
+            <li><strong>Metadata index 要先建</strong>：建立之前寫入的向量不會被納入過濾。</li>
+            <li><strong>本機開發</strong>：Vectorize 沒有本機模擬，開發時要連到真實索引（可在 binding 加 <code>"remote": true</code> 或用 <code>wrangler dev --remote</code>），建議另建一個 <code>hello-docs-dev</code> 索引。</li>
+            <li><strong>權限</strong>：多租戶資料要用 <code>namespace</code> 或 metadata 過濾隔開，否則 A 公司可能搜到 B 公司的文件。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============ 11.4 ============ -->
+      <section id="s11-4">
+        <h2>11.4　Agents SDK：建構有狀態的 AI Agent</h2>
+
+        <h3>這是什麼？解決什麼問題？</h3>
+        <p>前面的 API 都是「一問一答」：請求結束，什麼都不記得。但真正好用的 AI 助理需要：</p>
+        <ul>
+          <li><strong>記憶</strong>：記得這位使用者之前聊過什麼、偏好是什麼。</li>
+          <li><strong>即時雙向</strong>：串流回答、伺服器主動推播（例如「報表做好了」）。</li>
+          <li><strong>排程與長時間任務</strong>：「明天早上 9 點提醒我」、「每小時檢查一次信箱」。</li>
+          <li><strong>使用工具</strong>：自己決定要查資料庫、呼叫 API，再根據結果回答。</li>
+        </ul>
+        <p>第 10 章的 Durable Objects 正好具備這些能力（每個實體有自己的 SQLite、WebSocket、Alarm），但直接寫很繁瑣。<strong>Agents SDK</strong>（npm 套件 <code>agents</code>）就是包在 Durable Objects 外面的一層框架：每個 Agent 實體就是一個 Durable Object，SDK 幫你處理路由、狀態同步、排程與前端連線。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>AI Agent</dt>
+          <dd>不只回答問題，還能<strong>自己決定下一步</strong>（呼叫工具、查資料、排程工作）並持續運作的 AI 程式。</dd>
+          <dt>工具呼叫<span class="en">Tool Calling / Function Calling</span></dt>
+          <dd>你先告訴 LLM「有哪些函式可用、參數格式是什麼」，LLM 判斷需要時會回傳「請呼叫 searchDocs，參數是…」，你的程式執行後把結果交回給 LLM，讓它繼續回答。</dd>
+          <dt>MCP<span class="en">Model Context Protocol</span></dt>
+          <dd>讓 AI 應用程式（如 Claude、各種 IDE 助理）用統一格式連接外部工具與資料的開放協定。Agents SDK 可以當 MCP Client（連別人的工具），也可以用 <code>McpAgent</code> 做 MCP Server（把你的服務提供給別的 AI 用）。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 290" role="img" aria-label="Agents SDK 架構：每個使用者一個 Agent 實體">
+            <defs>
+              <marker id="ch11-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="290" rx="10"/>
+            <rect class="svg-box" x="20" y="50" width="140" height="50" rx="8"/>
+            <text class="svg-text" x="90" y="72" text-anchor="middle">React：useAgent</text>
+            <text class="svg-text-muted" x="90" y="90" text-anchor="middle">user-123 分頁 A</text>
+            <rect class="svg-box" x="20" y="120" width="140" height="50" rx="8"/>
+            <text class="svg-text" x="90" y="142" text-anchor="middle">手機 App</text>
+            <text class="svg-text-muted" x="90" y="160" text-anchor="middle">user-123</text>
+            <rect class="svg-box" x="20" y="200" width="140" height="50" rx="8"/>
+            <text class="svg-text" x="90" y="222" text-anchor="middle">React：useAgent</text>
+            <text class="svg-text-muted" x="90" y="240" text-anchor="middle">user-456</text>
+
+            <rect class="svg-soft" x="200" y="95" width="120" height="80" rx="8"/>
+            <text class="svg-text" x="260" y="125" text-anchor="middle">Worker</text>
+            <text class="svg-text-muted" x="260" y="145" text-anchor="middle">routeAgent</text>
+            <text class="svg-text-muted" x="260" y="161" text-anchor="middle">Request()</text>
+
+            <rect class="svg-primary" x="370" y="30" width="220" height="140" rx="10"/>
+            <text class="svg-text-on-primary" x="480" y="55" text-anchor="middle">Agent 實體 "user-123"</text>
+            <text class="svg-text-on-primary" x="480" y="82" text-anchor="middle">state（自動同步前端）</text>
+            <text class="svg-text-on-primary" x="480" y="105" text-anchor="middle">this.sql（SQLite）</text>
+            <text class="svg-text-on-primary" x="480" y="128" text-anchor="middle">schedule()（Alarm）</text>
+            <text class="svg-text-on-primary" x="480" y="151" text-anchor="middle">@callable 方法</text>
+            <rect class="svg-primary" x="370" y="190" width="220" height="60" rx="10"/>
+            <text class="svg-text-on-primary" x="480" y="225" text-anchor="middle">Agent 實體 "user-456"</text>
+
+            <rect class="svg-soft-accent" x="630" y="40" width="115" height="40" rx="8"/>
+            <text class="svg-text" x="687" y="65" text-anchor="middle">Workers AI</text>
+            <rect class="svg-soft-accent" x="630" y="95" width="115" height="40" rx="8"/>
+            <text class="svg-text" x="687" y="120" text-anchor="middle">Vectorize/D1</text>
+            <rect class="svg-soft-accent" x="630" y="150" width="115" height="40" rx="8"/>
+            <text class="svg-text" x="687" y="175" text-anchor="middle">MCP / 外部 API</text>
+
+            <line class="svg-line-primary" x1="160" y1="75" x2="198" y2="115" marker-end="url(#ch11-arrow4)" marker-start="url(#ch11-arrow4)"/>
+            <line class="svg-line-primary" x1="160" y1="145" x2="198" y2="140" marker-end="url(#ch11-arrow4)" marker-start="url(#ch11-arrow4)"/>
+            <line class="svg-line-primary" x1="160" y1="225" x2="198" y2="165" marker-end="url(#ch11-arrow4)" marker-start="url(#ch11-arrow4)"/>
+            <line class="svg-line-primary" x1="320" y1="125" x2="366" y2="100" marker-end="url(#ch11-arrow4)"/>
+            <line class="svg-line-primary" x1="320" y1="155" x2="366" y2="215" marker-end="url(#ch11-arrow4)"/>
+            <line class="svg-line-accent" x1="590" y1="70" x2="626" y2="60" marker-end="url(#ch11-arrow4)"/>
+            <line class="svg-line-accent" x1="590" y1="110" x2="626" y2="115" marker-end="url(#ch11-arrow4)"/>
+            <line class="svg-line-accent" x1="590" y1="150" x2="626" y2="168" marker-end="url(#ch11-arrow4)"/>
+            <text class="svg-text-muted" x="20" y="280">WebSocket 雙向；同一個名稱永遠對到同一個實體（同一份記憶）</text>
+          </svg>
+          <figcaption>圖 11-4　Agents SDK：每個使用者（或每個對話）一個 Agent 實體</figcaption>
+        </figure>
+
+        <h3>Agent 類別的組成</h3>
+        <div class="table-wrap"><table>
+          <caption>表 11-9　Agent 常用成員</caption>
+          <thead><tr><th>分類</th><th>成員</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td rowspan="3">生命週期</td><td><code>onStart()</code></td><td>實體啟動或從休眠喚醒時</td></tr>
+            <tr><td><code>onRequest(request)</code></td><td>收到 HTTP 請求</td></tr>
+            <tr><td><code>onConnect</code> / <code>onMessage</code> / <code>onClose</code> / <code>onError</code></td><td>WebSocket 事件（底層用第 10 章的 Hibernation API）</td></tr>
+            <tr><td rowspan="3">狀態</td><td><code>initialState</code></td><td>第一次啟動時的狀態</td></tr>
+            <tr><td><code>this.state</code> / <code>setState()</code></td><td>讀/寫狀態；會持久化並<strong>自動推送給所有連線中的前端</strong></td></tr>
+            <tr><td><code>onStateChanged(state, source)</code></td><td>狀態改變時（不論是伺服器或前端改的）</td></tr>
+            <tr><td>資料</td><td><code>this.sql`…`</code></td><td>內建 SQLite，用 Tagged Template 寫 SQL（自動參數化）</td></tr>
+            <tr><td rowspan="2">排程</td><td><code>schedule(when, "方法名", payload)</code></td><td><code>when</code> 可為秒數、<code>Date</code> 或 Cron 字串</td></tr>
+            <tr><td><code>scheduleEvery</code> / <code>listSchedules</code> / <code>cancelSchedule</code></td><td>固定間隔、列出、取消</td></tr>
+            <tr><td>RPC</td><td><code>@callable()</code></td><td>標記後前端可以直接呼叫這個方法</td></tr>
+            <tr><td>其他</td><td><code>queue()</code>、<code>runWorkflow()</code>、<code>addMcpServer()</code>、<code>onEmail()</code></td><td>內建工作佇列、啟動第 10 章的 Workflow、連 MCP Server、處理信件</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>範例一：個人提醒 Agent（狀態 + SQL + 排程 + callable）</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm i agents</code></pre></div>
+        <div class="code"><div class="code-title">src/reminder-agent.ts</div><pre><code><span class="k">import</span> { Agent, callable } <span class="k">from</span> <span class="s">"agents"</span>;
+
+<span class="k">type</span> <span class="t">State</span> = { pending: <span class="t">number</span>; lastFired?: <span class="t">string</span> };
+
+<span class="k">export class</span> <span class="t">ReminderAgent</span> <span class="k">extends</span> <span class="t">Agent</span>&lt;<span class="t">Env</span>, <span class="t">State</span>&gt; {
+  initialState: <span class="t">State</span> = { pending: 0 };
+
+  <span class="k">async</span> <span class="f">onStart</span>() {
+    <span class="k">this</span>.sql<span class="s">`CREATE TABLE IF NOT EXISTS reminders (
+      id TEXT PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL)`</span>;
+  }
+
+  <span class="c">// 前端可呼叫：agent.stub.add("繳電費", "2026-11-05T01:00:00Z")</span>
+  @<span class="f">callable</span>()
+  <span class="k">async</span> <span class="f">add</span>(text: <span class="t">string</span>, dueIso: <span class="t">string</span>) {
+    <span class="k">const</span> due = <span class="k">new</span> <span class="t">Date</span>(dueIso);
+    <span class="k">if</span> (!text || isNaN(due.<span class="f">getTime</span>())) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">"參數錯誤"</span>);  <span class="c">// 一定要驗證</span>
+    <span class="k">const</span> s = <span class="k">await this</span>.<span class="f">schedule</span>(due, <span class="s">"fire"</span>, { text });
+    <span class="k">this</span>.sql<span class="s">`INSERT INTO reminders VALUES (${s.id}, ${text}, ${dueIso})`</span>;
+    <span class="k">this</span>.<span class="f">setState</span>({ ...<span class="k">this</span>.state, pending: <span class="k">this</span>.state.pending + 1 });
+    <span class="k">return</span> s.id;
+  }
+
+  @<span class="f">callable</span>()
+  <span class="f">list</span>() {
+    <span class="k">return this</span>.sql&lt;{ id: <span class="t">string</span>; text: <span class="t">string</span>; due: <span class="t">string</span> }&gt;<span class="s">`SELECT * FROM reminders ORDER BY due`</span>;
+  }
+
+  <span class="c">// 排程時間到，SDK 會呼叫這個方法（沒加 @callable，前端叫不到）</span>
+  <span class="k">async</span> <span class="f">fire</span>(payload: { text: <span class="t">string</span> }) {
+    <span class="k">this</span>.<span class="f">broadcast</span>(JSON.<span class="f">stringify</span>({ type: <span class="s">"reminder"</span>, text: payload.text }));  <span class="c">// 推給所有連線</span>
+    <span class="k">this</span>.sql<span class="s">`DELETE FROM reminders WHERE text = ${payload.text}`</span>;
+    <span class="k">this</span>.<span class="f">setState</span>({ pending: Math.<span class="f">max</span>(0, <span class="k">this</span>.state.pending - 1), lastFired: <span class="k">new</span> <span class="t">Date</span>().<span class="f">toISOString</span>() });
+  }
+}</code></pre></div>
+        <p><code>@callable()</code> 是 JavaScript 標準裝飾器：<code>tsconfig.json</code> 請繼承 <code>"agents/tsconfig"</code>（或自設 <code>"target": "ES2021"</code>），而且<strong>不要</strong>開 <code>"experimentalDecorators": true</code>，否則執行時會悄悄失效。前端若用 Vite 建置，要加上 <code>agents/vite</code> 外掛。</p>
+
+        <h3>設定與路由</h3>
+        <p>Agent 就是 Durable Object，所以設定方式和第 10 章一樣。<code>hello-worker</code> 已經用掉 migration <code>v1</code>、<code>v2</code>，這次是 <code>v3</code>：</p>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code><span class="s">"durable_objects"</span>: {
+  <span class="s">"bindings"</span>: [
+    { <span class="s">"name"</span>: <span class="s">"QUOTA"</span>, <span class="s">"class_name"</span>: <span class="s">"QuotaCounter"</span> },
+    { <span class="s">"name"</span>: <span class="s">"CHAT"</span>, <span class="s">"class_name"</span>: <span class="s">"ChatRoom"</span> },
+    <span class="hl">{ "name": "ReminderAgent", "class_name": "ReminderAgent" },</span>
+    <span class="hl">{ "name": "SupportAgent", "class_name": "SupportAgent" }</span>
+  ]
+},
+<span class="s">"migrations"</span>: [
+  { <span class="s">"tag"</span>: <span class="s">"v1"</span>, <span class="s">"new_sqlite_classes"</span>: [<span class="s">"QuotaCounter"</span>] },
+  { <span class="s">"tag"</span>: <span class="s">"v2"</span>, <span class="s">"new_sqlite_classes"</span>: [<span class="s">"ChatRoom"</span>] },
+  <span class="hl">{ "tag": "v3", "new_sqlite_classes": ["ReminderAgent", "SupportAgent"] }</span>
+]</code></pre></div>
+        <p><code>routeAgentRequest()</code> 會處理 <code>/agents/:agent/:name</code> 形式的網址（類別名稱會轉成 kebab-case，例如 <code>/agents/reminder-agent/user-123</code>），包含 WebSocket 升級。把它掛在 Hono 上，並且<strong>在前面驗證身分</strong>，確保使用者只能連到自己的實體：</p>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">import</span> { routeAgentRequest } <span class="k">from</span> <span class="s">"agents"</span>;
+<span class="k">export</span> { ReminderAgent } <span class="k">from</span> <span class="s">"./reminder-agent"</span>;
+<span class="k">export</span> { SupportAgent } <span class="k">from</span> <span class="s">"./support-agent"</span>;
+
+app.<span class="f">all</span>(<span class="s">"/agents/:agent/:name"</span>, requireAuth, <span class="k">async</span> (c) =&gt; {
+  <span class="c">// 實體名稱必須等於登入者 ID，否則可以偷看別人的 Agent</span>
+  <span class="k">if</span> (c.req.<span class="f">param</span>(<span class="s">"name"</span>) !== c.<span class="f">get</span>(<span class="s">"userId"</span>)) <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"forbidden"</span>, 403);
+  <span class="k">return</span> (<span class="k">await</span> <span class="f">routeAgentRequest</span>(c.req.raw, c.env)) ?? c.<span class="f">notFound</span>();
+});</code></pre></div>
+        <div class="callout note"><span class="box-title">說明</span>
+          <p>WebSocket 無法自訂標頭，<code>requireAuth</code> 若是讀 <code>Authorization</code> 標頭，連 WebSocket 時要改從 Cookie 或查詢字串的短效 Token 取得身分。另外第 8 章設定了 <code>run_worker_first: ["/api/*"]</code>，記得把 <code>"/agents/*"</code> 也加進去，否則請求會先被 Static Assets 攔走。</p>
+        </div>
+
+        <h3>前端：useAgent</h3>
+        <div class="code"><div class="code-title">web/src/Reminders.tsx</div><pre><code><span class="k">import</span> { useAgent } <span class="k">from</span> <span class="s">"agents/react"</span>;
+<span class="k">import</span> { useState } <span class="k">from</span> <span class="s">"react"</span>;
+<span class="k">import type</span> { ReminderAgent } <span class="k">from</span> <span class="s">"../../src/reminder-agent"</span>;
+
+<span class="k">export function</span> <span class="f">Reminders</span>({ userId }: { userId: <span class="t">string</span> }) {
+  <span class="k">const</span> [pending, setPending] = <span class="f">useState</span>(0);
+  <span class="k">const</span> agent = <span class="f">useAgent</span>&lt;<span class="t">ReminderAgent</span>, { pending: <span class="t">number</span> }&gt;({
+    agent: <span class="s">"reminder-agent"</span>,
+    name: userId,
+    onStateUpdate: (s) =&gt; <span class="f">setPending</span>(s.pending),             <span class="c">// 伺服器 setState 時自動觸發</span>
+    onMessage: (e) =&gt; console.<span class="f">log</span>(<span class="s">"提醒："</span>, e.data),         <span class="c">// broadcast 的訊息</span>
+  });
+
+  <span class="k">return</span> (
+    &lt;button onClick={() =&gt; agent.stub.<span class="f">add</span>(<span class="s">"繳電費"</span>, <span class="k">new</span> <span class="t">Date</span>(Date.<span class="f">now</span>() + 60_000).<span class="f">toISOString</span>())}&gt;
+      一分鐘後提醒我（待辦 {pending}）
+    &lt;/button&gt;
+  );
+}</code></pre></div>
+        <p><code>agent.stub.add(...)</code> 是有型別的遠端呼叫，參數和回傳值型別都會檢查；不想帶型別時也可以用 <code>agent.call("add", [...])</code>。</p>
+
+        <h3>範例二：客服聊天 Agent（AIChatAgent + 工具 + RAG）</h3>
+        <p>聊天機器人要處理訊息歷史保存、串流、斷線後續傳……這些 <code>@cloudflare/ai-chat</code> 的 <code>AIChatAgent</code> 都幫你做好了，訊息存在實體的 SQLite 裡。它搭配 Vercel 的 <code>ai</code> 套件（AI SDK）使用，你只要實作 <code>onChatMessage()</code>：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm i @cloudflare/ai-chat agents ai @ai-sdk/react @ai-sdk/provider zod</code></pre></div>
+        <div class="code"><div class="code-title">src/support-agent.ts</div><pre><code><span class="k">import</span> { AIChatAgent } <span class="k">from</span> <span class="s">"@cloudflare/ai-chat"</span>;
+<span class="k">import</span> { createAI } <span class="k">from</span> <span class="s">"agents/models/ai-sdk"</span>;
+<span class="k">import</span> { streamText, convertToModelMessages, tool, stepCountIs } <span class="k">from</span> <span class="s">"ai"</span>;
+<span class="k">import</span> { z } <span class="k">from</span> <span class="s">"zod"</span>;
+<span class="k">import</span> { search } <span class="k">from</span> <span class="s">"./rag"</span>;
+
+<span class="k">export class</span> <span class="t">SupportAgent</span> <span class="k">extends</span> <span class="t">AIChatAgent</span>&lt;<span class="t">Env</span>&gt; {
+  <span class="k">async</span> <span class="f">onChatMessage</span>() {
+    <span class="k">const</span> ai = <span class="f">createAI</span>({ binding: <span class="k">this</span>.env.AI });   <span class="c">// 用 Workers AI 當模型來源</span>
+
+    <span class="k">const</span> result = <span class="f">streamText</span>({
+      model: <span class="f">ai</span>(<span class="s">"@cf/meta/llama-3.3-70b-instruct-fp8-fast"</span>),   <span class="c">// 工具呼叫建議用較大的模型</span>
+      system: <span class="s">"你是 hello-worker 的客服。需要產品資訊時先呼叫 searchDocs，只根據結果回答，用繁體中文。"</span>,
+      messages: <span class="k">await</span> <span class="f">convertToModelMessages</span>(<span class="k">this</span>.messages),   <span class="c">// SDK 保存的完整歷史</span>
+      tools: {
+        searchDocs: <span class="f">tool</span>({
+          description: <span class="s">"搜尋產品 FAQ 與手冊"</span>,
+          inputSchema: z.<span class="f">object</span>({ query: z.<span class="f">string</span>() }),
+          execute: <span class="k">async</span> ({ query }) =&gt; <span class="f">search</span>(<span class="k">this</span>.env, query),   <span class="c">// 11.3 節的函式</span>
+        }),
+      },
+      stopWhen: <span class="f">stepCountIs</span>(5),   <span class="c">// 最多 5 輪「呼叫工具 → 再想」，避免無限循環燒錢</span>
+    });
+
+    <span class="k">return</span> result.<span class="f">toUIMessageStreamResponse</span>();
+  }
+}</code></pre></div>
+        <div class="code"><div class="code-title">web/src/SupportChat.tsx</div><pre><code><span class="k">import</span> { useAgent } <span class="k">from</span> <span class="s">"agents/react"</span>;
+<span class="k">import</span> { useAgentChat } <span class="k">from</span> <span class="s">"@cloudflare/ai-chat/react"</span>;
+
+<span class="k">export function</span> <span class="f">SupportChat</span>({ userId }: { userId: <span class="t">string</span> }) {
+  <span class="k">const</span> agent = <span class="f">useAgent</span>({ agent: <span class="s">"support-agent"</span>, name: userId });
+  <span class="k">const</span> { messages, sendMessage, status } = <span class="f">useAgentChat</span>({ agent });
+
+  <span class="k">return</span> (
+    &lt;div&gt;
+      {messages.<span class="f">map</span>((m) =&gt; (
+        &lt;p key={m.id}&gt;
+          &lt;b&gt;{m.role}：&lt;/b&gt;
+          {m.parts.<span class="f">map</span>((p, i) =&gt; (p.type === <span class="s">"text"</span> ? &lt;span key={i}&gt;{p.text}&lt;/span&gt; : <span class="k">null</span>))}
+        &lt;/p&gt;
+      ))}
+      &lt;form onSubmit={(e) =&gt; {
+        e.<span class="f">preventDefault</span>();
+        <span class="k">const</span> input = e.currentTarget.elements.<span class="f">namedItem</span>(<span class="s">"q"</span>) <span class="k">as</span> <span class="t">HTMLInputElement</span>;
+        <span class="f">sendMessage</span>({ text: input.value });
+        input.value = <span class="s">""</span>;
+      }}&gt;
+        &lt;input name=<span class="s">"q"</span> /&gt;
+        &lt;button disabled={status !== <span class="s">"ready"</span>}&gt;送出&lt;/button&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}</code></pre></div>
+        <p>使用者關掉分頁再回來，<code>messages</code> 還在（存在該使用者的 Agent 實體裡）；串流中斷線，重新連上會從中斷處接續。想換成 OpenAI 或 Anthropic 模型，只要把 <code>model</code> 換成對應的 AI SDK provider（也可以讓它走 11.2 節的 AI Gateway）。</p>
+
+        <h3>什麼時候用哪一個？</h3>
+        <div class="table-wrap"><table>
+          <caption>表 11-10　AI 功能的實作選擇</caption>
+          <thead><tr><th>需求</th><th>建議</th></tr></thead>
+          <tbody>
+            <tr><td>一次性的摘要、分類、翻譯</td><td>Worker + <code>env.AI.run()</code>（11.1）</td></tr>
+            <tr><td>多家供應商、要控成本與觀測</td><td>再加上 AI Gateway（11.2）</td></tr>
+            <tr><td>根據自家文件回答</td><td>Vectorize + RAG（11.3），或代管的 AI Search</td></tr>
+            <tr><td>要記憶、即時連線、排程</td><td>Agents SDK 的 <code>Agent</code></td></tr>
+            <tr><td>聊天介面</td><td><code>AIChatAgent</code> + <code>useAgentChat</code></td></tr>
+            <tr><td>多步驟、要保證完成（可能跑好幾天）</td><td>Agent 內呼叫 <code>runWorkflow()</code> 啟動第 10 章的 Workflows</td></tr>
+            <tr><td>把你的服務提供給 Claude 等 AI 使用</td><td><code>McpAgent</code> 建立 MCP Server</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong><code>@callable</code> 方法人人可呼叫</strong>：只要連得上實體就能呼叫，所以實體名稱要和登入者綁定，參數也要驗證。</li>
+            <li><strong>Agent 也是 Durable Object</strong>：第 10 章的限制都適用（單一實體單執行緒、每實體約 1,000 rps），不要把所有使用者塞進同一個實體。</li>
+            <li><strong>排程是「至少一次」</strong>：底層是 Alarm，被排程的方法要能重複執行（冪等）。</li>
+            <li><strong>工具呼叫要設上限</strong>：沒有 <code>stopWhen</code> 時，模型可能一直呼叫工具，Token 費用失控。小模型對工具呼叫的支援也較差。</li>
+            <li><strong>套件更新很快</strong>：Agents SDK 仍在快速演進，升級前看 changelog；本章程式以 2026 年 11 月的 API 為準。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li><strong>Workers AI</strong>：加 <code>"ai": { "binding": "AI" }</code>，用 <code>env.AI.run("@cf/…", input)</code> 呼叫模型；每日 10,000 Neurons 免費，之後每 1,000 Neurons $0.011；本機開發也計費；<code>stream: true</code> 回傳 SSE。</li>
+          <li><strong>AI Gateway</strong>：換 Base URL 或在 <code>run()</code> 加 <code>gateway</code> 選項，就得到記錄、成本分析、快取、限流、重試/備援、Guardrails、DLP；核心免費；記得開 Authenticated Gateway。</li>
+          <li><strong>Vectorize</strong>：存 Embedding 向量並做 Top-K 相似搜尋；維度與量度建立後不能改；寫入是非同步；metadata index 要先建。RAG = 切塊 → Embedding → 存 → 查詢時取回相關段落 → 交給 LLM。</li>
+          <li><strong>Agents SDK</strong>：每個 Agent 實體是一個 Durable Object，內建狀態同步、SQLite、排程、<code>@callable</code> RPC；<code>AIChatAgent</code> 處理聊天歷史與串流；用 <code>routeAgentRequest</code> 路由並在前面做身分驗證。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>為 <code>hello-worker</code> 加上 <code>GET /api/ai/summary/:id</code>，接上 AI Gateway <code>hello-gw</code> 並開啟快取。連續呼叫兩次，到 Dashboard 的 Gateway Logs 確認第二次是 Cache HIT。</li>
+          <li>把 <code>/api/ai/chat</code> 改成串流版本，寫一個簡單網頁用 <code>fetch</code> + <code>ReadableStream</code> 讀取並逐字顯示。</li>
+          <li>建立 <code>hello-docs</code> 索引，寫入 5 篇 FAQ（分成 <code>billing</code>、<code>account</code> 兩個 category），用不包含原文關鍵字的問法測試能否找到正確段落；再加上 <code>category</code> 過濾比較結果。</li>
+          <li>（進階）讓第 10 章的 <code>ContactFollowup</code> Workflow 在收到新留言時，呼叫 <code>search()</code> 找相關 FAQ，自動產生「建議回覆」草稿存回 D1。</li>
+          <li>（進階）完成 <code>SupportAgent</code>，再增加一個工具 <code>createTicket</code>：把問題寫進 D1 <code>messages</code> 表。觀察模型何時選擇查文件、何時選擇開單。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

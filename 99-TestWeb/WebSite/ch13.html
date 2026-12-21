@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 13 章　可觀測性、自動化與 IaC｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch13">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第四部　Zero Trust 與維運</p>
+        <h1>第 13 章　可觀測性、自動化與 IaC</h1>
+        <p class="chapter-lead">東西上線之後才是開始。本章教你看見系統在做什麼（Logs、Traces、Analytics），把日誌送到自己的倉庫（Logpush），用權限剛好的 Token 自動化，最後用 Terraform 把整個 Cloudflare 設定寫成程式碼。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>分辨 Logs、Metrics、Traces 三種訊號，並知道 Cloudflare 各用哪個工具提供。</li>
+        <li>為 hello-worker 開啟 Workers Logs 與 Traces，寫出可查詢的結構化日誌，並了解 2026-12-01 起的新計價。</li>
+        <li>用 GraphQL Analytics API 撈數據，用 Notifications 設定告警。</li>
+        <li>建立 Logpush 工作，把 HTTP 請求與 Worker 日誌送進 R2。</li>
+        <li>依「一個用途一把 Token、權限剛好」的原則設計 API Token，並用 TypeScript 呼叫 Cloudflare API。</li>
+        <li>用 Terraform 管理 DNS、規則、Tunnel 與 Access，並把 State 存在 R2。</li>
+      </ul></div>
+
+      <!-- ===================== 13.1 ===================== -->
+      <section id="s13-1">
+        <h2>13.1　Analytics 與 Workers Observability（Logs、Traces）</h2>
+
+        <h3>可觀測性是什麼</h3>
+        <p>系統出問題時，使用者只會說「網站好慢」或「按了沒反應」。<span class="term" title="Observability：能從系統對外輸出的訊號，推回系統內部發生了什麼事">可觀測性（Observability）</span>是讓你能回答「到底哪裡慢、為什麼錯」的能力。它靠三種訊號：</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：汽車儀表板、行車紀錄器、導航軌跡</span>
+          <p><strong>Metrics</strong> 像儀表板：時速、油量、水溫，一眼看出「整體正不正常」。<strong>Logs</strong> 像行車紀錄器：出事後回放某一刻的細節。<strong>Traces</strong> 像導航軌跡：一趟車程在哪個路口塞了多久。三者缺一，排查就會卡住。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>指標<span class="en">Metrics</span></dt><dd>彙總後的數字，例如每分鐘請求數、錯誤率、CPU time 中位數。便宜、適合畫圖與告警，但看不到單一請求的細節。</dd>
+          <dt>日誌<span class="en">Logs</span></dt><dd>一筆一筆的事件紀錄，例如「某請求回 500，錯誤訊息是 X」。細節最多，量也最大。</dd>
+          <dt>追蹤<span class="en">Traces</span></dt><dd>把一個請求經過的每一段工作（呼叫 D1、fetch 外部 API…）串成一棵樹，每段叫一個 <strong>Span</strong>，有開始時間與耗時。</dd>
+          <dt>取樣<span class="en">Sampling</span></dt><dd>只記錄一部分請求，例如 10%。<strong>Head sampling</strong> 是在請求一開始就決定要不要記。用來省錢、降量。</dd>
+          <dt>OpenTelemetry<span class="en">OTel / OTLP</span></dt><dd>業界通用的遙測資料標準。OTLP 是它的傳輸協定；支援 OTLP 的平台（Grafana、Honeycomb、Datadog…）都能收 Cloudflare 的資料。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="Cloudflare 可觀測性工具地圖">
+            <rect class="svg-bg" x="0" y="0" width="760" height="300" rx="12"/>
+            <text class="svg-title" x="380" y="30" text-anchor="middle">三種訊號 × Cloudflare 工具</text>
+            <rect class="svg-primary" x="30" y="55" width="220" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="140" y="82" text-anchor="middle">Metrics（儀表板）</text>
+            <rect class="svg-primary" x="270" y="55" width="220" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="380" y="82" text-anchor="middle">Logs（行車紀錄器）</text>
+            <rect class="svg-primary" x="510" y="55" width="220" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="620" y="82" text-anchor="middle">Traces（導航軌跡）</text>
+
+            <rect class="svg-box" x="30" y="115" width="220" height="150" rx="8"/>
+            <text class="svg-text" x="45" y="142">Dashboard Analytics</text>
+            <text class="svg-text" x="45" y="168">Workers Metrics</text>
+            <text class="svg-text" x="45" y="194">GraphQL Analytics API</text>
+            <text class="svg-text" x="45" y="220">Notifications（告警）</text>
+            <text class="svg-text-muted" x="45" y="248">彙總、便宜、看趨勢</text>
+
+            <rect class="svg-box" x="270" y="115" width="220" height="150" rx="8"/>
+            <text class="svg-text" x="285" y="142">Workers Logs</text>
+            <text class="svg-text" x="285" y="168">wrangler tail（即時）</text>
+            <text class="svg-text" x="285" y="194">Logpush（匯出）</text>
+            <text class="svg-text" x="285" y="220">Security Events</text>
+            <text class="svg-text-muted" x="285" y="248">逐筆、細節、量大</text>
+
+            <rect class="svg-box" x="510" y="115" width="220" height="150" rx="8"/>
+            <text class="svg-text" x="525" y="142">Workers Traces</text>
+            <text class="svg-text" x="525" y="168">自動追蹤 Binding / fetch</text>
+            <text class="svg-text" x="525" y="194">OTLP 匯出</text>
+            <text class="svg-text" x="525" y="220">（Grafana、Honeycomb…）</text>
+            <text class="svg-text-muted" x="525" y="248">找出慢在哪一段</text>
+          </svg>
+          <figcaption>圖 13-1　三種訊號與 Cloudflare 對應的工具</figcaption>
+        </figure>
+
+        <h3>Dashboard Analytics：先看大盤</h3>
+        <p>不用寫任何程式，Dashboard 就已經有兩類圖表：</p>
+        <ul>
+          <li><strong>網域（Zone）層級</strong>：選網域 → <strong>Analytics &amp; Logs</strong>。看請求數、頻寬、快取命中率（第 3 章）、狀態碼分布、國家來源。安全相關則看 <strong>Security → Analytics / Events</strong>（第 5 章）。</li>
+          <li><strong>Worker 層級</strong>：<strong>Workers &amp; Pages</strong> → 選 Worker → <strong>Metrics</strong>。看請求數、錯誤數、CPU time 與 wall time 分位數、子請求數。這些指標免費、預設就有。</li>
+        </ul>
+        <p>Metrics 回答「有沒有問題」；要回答「為什麼」，就要開 Logs。</p>
+
+        <h3>Workers Logs：開啟與設定</h3>
+        <p>第 7 章我們已在 <code>wrangler.jsonc</code> 寫過 <code>observability.enabled</code>。開啟後，Worker 每次執行會自動留下一筆 <strong>Invocation log</strong>（請求方法、URL、狀態碼、CPU time、結果），加上你在程式裡 <code>console.log()</code> 的內容，都存在 Cloudflare，可在 Dashboard 查詢。</p>
+
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"hello-worker"</span>,
+  <span class="s">"observability"</span>: {
+    <span class="s">"enabled"</span>: <span class="k">true</span>,
+<span class="hl">    <span class="s">"head_sampling_rate"</span>: <span class="k">1</span>,        <span class="c">// 0～1，預設 1（全記）；0.1 = 每 10 個請求記 1 個</span></span>
+    <span class="s">"logs"</span>: {
+      <span class="s">"invocation_logs"</span>: <span class="k">true</span>      <span class="c">// false = 只留 console.log，不留自動的請求紀錄</span>
+    },
+    <span class="s">"traces"</span>: {
+      <span class="s">"enabled"</span>: <span class="k">true</span>,             <span class="c">// Traces 要另外開（目前 beta）</span>
+      <span class="s">"head_sampling_rate"</span>: <span class="k">0.05</span>   <span class="c">// 追蹤 5% 的請求就很夠用</span>
+    }
+  },
+  <span class="s">"env"</span>: {
+    <span class="s">"staging"</span>: {
+      <span class="c">// 環境不繼承頂層設定（第 7 章）；staging 全記方便除錯</span>
+      <span class="s">"observability"</span>: { <span class="s">"enabled"</span>: <span class="k">true</span>, <span class="s">"head_sampling_rate"</span>: <span class="k">1</span> }
+    }
+  }
+}</code></pre></div>
+
+        <h3>結構化日誌：讓 Log 可以被查詢</h3>
+        <p>日誌寫成一句話（<code>"user 42 created message 7"</code>）只能全文搜尋；寫成 <strong>JSON 物件</strong>，Workers Logs 會把每個欄位拆出來<strong>建立索引</strong>，之後就能下「<code>event = contact.created</code> 且 <code>ms &gt; 500</code>」這種條件。這叫<span class="term" title="Structured logging：用固定欄位的 JSON 記錄事件，而不是自由文字">結構化日誌</span>。</p>
+
+        <div class="code"><div class="code-title">src/middleware/logger.ts</div><pre><code><span class="k">import</span> { createMiddleware } <span class="k">from</span> <span class="s">"hono/factory"</span>;
+
+<span class="c">// 每個請求結束時記一筆結構化日誌</span>
+<span class="k">export const</span> requestLogger = <span class="f">createMiddleware</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;(<span class="k">async</span> (c, next) =&gt; {
+  <span class="k">const</span> t0 = Date.<span class="f">now</span>();
+  <span class="k">await</span> <span class="f">next</span>();
+  console.<span class="f">log</span>({
+    event: <span class="s">"http.request"</span>,
+    method: c.req.method,
+    path: c.req.<span class="f">routePath</span> ?? c.req.path, <span class="c">// 用路由樣式（/api/files/:key）而不是實際值，方便分組</span>
+    status: c.res.status,
+    ms: Date.<span class="f">now</span>() - t0,
+    colo: (c.req.raw.cf <span class="k">as</span> <span class="t">any</span>)?.colo,
+  });
+});
+
+<span class="c">// 業務事件：用「名詞.動詞」命名，欄位固定</span>
+<span class="k">export function</span> <span class="f">logEvent</span>(event: <span class="t">string</span>, data: <span class="t">Record</span>&lt;<span class="t">string</span>, <span class="t">unknown</span>&gt;) {
+  console.<span class="f">log</span>({ event, ...data });
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">src/routes/contact.ts（節錄）</div><pre><code><span class="k">import</span> { logEvent } <span class="k">from</span> <span class="s">"../middleware/logger"</span>;
+<span class="c">// ...寫入 D1 成功後</span>
+<span class="f">logEvent</span>(<span class="s">"contact.created"</span>, { id: result.meta.last_row_id, hasAttachment: !!attachmentKey });
+
+<span class="c">// 錯誤用 console.error，等級（level）會被記成 error，方便篩選</span>
+<span class="k">try</span> { <span class="c">/* ... */</span> } <span class="k">catch</span> (err) {
+  console.<span class="f">error</span>({ event: <span class="s">"contact.failed"</span>, message: (err <span class="k">as</span> <span class="t">Error</span>).message });
+  <span class="k">throw</span> err;
+}</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Date.now() 在 CPU 運算期間不會前進</span>
+          <p>為了防範 Spectre 類旁路攻擊，Workers 裡的時鐘只在 <strong>I/O 發生時</strong>（fetch、讀 D1…）才前進。所以 <code>Date.now() - t0</code> 量到的是「等待 I/O 的時間」，純 CPU 計算會顯示 0 ms。要看 CPU time，請看 Invocation log 裡的 <code>cpuTime</code> 欄位或 Metrics。</p>
+        </div>
+
+        <p>中介層掛在 Hono 的最外層即可：</p>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">import</span> { requestLogger } <span class="k">from</span> <span class="s">"./middleware/logger"</span>;
+app.<span class="f">use</span>(<span class="s">"*"</span>, requestLogger); <span class="c">// 放在 requireAuth、dailyQuota 之前，被擋下的請求也會被記錄</span></code></pre></div>
+
+        <h3>查詢日誌：Dashboard 與 wrangler tail</h3>
+        <ol class="steps">
+          <li>Dashboard → <strong>Workers &amp; Pages</strong> → <strong>hello-worker</strong> → <strong>Observability</strong>（或左側全域的 <strong>Observability</strong>，可跨 Worker 查）。</li>
+          <li><strong>Events</strong> 分頁列出每筆日誌；點一筆可看完整 JSON 與它所屬的那次請求（Invocation）。</li>
+          <li><strong>Query Builder</strong> 可以下條件與彙總，例如「<code>event = http.request</code>，依 <code>path</code> 分組，算 <code>ms</code> 的 P95」，結果可存成查詢、釘在儀表板上。</li>
+          <li>開了 Traces 的 Worker，會多一個 <strong>Traces</strong> 分頁，看到每個請求的瀑布圖（Waterfall）。</li>
+        </ol>
+        <p>本機或剛部署時，想要「即時看到正在發生的事」，用 <code>wrangler tail</code>（第 7 章）：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler tail hello-worker --format pretty
+<span class="p">$</span> npx wrangler tail hello-worker --status error          <span class="c"># 只看出錯的請求</span>
+<span class="p">$</span> npx wrangler tail hello-worker --search <span class="s">"contact.failed"</span></code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-1　三種看 Worker 日誌的方式</caption>
+          <thead><tr><th>方式</th><th>保存</th><th>適合</th><th>注意</th></tr></thead>
+          <tbody>
+            <tr><td><code>wrangler tail</code></td><td>不保存（即時串流）</td><td>部署後立刻驗證、追一個 bug</td><td>流量大時會自動取樣；關掉視窗就沒了</td></tr>
+            <tr><td>Workers Logs</td><td>Cloudflare 保存數天（見表 13-3）</td><td>日常查詢、事後排查、Query Builder 分析</td><td>需 <code>observability.enabled</code>；單筆最大 256 KB</td></tr>
+            <tr><td>Logpush / OTLP 匯出</td><td>存在你自己的地方，要放多久都可以</td><td>長期保存、稽核、跟其他系統的日誌放一起</td><td>見 13.2；Logpush 不會補送過去的資料</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Traces：找出慢在哪一段</h3>
+        <p>開啟 <code>observability.traces.enabled</code> 後，<strong>不用改程式</strong>，Cloudflare 會自動為以下動作產生 Span：</p>
+        <ul>
+          <li>Handler 本身（fetch、scheduled、queue）。</li>
+          <li>對外的 <code>fetch()</code>（含耗時與狀態碼）。</li>
+          <li>Binding 呼叫：KV、R2、D1、Durable Objects 等。</li>
+          <li>RPC 呼叫：Service Binding（第 8 章的 <code>AUTH.verify()</code>）、Durable Object 方法。</li>
+        </ul>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 250" role="img" aria-label="一個請求的 Trace 瀑布圖">
+            <rect class="svg-bg" x="0" y="0" width="760" height="250" rx="12"/>
+            <text class="svg-title" x="20" y="30">GET /api/ai/summary/:id　總計 1,240 ms</text>
+            <line class="svg-line svg-dash" x1="200" y1="45" x2="200" y2="235"/>
+            <line class="svg-line svg-dash" x1="720" y1="45" x2="720" y2="235"/>
+            <text class="svg-text-muted" x="200" y="240" text-anchor="middle">0 ms</text>
+            <text class="svg-text-muted" x="720" y="240" text-anchor="middle">1,240 ms</text>
+
+            <text class="svg-text" x="20" y="68">fetch handler</text>
+            <rect class="svg-primary" x="200" y="54" width="520" height="20" rx="4"/>
+
+            <text class="svg-text" x="36" y="98">AUTH.verify (RPC)</text>
+            <rect class="svg-soft" x="200" y="84" width="25" height="20" rx="4"/>
+            <text class="svg-text-muted" x="232" y="98">10 ms</text>
+
+            <text class="svg-text" x="36" y="128">QUOTA (DO)</text>
+            <rect class="svg-soft" x="226" y="114" width="20" height="20" rx="4"/>
+            <text class="svg-text-muted" x="252" y="128">8 ms</text>
+
+            <text class="svg-text" x="36" y="158">DB.prepare (D1)</text>
+            <rect class="svg-soft" x="247" y="144" width="40" height="20" rx="4"/>
+            <text class="svg-text-muted" x="294" y="158">35 ms</text>
+
+            <text class="svg-text" x="36" y="188">AI.run (Workers AI)</text>
+            <rect class="svg-accent" x="288" y="174" width="420" height="20" rx="4"/>
+            <text class="svg-text-on-accent" x="498" y="188" text-anchor="middle">1,150 ms ← 瓶頸在這</text>
+
+            <text class="svg-text" x="36" y="218">KV.put（快取摘要）</text>
+            <rect class="svg-soft" x="708" y="204" width="12" height="20" rx="4"/>
+          </svg>
+          <figcaption>圖 13-2　Trace 瀑布圖：一眼看出時間花在 AI 推論，而不是資料庫</figcaption>
+        </figure>
+
+        <p>從圖 13-2 可以直接決定優化方向：把摘要結果快取到 KV（第 11 章已做），或改用更小的模型，而不是去調 D1 索引。</p>
+
+        <h3>匯出到外部平台（OTLP）</h3>
+        <p>團隊已經在用 Grafana Cloud、Honeycomb、Datadog、Sentry、Axiom 等平台時，可以把 Workers 的 Logs 與 Traces 用 OTLP 送過去：</p>
+        <ol class="steps">
+          <li>Dashboard → <strong>Observability</strong> → <strong>Destinations</strong> → <strong>Add destination</strong>，選 Traces 或 Logs，填平台給的 OTLP 端點與驗證標頭（API Key 存在 Cloudflare，不進程式碼）。</li>
+          <li>在 <code>wrangler.jsonc</code> 指定要送去哪個 Destination（用名稱）。</li>
+        </ol>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code><span class="s">"observability"</span>: {
+  <span class="s">"enabled"</span>: <span class="k">true</span>,
+  <span class="s">"traces"</span>: {
+    <span class="s">"enabled"</span>: <span class="k">true</span>,
+    <span class="s">"destinations"</span>: [<span class="s">"grafana-traces"</span>],
+    <span class="s">"persist"</span>: <span class="k">false</span>          <span class="c">// 只匯出、不存在 Cloudflare（省儲存量）</span>
+  },
+  <span class="s">"logs"</span>: { <span class="s">"destinations"</span>: [<span class="s">"grafana-logs"</span>] }
+}</code></pre></div>
+
+        <h3>計價：2026-12-01 起改為 Cloudflare Observability 計價</h3>
+        <p>這是本書寫作期間的重要變動。過去 Workers Logs 依「事件筆數」計費；<strong>2026 年 12 月 1 日起</strong>改為依<strong>資料量</strong>（GB）計費，並且 Workers Logs、Workers Traces、AI Gateway 記錄（第 11 章）、Containers 記錄、R2 存取記錄等<strong>共用同一個帳號額度池</strong>。在此日期前收到的資料不會被追溯收費。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-2　Workers Logs 計價：舊制與新制（2026-12-01 起）</caption>
+          <thead><tr><th></th><th>舊制（至 2026-11-30）</th><th>新制 Cloudflare Observability</th></tr></thead>
+          <tbody>
+            <tr><td>計量單位</td><td>日誌事件筆數</td><td>寫入量（GB）＋儲存量（GB-month）</td></tr>
+            <tr><td>Workers Free</td><td>每日 200,000 筆</td><td>每日 0.5 GB 寫入；用完當天停止寫入，不能超額付費</td></tr>
+            <tr><td>Workers Paid 內含</td><td>每月 2,000 萬筆</td><td>每月 50 GB 寫入、10 GB-month 儲存</td></tr>
+            <tr><td>Paid 超額</td><td>每百萬筆 $0.60</td><td>寫入 $0.25/GB、儲存 $0.10/GB-month</td></tr>
+            <tr><td>額度範圍</td><td>Workers Logs 自己一份</td><td>Logs、Traces、AI Gateway 等共用</td></tr>
+          </tbody>
+        </table></div>
+        <p>官方試算：一個月寫入 75 GB、儲存 20 GB-month，超額為 (75−50)×0.25 + (20−10)×0.10 = <strong>$7.25</strong>。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-3　Workers Logs / Traces 常用限制</caption>
+          <thead><tr><th>項目</th><th>數值</th></tr></thead>
+          <tbody>
+            <tr><td>保存期間</td><td>Logs：Paid 7 天；Free 舊文件寫 3 天、新計價頁寫 7 天（以 Dashboard 為準）。Traces：7 天</td></tr>
+            <tr><td>單筆日誌大小</td><td>256 KB，超過會被截斷並標記 <code>$cloudflare.truncated</code></td></tr>
+            <tr><td>帳號每日上限</td><td>50 億筆；超過後當天其餘時間自動以 1% 取樣</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">省錢守則</span>
+          <p>① 生產環境的 Traces 取樣 1%～5% 就足以看出趨勢；② 不要 <code>console.log</code> 整個 Request 或大型物件；③ 高流量、低價值的路徑（如 <code>/healthz</code>）可以不記；④ 需要長期保存的才走 Logpush 到 R2，R2 儲存比 Observability 儲存便宜。</p>
+        </div>
+
+        <h3>GraphQL Analytics API：用程式撈數據</h3>
+        <p>Dashboard 上的圖表背後都是同一個 <span class="term" title="GraphQL：一種 API 查詢語言，用一個端點、由用戶端指定要哪些欄位">GraphQL</span> API：<code>POST https://api.cloudflare.com/client/v4/graphql</code>。你可以用它做週報、接自己的儀表板。Token 需要 <strong>Account → Account Analytics → Read</strong> 權限（網域資料則是 Zone → Analytics → Read）。</p>
+
+        <div class="code"><div class="code-title">scripts/weekly-report.ts</div><pre><code><span class="c">// 執行：npx tsx scripts/weekly-report.ts</span>
+<span class="k">const</span> query = <span class="s">`
+query ($account: string!, $start: Time!, $end: Time!) {
+  viewer {
+    accounts(filter: { accountTag: $account }) {
+      workersInvocationsAdaptive(
+        limit: 20
+        filter: { scriptName: "hello-worker", datetime_geq: $start, datetime_leq: $end }
+      ) {
+        sum { requests errors subrequests }
+        quantiles { cpuTimeP50 cpuTimeP99 }
+        dimensions { status }
+      }
+    }
+  }
+}`</span>;
+
+<span class="k">const</span> end = <span class="k">new</span> <span class="t">Date</span>();
+<span class="k">const</span> start = <span class="k">new</span> <span class="t">Date</span>(end.<span class="f">getTime</span>() - <span class="k">7</span> * <span class="k">86400_000</span>);
+
+<span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://api.cloudflare.com/client/v4/graphql"</span>, {
+  method: <span class="s">"POST"</span>,
+  headers: {
+    Authorization: <span class="s">`Bearer </span>${process.env.CF_ANALYTICS_TOKEN}<span class="s">`</span>,
+    <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span>,
+  },
+  body: JSON.<span class="f">stringify</span>({
+    query,
+    variables: { account: process.env.CLOUDFLARE_ACCOUNT_ID, start: start.<span class="f">toISOString</span>(), end: end.<span class="f">toISOString</span>() },
+  }),
+});
+<span class="k">const</span> json = <span class="k">await</span> res.<span class="f">json</span>() <span class="k">as</span> <span class="t">any</span>;
+<span class="k">if</span> (json.errors?.length) <span class="k">throw new</span> <span class="t">Error</span>(JSON.<span class="f">stringify</span>(json.errors));
+console.<span class="f">table</span>(json.data.viewer.accounts[<span class="k">0</span>].workersInvocationsAdaptive.<span class="f">map</span>((r: <span class="t">any</span>) =&gt; ({
+  status: r.dimensions.status, ...r.sum, ...r.quantiles,
+})));</code></pre></div>
+        <div class="callout note"><span class="box-title">補充</span>
+          <p>GraphQL Analytics 的數字是統計用途，<strong>不等於帳單</strong>（例如 DDoS 流量不計費但會出現在分析裡）。帳單請看 Dashboard 的 <strong>Billing → Billable Usage</strong>。另外，若你想記錄<strong>自訂的業務指標</strong>（例如每個租戶的 API 呼叫次數）並用 SQL 查詢，可以了解 <strong>Workers Analytics Engine</strong>（Binding 呼叫 <code>writeDataPoint()</code>），本書不展開。</p>
+        </div>
+
+        <h3>Notifications：出事要有人知道</h3>
+        <p>前面的工具都要「人去看」。<strong>Notifications</strong>（Dashboard → <strong>Notifications</strong>）則是條件成立時主動通知你，可送到 Email、Webhook（可接 Slack、Teams），較高方案可接 PagerDuty。以下是本書各章提過、建議設定的告警（實際可選項目依方案而異）：</p>
+        <div class="table-wrap"><table>
+          <caption>表 13-4　建議設定的 Notifications</caption>
+          <thead><tr><th>告警</th><th>為什麼要</th><th>相關章節</th></tr></thead>
+          <tbody>
+            <tr><td>Usage Based Billing（用量達門檻）</td><td>防止 Workers、R2、AI 等用量暴衝造成帳單驚喜</td><td>第 1、7、11 章</td></tr>
+            <tr><td>DDoS 攻擊警示（HTTP / L3/4）</td><td>知道自己正在被打，必要時開 Under Attack 模式</td><td>第 5 章</td></tr>
+            <tr><td>SSL/TLS 憑證相關（簽發失敗、即將到期）</td><td>Custom 或 Advanced 憑證過期會讓網站掛掉</td><td>第 4 章</td></tr>
+            <tr><td>Tunnel 健康狀態</td><td>cloudflared 斷線＝內部服務全斷</td><td>第 12 章</td></tr>
+            <tr><td>Access Service Token 即將到期</td><td>Token 到期後 CI / 機器對機器呼叫會突然 403</td><td>第 12 章</td></tr>
+            <tr><td>Logpush 工作失敗被停用</td><td>Logpush 不補送，停掉的那段日誌就永遠沒了</td><td>13.2</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">觀察 DO、Queue、Workflow、Agent</span>
+          <p>第 10、11 章的元件也都有自己的觀察入口：Durable Objects 與 Agents 本身就是 Worker 類別，Workers Logs / Traces 會記錄它們；Queues 在 Dashboard 的 Queue 頁面可看積壓量（Backlog）與重試次數，<strong>積壓持續上升＝Consumer 處理不完</strong>；Workflows 每個實例都有逐步的執行紀錄與錯誤，可用 <code>npx wrangler workflows instances describe contact-followup &lt;id&gt;</code> 查看。另外，若 Trace 顯示大部分時間花在「Worker ↔ 遠方資料庫」的往返，可考慮第 9 章提到的 <strong>Smart Placement</strong>（<code>"placement": { "mode": "smart" }</code>），讓 Worker 自動跑在靠近資料庫的機房。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：別把機密寫進日誌</span>
+          <p>日誌會被很多人看、被匯出到很多地方。<strong>不要記錄</strong>：Authorization 標頭、Cookie、Token、密碼、完整 Email、Turnstile token。記錄使用者時用內部 ID。這點在開了 Logpush 之後更重要，因為日誌會離開 Cloudflare。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 13.2 ===================== -->
+      <section id="s13-2">
+        <h2>13.2　Logpush 匯出日誌</h2>
+
+        <h3>Logpush 是什麼、解決什麼問題</h3>
+        <p>Workers Logs 只放幾天，而且只有 Worker 的日誌。但你可能需要：</p>
+        <ul>
+          <li><strong>每一筆經過 Cloudflare 的 HTTP 請求</strong>（不管有沒有 Worker），用來做稽核或分析流量。</li>
+          <li><strong>WAF / Firewall 事件</strong>、<strong>Access 登入紀錄</strong>、<strong>Gateway DNS 查詢</strong>（第 5、12 章）。</li>
+          <li>保存一年以上以符合法規，或放進公司既有的 <span class="term" title="SIEM：Security Information and Event Management，集中收集與分析資安日誌的系統，例如 Splunk">SIEM</span>。</li>
+        </ul>
+        <p><strong>Logpush</strong> 就是 Cloudflare 主動、持續地把這些日誌<strong>分批推送</strong>到你指定的目的地。目前所有方案都可以使用（Free 到 Business 每帳號最多 1,000 個工作）；其中 Worker 的 <code>workers_trace_events</code> 資料集需要 Workers Paid。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：郵局定期寄帳單</span>
+          <p>Workers Logs 像銀行網頁上的「近 7 天交易明細」，要自己上去看，過了就查不到。Logpush 像請銀行<strong>每隔幾分鐘把明細寄到你家信箱</strong>，信件歸你，要留多久你決定。但要注意：寄件失敗那段期間的信，銀行不會補寄。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Logpush 資料流">
+            <defs>
+              <marker id="ch13-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="260" rx="12"/>
+            <text class="svg-title" x="380" y="28" text-anchor="middle">Logpush：資料集 → 篩選/取樣 → 分批 → 目的地</text>
+
+            <rect class="svg-box" x="20" y="50" width="190" height="190" rx="8"/>
+            <text class="svg-text" x="115" y="74" text-anchor="middle">資料集（Dataset）</text>
+            <text class="svg-text-muted" x="35" y="102">http_requests（Zone）</text>
+            <text class="svg-text-muted" x="35" y="126">firewall_events</text>
+            <text class="svg-text-muted" x="35" y="150">workers_trace_events</text>
+            <text class="svg-text-muted" x="35" y="174">access_requests</text>
+            <text class="svg-text-muted" x="35" y="198">gateway_dns</text>
+            <text class="svg-text-muted" x="35" y="222">audit_logs …</text>
+
+            <rect class="svg-primary" x="270" y="90" width="210" height="110" rx="8"/>
+            <text class="svg-text-on-primary" x="375" y="118" text-anchor="middle">Logpush Job</text>
+            <text class="svg-text-on-primary" x="375" y="144" text-anchor="middle">欄位 field_names</text>
+            <text class="svg-text-on-primary" x="375" y="166" text-anchor="middle">filter / sample_rate</text>
+            <text class="svg-text-on-primary" x="375" y="188" text-anchor="middle">gzip 分批（約每分鐘）</text>
+
+            <rect class="svg-soft-accent" x="540" y="50" width="200" height="56" rx="8"/>
+            <text class="svg-text" x="640" y="74" text-anchor="middle">R2 / S3 / GCS / Azure</text>
+            <text class="svg-text-muted" x="640" y="94" text-anchor="middle">物件儲存（便宜、長期）</text>
+            <rect class="svg-soft-accent" x="540" y="118" width="200" height="56" rx="8"/>
+            <text class="svg-text" x="640" y="142" text-anchor="middle">Datadog / Splunk …</text>
+            <text class="svg-text-muted" x="640" y="162" text-anchor="middle">SIEM、日誌平台</text>
+            <rect class="svg-soft-accent" x="540" y="186" width="200" height="56" rx="8"/>
+            <text class="svg-text" x="640" y="210" text-anchor="middle">HTTP 端點</text>
+            <text class="svg-text-muted" x="640" y="230" text-anchor="middle">自己的收集器</text>
+
+            <line class="svg-line-primary" x1="210" y1="145" x2="266" y2="145" marker-end="url(#ch13-arrow1)"/>
+            <line class="svg-line-accent" x1="480" y1="130" x2="536" y2="80" marker-end="url(#ch13-arrow1)"/>
+            <line class="svg-line-accent" x1="480" y1="145" x2="536" y2="145" marker-end="url(#ch13-arrow1)"/>
+            <line class="svg-line-accent" x1="480" y1="160" x2="536" y2="212" marker-end="url(#ch13-arrow1)"/>
+          </svg>
+          <figcaption>圖 13-3　Logpush 的資料流</figcaption>
+        </figure>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>資料集<span class="en">Dataset</span></dt><dd>一類日誌，例如 <code>http_requests</code>。分成 <strong>Zone 層級</strong>（跟某個網域有關）與 <strong>Account 層級</strong>（Workers、Access、Gateway、稽核紀錄等）。</dd>
+          <dt>Logpush 工作<span class="en">Logpush job</span></dt><dd>一份設定：哪個資料集、要哪些欄位、篩選條件、送到哪裡。</dd>
+          <dt>所有權驗證<span class="en">Ownership challenge</span></dt><dd>Cloudflare 先寫一個測試檔到目的地，你讀出裡面的 token 交回來，證明那個儲存空間是你的。送到 R2 時可透過 Dashboard 自動完成。</dd>
+          <dt>Instant Logs</dt><dd>在 Dashboard 即時串流某個網域的 HTTP 請求（類似 <code>wrangler tail</code>，但是 Zone 層級），不保存。</dd>
+        </dl></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-5　常用 Logpush 資料集</caption>
+          <thead><tr><th>資料集</th><th>層級</th><th>內容</th><th>常用欄位</th></tr></thead>
+          <tbody>
+            <tr><td><code>http_requests</code></td><td>Zone（也可 Account 層級彙整所有網域）</td><td>每個 HTTP 請求</td><td>EdgeStartTimestamp、ClientIP、ClientRequestHost、ClientRequestURI、EdgeResponseStatus、CacheCacheStatus、RayID、OriginResponseDurationMs</td></tr>
+            <tr><td><code>firewall_events</code></td><td>Zone</td><td>WAF、Rate Limiting、Bot 等安全動作</td><td>Action、Source、RuleID、ClientIP、RayID</td></tr>
+            <tr><td><code>workers_trace_events</code></td><td>Account（需 Workers Paid）</td><td>Worker 執行結果、console.log、例外</td><td>ScriptName、Outcome、Logs、Exceptions、EventTimestampMs</td></tr>
+            <tr><td><code>access_requests</code></td><td>Account</td><td>Access 登入與授權結果（第 12 章）</td><td>Email、AppDomain、Action、Allowed</td></tr>
+            <tr><td><code>gateway_dns</code> / <code>gateway_http</code></td><td>Account</td><td>Gateway 的 DNS / HTTP 過濾紀錄</td><td>QueryName、Decision、Email</td></tr>
+            <tr><td><code>audit_logs</code></td><td>Account</td><td>誰在什麼時候改了什麼設定</td><td>ActorEmail、Action、Resource</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>實作一：把 HTTP 請求日誌送到 R2（Dashboard）</h3>
+        <ol class="steps">
+          <li>先建一個 Bucket：<code>npx wrangler r2 bucket create hello-logs</code>。</li>
+          <li>Dashboard → 選網域 <code>example.com</code> → <strong>Analytics &amp; Logs</strong> → <strong>Logpush</strong> → <strong>Create a Logpush job</strong>。</li>
+          <li>目的地選 <strong>R2</strong>，Bucket 填 <code>hello-logs</code>，路徑填 <code>http/{DATE}</code>（<code>{DATE}</code> 會換成 <code>YYYYMMDD</code>，每天一個資料夾）。所有權驗證會自動完成。</li>
+          <li>資料集選 <strong>HTTP requests</strong>，勾選需要的欄位（不要全勾，欄位越多檔案越大）。</li>
+          <li>可選：設定篩選（例如只送狀態碼 ≥ 400 的）或取樣比例。</li>
+          <li>建立後幾分鐘內，Bucket 就會出現 <code>.log.gz</code> 檔，每行一筆 JSON（NDJSON 格式）。</li>
+        </ol>
+
+        <h3>實作二：用 API 建立工作（可重複、可版控）</h3>
+        <p>正式環境建議用腳本或 Terraform（13.4）建立，才不會「只有某人知道怎麼設」。API 端點：</p>
+        <ul>
+          <li>Zone 層級：<code>POST /zones/{zone_id}/logpush/jobs</code></li>
+          <li>Account 層級：<code>POST /accounts/{account_id}/logpush/jobs</code></li>
+        </ul>
+        <p>R2 目的地的 <code>destination_conf</code> 格式為 <code>r2://&lt;bucket&gt;/&lt;路徑&gt;?account-id=…&amp;access-key-id=…&amp;secret-access-key=…</code>。R2 存取金鑰的建立方式見第 9 章（權限選「Object Read &amp; Write」並限定 <code>hello-logs</code>）。</p>
+
+        <div class="code"><div class="code-title">scripts/create-logpush.ts</div><pre><code><span class="c">// 執行：npx tsx scripts/create-logpush.ts</span>
+<span class="c">// Token 權限：Zone → Logs → Edit（Account 層級資料集則用 Account → Logs → Edit）</span>
+<span class="k">import</span> { cf } <span class="k">from</span> <span class="s">"./cf"</span>; <span class="c">// 13.3 會寫這個小工具</span>
+
+<span class="k">const</span> { CLOUDFLARE_ACCOUNT_ID, ZONE_ID, LOGS_R2_KEY_ID, LOGS_R2_SECRET } = process.env;
+
+<span class="k">const</span> dest =
+  <span class="s">`r2://hello-logs/http/{DATE}?account-id=</span>${CLOUDFLARE_ACCOUNT_ID}<span class="s">`</span> +
+  <span class="s">`&amp;access-key-id=</span>${LOGS_R2_KEY_ID}<span class="s">&amp;secret-access-key=</span>${LOGS_R2_SECRET}<span class="s">`</span>;
+
+<span class="k">const</span> job = <span class="k">await</span> <span class="f">cf</span>(<span class="s">`/zones/</span>${ZONE_ID}<span class="s">/logpush/jobs`</span>, {
+  method: <span class="s">"POST"</span>,
+  body: {
+    name: <span class="s">"example-com-http"</span>,
+    dataset: <span class="s">"http_requests"</span>,
+    destination_conf: dest,
+    output_options: {
+      field_names: [
+        <span class="s">"EdgeStartTimestamp"</span>, <span class="s">"RayID"</span>, <span class="s">"ClientIP"</span>, <span class="s">"ClientRequestHost"</span>,
+        <span class="s">"ClientRequestMethod"</span>, <span class="s">"ClientRequestURI"</span>, <span class="s">"EdgeResponseStatus"</span>,
+        <span class="s">"CacheCacheStatus"</span>, <span class="s">"OriginResponseDurationMs"</span>,
+      ],
+      timestamp_format: <span class="s">"rfc3339"</span>,
+    },
+<span class="hl">    filter: JSON.<span class="f">stringify</span>({ where: { key: <span class="s">"EdgeResponseStatus"</span>, operator: <span class="s">"geq"</span>, value: <span class="k">400</span> } }),</span>
+    enabled: <span class="k">true</span>,
+  },
+});
+console.<span class="f">log</span>(<span class="s">"建立完成，job id ="</span>, job.id);</code></pre></div>
+        <p>上面的 <code>filter</code> 只送錯誤請求，能大幅降低量。若要全量但抽樣，改用 <code>sample_rate: 0.1</code>（0～1，預設 1）。</p>
+
+        <h3>實作三：Worker 日誌也送出去（Workers Trace Events）</h3>
+        <ol class="steps">
+          <li>建立 Account 層級的 Logpush 工作，資料集選 <code>workers_trace_events</code>，目的地例如 <code>r2://hello-logs/workers/{DATE}</code>。</li>
+          <li>在要送的 Worker 的 <code>wrangler.jsonc</code> 加上 <code>"logpush": true</code>，再部署。只有加了這個設定的 Worker 會被送出。</li>
+        </ol>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"hello-worker"</span>,
+<span class="hl">  <span class="s">"logpush"</span>: <span class="k">true</span>,</span>
+  <span class="s">"observability"</span>: { <span class="s">"enabled"</span>: <span class="k">true</span> }   <span class="c">// 兩者可以並存：近期查詢用 Workers Logs，長期保存用 Logpush</span>
+}</code></pre></div>
+        <p><code>Logs</code> 與 <code>Exceptions</code> 兩個欄位合計上限 16,384 字元，超過會被截斷。所以 Logpush 這條路更要堅持「精簡的結構化日誌」。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-6　該用哪一種日誌工具？</caption>
+          <thead><tr><th>需求</th><th>選擇</th></tr></thead>
+          <tbody>
+            <tr><td>部署後馬上看 Worker 有沒有出錯</td><td><code>wrangler tail</code></td></tr>
+            <tr><td>即時看某網域的請求</td><td>Instant Logs</td></tr>
+            <tr><td>查幾天內的 Worker 問題、做統計</td><td>Workers Logs（Query Builder）</td></tr>
+            <tr><td>已有 Grafana / Datadog，想集中觀察</td><td>OTLP 匯出（13.1）</td></tr>
+            <tr><td>所有 HTTP 請求、WAF、Access 紀錄長期保存</td><td>Logpush → R2</td></tr>
+            <tr><td>資安團隊要在 SIEM 分析</td><td>Logpush → Splunk / Datadog 等</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">在 R2 上查詢日誌</span>
+          <p>日誌進了 R2 之後，可以下載用 DuckDB 之類的工具直接查 <code>.log.gz</code>（NDJSON）。資料量大時，可了解 Cloudflare 的 <strong>R2 SQL / R2 Data Catalog</strong>，直接在 R2 上做查詢。也可以設定 R2 的 lifecycle 規則（第 9 章），例如 90 天後轉 Infrequent Access、1 年後刪除。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p>① <strong>Logpush 不補送</strong>：目的地故障、金鑰過期導致工作失敗被停用，那段期間的日誌就沒了。務必設定表 13-4 的「Logpush 工作失敗」告警。② <code>destination_conf</code> 裡含 R2 金鑰，不要把它寫進版控；用環境變數或 Secret 管理。③ <code>http_requests</code> 含 <code>ClientIP</code>，屬於個人資料，保存期限與存取權限要符合公司隱私政策。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 13.3 ===================== -->
+      <section id="s13-3">
+        <h2>13.3　Cloudflare API 與 API Token 權限設計</h2>
+
+        <h3>API 的基本長相</h3>
+        <p>Dashboard 上能做的事，幾乎都能用 REST API 做到（Dashboard 本身就是呼叫這些 API）。第 2、3、4、6 章已經寫過幾個腳本，這裡整理共通規則：</p>
+        <ul>
+          <li>基底網址：<code>https://api.cloudflare.com/client/v4</code></li>
+          <li>驗證：<code>Authorization: Bearer &lt;API Token&gt;</code></li>
+          <li>資源路徑分兩大類：<code>/zones/{zone_id}/…</code>（網域層級）與 <code>/accounts/{account_id}/…</code>（帳號層級：Workers、R2、D1、Tunnel、Access…）。</li>
+          <li>回應有固定的「信封」格式：</li>
+        </ul>
+        <div class="code"><div class="code-title">API 回應格式</div><pre><code>{
+  <span class="s">"success"</span>: <span class="k">true</span>,
+  <span class="s">"errors"</span>: [],                      <span class="c">// 失敗時：[{ "code": 10000, "message": "Authentication error" }]</span>
+  <span class="s">"messages"</span>: [],
+  <span class="s">"result"</span>: { <span class="c">/* 或陣列 */</span> },
+  <span class="s">"result_info"</span>: { <span class="s">"page"</span>: <span class="k">1</span>, <span class="s">"per_page"</span>: <span class="k">20</span>, <span class="s">"total_pages"</span>: <span class="k">3</span>, <span class="s">"count"</span>: <span class="k">20</span>, <span class="s">"total_count"</span>: <span class="k">57</span> }
+}</code></pre></div>
+        <ul>
+          <li><strong>分頁</strong>：列表 API 用 <code>page</code> / <code>per_page</code>，部分新 API 用 <code>cursor</code>。</li>
+          <li><strong>速率限制</strong>：預設每位使用者（或 Token）每 5 分鐘 1,200 個請求，超過回 HTTP 429，要退避重試。GraphQL 與部分產品另有限制。</li>
+        </ul>
+
+        <p>把這些規則包成一個小工具，之後所有腳本共用：</p>
+        <div class="code"><div class="code-title">scripts/cf.ts</div><pre><code><span class="k">const</span> BASE = <span class="s">"https://api.cloudflare.com/client/v4"</span>;
+
+<span class="k">type</span> <span class="t">CfOptions</span> = { method?: <span class="t">string</span>; body?: <span class="t">unknown</span>; token?: <span class="t">string</span>; query?: <span class="t">Record</span>&lt;<span class="t">string</span>, <span class="t">string</span>&gt; };
+
+<span class="k">export async function</span> <span class="f">cf</span>&lt;<span class="t">T</span> = <span class="t">any</span>&gt;(path: <span class="t">string</span>, opts: <span class="t">CfOptions</span> = {}): <span class="t">Promise</span>&lt;<span class="t">T</span>&gt; {
+  <span class="k">const</span> token = opts.token ?? process.env.CLOUDFLARE_API_TOKEN;
+  <span class="k">if</span> (!token) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">"缺少 CLOUDFLARE_API_TOKEN"</span>);
+  <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(BASE + path);
+  <span class="k">for</span> (<span class="k">const</span> [k, v] <span class="k">of</span> Object.<span class="f">entries</span>(opts.query ?? {})) url.searchParams.<span class="f">set</span>(k, v);
+
+  <span class="k">for</span> (<span class="k">let</span> attempt = <span class="k">0</span>; ; attempt++) {
+    <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(url, {
+      method: opts.method ?? <span class="s">"GET"</span>,
+      headers: { Authorization: <span class="s">`Bearer </span>${token}<span class="s">`</span>, <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+      body: opts.body === <span class="k">undefined</span> ? <span class="k">undefined</span> : JSON.<span class="f">stringify</span>(opts.body),
+    });
+<span class="hl">    <span class="k">if</span> (res.status === <span class="k">429</span> &amp;&amp; attempt &lt; <span class="k">5</span>) {           <span class="c">// 被限速：指數退避</span></span>
+      <span class="k">await new</span> <span class="t">Promise</span>((r) =&gt; <span class="f">setTimeout</span>(r, <span class="k">2</span> ** attempt * <span class="k">1000</span>));
+      <span class="k">continue</span>;
+    }
+    <span class="k">const</span> json = <span class="k">await</span> res.<span class="f">json</span>() <span class="k">as</span> { success: <span class="t">boolean</span>; errors: { code: <span class="t">number</span>; message: <span class="t">string</span> }[]; result: <span class="t">T</span> };
+    <span class="k">if</span> (!json.success) {
+      <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`</span>${res.status}<span class="s"> </span>${path}<span class="s">: </span>${json.errors.<span class="f">map</span>((e) =&gt; <span class="s">`[</span>${e.code}<span class="s">] </span>${e.message}<span class="s">`</span>).<span class="f">join</span>(<span class="s">"; "</span>)}<span class="s">`</span>);
+    }
+    <span class="k">return</span> json.result;
+  }
+}
+
+<span class="c">// 自動翻頁，收集全部結果</span>
+<span class="k">export async function</span> <span class="f">cfAll</span>&lt;<span class="t">T</span>&gt;(path: <span class="t">string</span>, perPage = <span class="k">100</span>): <span class="t">Promise</span>&lt;<span class="t">T</span>[]&gt; {
+  <span class="k">const</span> all: <span class="t">T</span>[] = [];
+  <span class="k">for</span> (<span class="k">let</span> page = <span class="k">1</span>; ; page++) {
+    <span class="k">const</span> items = <span class="k">await</span> <span class="f">cf</span>&lt;<span class="t">T</span>[]&gt;(path, { query: { page: <span class="t">String</span>(page), per_page: <span class="t">String</span>(perPage) } });
+    all.<span class="f">push</span>(...items);
+    <span class="k">if</span> (items.length &lt; perPage) <span class="k">return</span> all;
+  }
+}</code></pre></div>
+
+        <div class="callout note"><span class="box-title">官方 SDK</span>
+          <p>不想自己包也可以用官方 npm 套件 <code>cloudflare</code>：<code>const client = new Cloudflare({ apiToken })</code>，然後 <code>client.dns.records.list({ zone_id })</code>，它有完整型別與自動翻頁。本書用 <code>fetch</code> 是為了讓你看清楚 API 本身；正式專案兩者皆可。</p>
+        </div>
+
+        <h3>三種憑證：選哪一個？</h3>
+        <p>第 1 章介紹過 User Token、Account Token 與 Global API Key，這裡從「自動化」的角度再比較一次：</p>
+        <div class="table-wrap"><table>
+          <caption>表 13-7　Cloudflare API 憑證比較</caption>
+          <thead><tr><th></th><th>Account API Token</th><th>User API Token</th><th>Global API Key</th></tr></thead>
+          <tbody>
+            <tr><td>屬於誰</td><td>帳號（像一個「服務帳號」）</td><td>某個使用者</td><td>某個使用者</td></tr>
+            <tr><td>權限</td><td>自訂，可很細</td><td>自訂，但不能超過該使用者的權限</td><td>該使用者的<strong>全部</strong>權限</td></tr>
+            <tr><td>人離職後</td><td>繼續運作</td><td>使用者被移除就失效</td><td>同左</td></tr>
+            <tr><td>適合</td><td>CI/CD、Terraform、Logpush/SIEM 整合等長期自動化</td><td>個人腳本、臨時操作</td><td><strong>不要用</strong>（只剩少數舊 API 需要）</td></tr>
+            <tr><td>備註</td><td>新 Token 以 <code>cfat_</code> 開頭，方便祕密掃描工具辨識；少數服務不支援（如 Turnstile、Registrar、Page Rules、Super Bot Fight Mode）</td><td>建立於 My Profile → API Tokens</td><td>外洩等於整個帳號被接管</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Token 的組成：權限 × 資源 × 條件</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 240" role="img" aria-label="API Token 的組成">
+            <rect class="svg-bg" x="0" y="0" width="760" height="240" rx="12"/>
+            <text class="svg-title" x="380" y="28" text-anchor="middle">一把 Token ＝ 能做什麼 × 對誰做 × 在什麼條件下</text>
+            <rect class="svg-primary" x="25" y="50" width="220" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="135" y="78" text-anchor="middle">① 權限（Permissions）</text>
+            <rect class="svg-box" x="25" y="104" width="220" height="116" rx="8"/>
+            <text class="svg-text" x="40" y="130">Account · Workers Scripts · Edit</text>
+            <text class="svg-text" x="40" y="156">Zone · DNS · Edit</text>
+            <text class="svg-text" x="40" y="182">Zone · Cache Purge · Purge</text>
+            <text class="svg-text-muted" x="40" y="208">層級 · 項目 · Read/Edit</text>
+
+            <text class="svg-title" x="262" y="140" text-anchor="middle">×</text>
+
+            <rect class="svg-primary" x="280" y="50" width="220" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="390" y="78" text-anchor="middle">② 資源（Resources）</text>
+            <rect class="svg-box" x="280" y="104" width="220" height="116" rx="8"/>
+            <text class="svg-text" x="295" y="130">只限某個帳號</text>
+            <text class="svg-text" x="295" y="156">只限 example.com</text>
+            <text class="svg-text" x="295" y="182">或「全部 Zone」（少用）</text>
+            <text class="svg-text-muted" x="295" y="208">範圍越小越安全</text>
+
+            <text class="svg-title" x="517" y="140" text-anchor="middle">×</text>
+
+            <rect class="svg-accent" x="535" y="50" width="200" height="44" rx="8"/>
+            <text class="svg-text-on-accent" x="635" y="78" text-anchor="middle">③ 條件</text>
+            <rect class="svg-box" x="535" y="104" width="200" height="116" rx="8"/>
+            <text class="svg-text" x="550" y="130">來源 IP 篩選</text>
+            <text class="svg-text" x="550" y="156">生效 / 到期時間（TTL）</text>
+            <text class="svg-text-muted" x="550" y="208">外洩時降低損害</text>
+          </svg>
+          <figcaption>圖 13-4　API Token 的三個維度</figcaption>
+        </figure>
+
+        <h3>設計原則：一個用途一把 Token</h3>
+        <div class="callout analogy"><span class="box-title">生活比喻：大樓的門禁卡</span>
+          <p>清潔人員的卡只開垃圾間，郵差的卡只開信箱區，不會人手一張「萬用卡」。萬一某張卡掉了，你只要停用那一張，其他人照常上班。API Token 也一樣：<strong>不同用途不同 Token，權限剛好夠用</strong>。</p>
+        </div>
+
+        <div class="table-wrap"><table>
+          <caption>表 13-8　本書各用途的 Token 設計範例</caption>
+          <thead><tr><th>用途</th><th>Token 類型</th><th>權限</th><th>資源 / 條件</th></tr></thead>
+          <tbody>
+            <tr><td>GitHub Actions 部署 Worker（第 8 章）</td><td>Account</td><td>用「Edit Cloudflare Workers」範本，再刪掉用不到的項目（例如沒用 Pages 就刪 Pages）</td><td>本帳號；Route 用到的 Zone</td></tr>
+            <tr><td>清快取腳本（第 3 章）</td><td>Account</td><td>Zone → Cache Purge → Purge</td><td>只限 example.com</td></tr>
+            <tr><td>DNS 自動化（第 2 章）</td><td>Account</td><td>Zone → DNS → Edit</td><td>只限 example.com</td></tr>
+            <tr><td>週報（13.1）</td><td>Account</td><td>Account Analytics → Read</td><td>唯讀；可設 IP 篩選為公司出口 IP</td></tr>
+            <tr><td>建立 Logpush（13.2）</td><td>Account</td><td>Zone → Logs → Edit</td><td>只限 example.com；用完可刪</td></tr>
+            <tr><td>Terraform（13.4）</td><td>Account</td><td>依管理範圍：DNS、Zone Settings、各類 Rulesets、Cloudflare Tunnel、Access: Apps and Policies 等 Edit</td><td>依環境分 prod / staging 兩把</td></tr>
+            <tr><td>工程師本機臨時查詢</td><td>User</td><td>需要的 Read 權限</td><td>設 7～30 天到期</td></tr>
+          </tbody>
+        </table></div>
+
+        <ol class="steps">
+          <li>Dashboard → <strong>Manage Account</strong> → <strong>Account API Tokens</strong> → <strong>Create Token</strong>（User Token 則在右上角 My Profile → API Tokens）。</li>
+          <li>選範本（例如「Edit Cloudflare Workers」）或 <strong>Create Custom Token</strong>。</li>
+          <li>設定權限、資源範圍；需要時加上 <strong>Client IP Address Filtering</strong> 與 <strong>TTL</strong>。</li>
+          <li>建立後 Token 只顯示<strong>一次</strong>，立刻存進密碼管理器或 CI 的 Secret（例如 GitHub 的 <code>CLOUDFLARE_API_TOKEN</code>）。</li>
+        </ol>
+
+        <h3>驗證、輪替與撤銷</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># 驗證 Account Token 是否有效（User Token 改打 /user/tokens/verify）</span>
+<span class="p">$</span> curl -s https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify \
+    -H <span class="s">"Authorization: Bearer $CLOUDFLARE_API_TOKEN"</span>
+
+<span class="c"># Wrangler 也讀同一個環境變數；確認目前身分</span>
+<span class="p">$</span> npx wrangler whoami</code></pre></div>
+        <ul>
+          <li><strong>輪替（Roll）</strong>：Dashboard 的 Token 選單有 <strong>Roll</strong>，會產生新值、舊值立即失效，權限設定不變。建議定期輪替，並在 CI 更新 Secret。</li>
+          <li><strong>疑似外洩</strong>：直接刪除（或 Roll）該 Token，再到 <strong>Audit Logs</strong> 查它做過什麼。因為一個用途一把，影響範圍很清楚。</li>
+        </ul>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p>① 權限不足時 API 常回 <code>10000 Authentication error</code> 或 403，而不是告訴你缺哪個權限；排查時先用 verify 確認 Token 有效，再對照該 API 文件列出的權限。② Wrangler 在 CI 需要 <code>CLOUDFLARE_ACCOUNT_ID</code>，否則有多個帳號時會詢問而卡住。③ Token 一旦被寫進 Git 歷史，就當它已外洩，<strong>刪 commit 沒用，要 Roll</strong>。④ Turnstile 等少數服務不支援 Account Token，那類自動化只好用 User Token。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 13.4 ===================== -->
+      <section id="s13-4">
+        <h2>13.4　Terraform 管理 Cloudflare 設定</h2>
+
+        <h3>IaC 是什麼、解決什麼問題</h3>
+        <p>到目前為止，我們在 Dashboard 點了很多設定：DNS 記錄、SSL 模式、WAF 規則、轉址、Tunnel、Access 應用程式……半年後問「為什麼這條規則存在？誰加的？staging 跟 production 哪裡不一樣？」通常沒人答得出來。</p>
+        <p><span class="term" title="Infrastructure as Code：用程式碼（設定檔）描述基礎設施，交給工具自動建立與維護">IaC（Infrastructure as Code）</span>把這些設定寫成檔案放進 Git：改設定＝改程式碼＝開 Pull Request＝有人審查、有歷史、可回溯。<strong>Terraform</strong> 是最常用的 IaC 工具，Cloudflare 官方維護它的 Provider。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：裝潢設計圖</span>
+          <p>在 Dashboard 手動設定像是「邊住邊改裝」，改久了沒人知道牆裡的管線怎麼走。Terraform 像是<strong>先畫設計圖</strong>：圖上寫什麼，現場就是什麼；要改就先改圖，施工隊（Terraform）會比對現況，只動需要動的地方。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Provider</dt><dd>Terraform 的外掛，負責把設定翻譯成某家雲端的 API 呼叫。Cloudflare 的是 <code>cloudflare/cloudflare</code>，目前主版本為 v5。</dd>
+          <dt>資源<span class="en">Resource</span></dt><dd>一個被管理的東西，例如一筆 DNS 記錄 <code>cloudflare_dns_record</code>。</dd>
+          <dt>HCL</dt><dd>HashiCorp Configuration Language，Terraform 的設定語法（<code>.tf</code> 檔）。</dd>
+          <dt>計畫 / 套用<span class="en">plan / apply</span></dt><dd><code>plan</code> 列出「將會新增/修改/刪除什麼」，不動手；<code>apply</code> 才真的執行。</dd>
+          <dt>狀態檔<span class="en">State</span></dt><dd>Terraform 記錄「我管理的資源目前對應到雲端哪個 ID」的檔案。它可能含有機密，而且<strong>團隊必須共用同一份</strong>。</dd>
+          <dt>漂移<span class="en">Drift</span></dt><dd>有人繞過 Terraform 直接在 Dashboard 改設定，導致實際狀態與程式碼不一致。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 240" role="img" aria-label="Terraform 工作流程">
+            <defs>
+              <marker id="ch13-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="240" rx="12"/>
+            <rect class="svg-box" x="20" y="40" width="140" height="70" rx="8"/>
+            <text class="svg-text" x="90" y="70" text-anchor="middle">.tf 檔（Git）</text>
+            <text class="svg-text-muted" x="90" y="92" text-anchor="middle">想要的樣子</text>
+
+            <rect class="svg-primary" x="215" y="40" width="150" height="70" rx="8"/>
+            <text class="svg-text-on-primary" x="290" y="70" text-anchor="middle">terraform plan</text>
+            <text class="svg-text-on-primary" x="290" y="92" text-anchor="middle">比對差異</text>
+
+            <rect class="svg-accent" x="420" y="40" width="150" height="70" rx="8"/>
+            <text class="svg-text-on-accent" x="495" y="70" text-anchor="middle">terraform apply</text>
+            <text class="svg-text-on-accent" x="495" y="92" text-anchor="middle">呼叫 API</text>
+
+            <rect class="svg-box" x="620" y="40" width="120" height="70" rx="8"/>
+            <text class="svg-text" x="680" y="70" text-anchor="middle">Cloudflare</text>
+            <text class="svg-text-muted" x="680" y="92" text-anchor="middle">實際狀態</text>
+
+            <rect class="svg-soft-accent" x="300" y="160" width="190" height="60" rx="8"/>
+            <text class="svg-text" x="395" y="186" text-anchor="middle">State（存在 R2）</text>
+            <text class="svg-text-muted" x="395" y="206" text-anchor="middle">程式碼 ↔ 實際 ID 對照</text>
+
+            <line class="svg-line-primary" x1="160" y1="75" x2="211" y2="75" marker-end="url(#ch13-arrow2)"/>
+            <line class="svg-line-primary" x1="365" y1="75" x2="416" y2="75" marker-end="url(#ch13-arrow2)"/>
+            <line class="svg-line-accent" x1="570" y1="75" x2="616" y2="75" marker-end="url(#ch13-arrow2)"/>
+            <line class="svg-line svg-dash" x1="290" y1="110" x2="350" y2="158" marker-end="url(#ch13-arrow2)"/>
+            <line class="svg-line svg-dash" x1="495" y1="110" x2="440" y2="158" marker-end="url(#ch13-arrow2)"/>
+            <text class="svg-text-muted" x="200" y="140">讀取</text>
+            <text class="svg-text-muted" x="520" y="140">寫回</text>
+          </svg>
+          <figcaption>圖 13-5　Terraform 工作流程：程式碼 → plan → apply，State 記錄對應關係</figcaption>
+        </figure>
+
+        <h3>分工：Terraform 管什麼、Wrangler 管什麼</h3>
+        <p>Terraform 也能部署 Worker（<code>cloudflare_workers_script</code>），但 Worker 程式碼需要打包、型別產生、本機開發、漸進式部署，這些是 Wrangler 的強項。實務上最順的分工是：</p>
+        <div class="table-wrap"><table>
+          <caption>表 13-9　建議分工</caption>
+          <thead><tr><th>交給 Terraform</th><th>交給 Wrangler（wrangler.jsonc）</th></tr></thead>
+          <tbody>
+            <tr><td>
+              DNS 記錄（第 2 章）<br>
+              Zone 設定：SSL 模式、Always Use HTTPS、Min TLS（第 4 章）<br>
+              WAF Custom Rules、Rate Limiting、Cache Rules、Redirect / Transform Rules（第 3、5、6 章）<br>
+              Tunnel 與其 Ingress、Access 應用程式與 Policy（第 12 章）<br>
+              Logpush 工作（13.2）、Notifications
+            </td><td>
+              Worker 程式碼與版本、部署<br>
+              Binding（KV、D1、R2、DO、Queue…）<br>
+              Route、Custom Domain、Cron Triggers<br>
+              D1 Migration（<code>wrangler d1 migrations apply</code>）<br>
+              Secrets（<code>wrangler secret put</code>）
+            </td></tr>
+          </tbody>
+        </table></div>
+        <p>KV Namespace、D1 資料庫、R2 Bucket 這類「容器」兩邊都能建；團隊若希望所有資源都在 Terraform 裡，可以用 Terraform 建立容器，再把 ID 填進 <code>wrangler.jsonc</code>。重點是<strong>同一個資源只能有一個主人</strong>，不要兩邊都管。</p>
+
+        <h3>專案結構</h3>
+        <div class="code"><div class="code-title">infra/ 目錄</div><pre><code>infra/
+├── providers.tf      <span class="c"># Provider 與 State 後端</span>
+├── variables.tf      <span class="c"># 輸入變數</span>
+├── dns.tf            <span class="c"># DNS 記錄</span>
+├── zone-settings.tf  <span class="c"># SSL / TLS 等設定</span>
+├── rules.tf          <span class="c"># WAF、轉址等 Ruleset</span>
+├── zero-trust.tf     <span class="c"># Tunnel、Access</span>
+└── prod.tfvars       <span class="c"># 非機密的環境值（zone_id 等）；Token 不放這裡</span></code></pre></div>
+
+        <div class="code"><div class="code-title">infra/providers.tf</div><pre><code>terraform {
+  required_version = <span class="s">"&gt;= 1.6"</span>
+  required_providers {
+    cloudflare = {
+      source  = <span class="s">"cloudflare/cloudflare"</span>
+      version = <span class="s">"~&gt; 5"</span>         <span class="c"># 鎖主版本；v4 → v5 有大量破壞性變更</span>
+    }
+  }
+
+  <span class="c"># State 存在 R2（R2 相容 S3 API）</span>
+  backend <span class="s">"s3"</span> {
+    bucket = <span class="s">"hello-tfstate"</span>
+    key    = <span class="s">"prod/terraform.tfstate"</span>
+    region = <span class="s">"auto"</span>
+    endpoints = { s3 = <span class="s">"https://&lt;ACCOUNT_ID&gt;.r2.cloudflarestorage.com"</span> }
+    use_path_style              = <span class="k">true</span>
+    skip_credentials_validation = <span class="k">true</span>
+    skip_region_validation      = <span class="k">true</span>
+    skip_requesting_account_id  = <span class="k">true</span>
+    skip_metadata_api_check     = <span class="k">true</span>
+    skip_s3_checksum            = <span class="k">true</span>
+    <span class="c"># 金鑰用環境變數 AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY（R2 存取金鑰）</span>
+  }
+}
+
+<span class="c"># 不寫 api_token，Provider 會自動讀環境變數 CLOUDFLARE_API_TOKEN</span>
+provider <span class="s">"cloudflare"</span> {}</code></pre></div>
+
+        <div class="code"><div class="code-title">infra/variables.tf</div><pre><code>variable <span class="s">"account_id"</span> { type = string }
+variable <span class="s">"zone_id"</span>    { type = string }
+variable <span class="s">"origin_ip"</span>  {
+  type    = string
+  default = <span class="s">"203.0.113.10"</span>   <span class="c"># 第 4 章的範例 Origin</span>
+}</code></pre></div>
+
+        <h3>範例：DNS、Zone 設定與規則</h3>
+        <div class="code"><div class="code-title">infra/dns.tf</div><pre><code>resource <span class="s">"cloudflare_dns_record"</span> <span class="s">"apex"</span> {
+  zone_id = var.zone_id
+  name    = <span class="s">"example.com"</span>
+  type    = <span class="s">"A"</span>
+  content = var.origin_ip
+  proxied = <span class="k">true</span>
+  ttl     = <span class="k">1</span>                 <span class="c"># 1 = Auto（Proxied 記錄一律 Auto）</span>
+  comment = <span class="s">"由 Terraform 管理，請勿在 Dashboard 修改"</span>
+}
+
+resource <span class="s">"cloudflare_dns_record"</span> <span class="s">"www"</span> {
+  zone_id = var.zone_id
+  name    = <span class="s">"www.example.com"</span>
+  type    = <span class="s">"CNAME"</span>
+  content = <span class="s">"example.com"</span>
+  proxied = <span class="k">true</span>
+  ttl     = <span class="k">1</span>
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">infra/zone-settings.tf</div><pre><code><span class="c"># 對應第 4 章 scripts/harden-tls.ts 做的事</span>
+resource <span class="s">"cloudflare_zone_setting"</span> <span class="s">"ssl"</span> {
+  zone_id    = var.zone_id
+  setting_id = <span class="s">"ssl"</span>
+  value      = <span class="s">"strict"</span>          <span class="c"># Full (strict)</span>
+}
+
+resource <span class="s">"cloudflare_zone_setting"</span> <span class="s">"always_https"</span> {
+  zone_id    = var.zone_id
+  setting_id = <span class="s">"always_use_https"</span>
+  value      = <span class="s">"on"</span>
+}
+
+resource <span class="s">"cloudflare_zone_setting"</span> <span class="s">"min_tls"</span> {
+  zone_id    = var.zone_id
+  setting_id = <span class="s">"min_tls_version"</span>
+  value      = <span class="s">"1.2"</span>
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">infra/rules.tf</div><pre><code><span class="c"># 一個 Phase 的 entrypoint ruleset 只能有一個主人（第 6 章：PUT 會整批取代）</span>
+resource <span class="s">"cloudflare_ruleset"</span> <span class="s">"redirects"</span> {
+  zone_id = var.zone_id
+  name    = <span class="s">"Single Redirects"</span>
+  kind    = <span class="s">"zone"</span>
+  phase   = <span class="s">"http_request_dynamic_redirect"</span>
+
+  rules = [{
+    description = <span class="s">"www → apex"</span>
+    expression  = <span class="s">"(http.host eq \"www.example.com\")"</span>
+    action      = <span class="s">"redirect"</span>
+    action_parameters = {
+      from_value = {
+        status_code           = <span class="k">301</span>
+        preserve_query_string = <span class="k">true</span>
+        target_url = {
+          expression = <span class="s">"concat(\"https://example.com\", http.request.uri.path)"</span>
+        }
+      }
+    }
+  }]
+}
+
+resource <span class="s">"cloudflare_ruleset"</span> <span class="s">"waf_custom"</span> {
+  zone_id = var.zone_id
+  name    = <span class="s">"Custom WAF rules"</span>
+  kind    = <span class="s">"zone"</span>
+  phase   = <span class="s">"http_request_firewall_custom"</span>
+
+  rules = [{
+    description = <span class="s">"後台只允許台灣"</span>
+    expression  = <span class="s">"(starts_with(http.request.uri.path, \"/admin\") and ip.src.country ne \"TW\")"</span>
+    action      = <span class="s">"block"</span>
+  }]
+}</code></pre></div>
+
+        <h3>範例：Tunnel 與 Access（第 12 章的設定寫成程式碼）</h3>
+        <div class="code"><div class="code-title">infra/zero-trust.tf</div><pre><code>resource <span class="s">"cloudflare_zero_trust_tunnel_cloudflared"</span> <span class="s">"office"</span> {
+  account_id = var.account_id
+  name       = <span class="s">"office-tunnel"</span>
+  config_src = <span class="s">"cloudflare"</span>      <span class="c"># 遠端管理：Ingress 由下面的 config 資源決定</span>
+}
+
+resource <span class="s">"cloudflare_zero_trust_tunnel_cloudflared_config"</span> <span class="s">"office"</span> {
+  account_id = var.account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.office.id
+  config = {
+    ingress = [
+      { hostname = <span class="s">"grafana.example.com"</span>, service = <span class="s">"http://localhost:3000"</span> },
+      { service = <span class="s">"http_status:404"</span> }   <span class="c"># catch-all 必須放最後</span>
+    ]
+  }
+}
+
+resource <span class="s">"cloudflare_dns_record"</span> <span class="s">"grafana"</span> {
+  zone_id = var.zone_id
+  name    = <span class="s">"grafana.example.com"</span>
+  type    = <span class="s">"CNAME"</span>
+  content = <span class="s">"${cloudflare_zero_trust_tunnel_cloudflared.office.id}.cfargotunnel.com"</span>
+  proxied = <span class="k">true</span>
+  ttl     = <span class="k">1</span>
+}
+
+resource <span class="s">"cloudflare_zero_trust_access_policy"</span> <span class="s">"staff"</span> {
+  account_id = var.account_id
+  name       = <span class="s">"公司員工"</span>
+  decision   = <span class="s">"allow"</span>
+  include    = [{ email_domain = { domain = <span class="s">"example.com"</span> } }]
+}
+
+resource <span class="s">"cloudflare_zero_trust_access_application"</span> <span class="s">"grafana"</span> {
+  account_id       = var.account_id
+  name             = <span class="s">"Grafana"</span>
+  domain           = <span class="s">"grafana.example.com"</span>
+  type             = <span class="s">"self_hosted"</span>
+  session_duration = <span class="s">"8h"</span>
+  policies = [{ id = cloudflare_zero_trust_access_policy.staff.id, precedence = <span class="k">1</span> }]
+}</code></pre></div>
+        <p>Tunnel 建好後，<code>cloudflared</code> 主機需要的 Tunnel Token 可以從 Dashboard 取得，或在 Terraform 用 <code>cloudflare_zero_trust_tunnel_cloudflared_token</code> 資料來源讀出、交給機器設定工具，不要寫進版控。</p>
+
+        <div class="callout note"><span class="box-title">v5 的寫法提醒</span>
+          <p>v5 Provider 是由 Cloudflare 的 OpenAPI 規格自動產生的，跟網路上大量 v4 範例差很多：資源改名（<code>cloudflare_record</code> → <code>cloudflare_dns_record</code>、<code>cloudflare_tunnel</code> → <code>cloudflare_zero_trust_tunnel_cloudflared</code>）、巢狀區塊改成屬性（<code>rules { }</code> → <code>rules = [{ }]</code>）、<code>value</code> 改名 <code>content</code>。抄範例前先確認它是 v5。欄位細節以 Terraform Registry 的 <code>cloudflare/cloudflare</code> 文件為準。</p>
+        </div>
+
+        <h3>執行</h3>
+        <div class="code"><div class="code-title">終端機（PowerShell）</div><pre><code><span class="c"># Terraform 用的 Account Token（權限見表 13-8）與 R2 State 金鑰</span>
+<span class="p">PS&gt;</span> $env:CLOUDFLARE_API_TOKEN = <span class="s">"cfat_..."</span>
+<span class="p">PS&gt;</span> $env:AWS_ACCESS_KEY_ID = <span class="s">"..."</span>; $env:AWS_SECRET_ACCESS_KEY = <span class="s">"..."</span>
+
+<span class="p">PS&gt;</span> npx wrangler r2 bucket create hello-tfstate    <span class="c"># 只需做一次</span>
+<span class="p">PS&gt;</span> cd infra
+<span class="p">PS&gt;</span> terraform init                                 <span class="c"># 下載 Provider、連上 R2 後端</span>
+<span class="p">PS&gt;</span> terraform plan  -var-file=prod.tfvars          <span class="c"># 先看會發生什麼</span>
+<span class="p">PS&gt;</span> terraform apply -var-file=prod.tfvars          <span class="c"># 確認後輸入 yes</span></code></pre></div>
+        <p><code>plan</code> 的輸出用符號表示變更：<code>+</code> 新增、<code>~</code> 原地修改、<code>-</code> 刪除、<code>-/+</code> 刪掉重建。<strong>看到 <code>-</code> 或 <code>-/+</code> 要特別小心</strong>，例如重建 DNS 記錄會有短暫中斷。</p>
+
+        <h3>把現有設定匯入：cf-terraforming</h3>
+        <p>你的網域已經在 Dashboard 設了一堆東西，不必從零手寫。官方工具 <strong>cf-terraforming</strong> 會讀取現有設定，產生 HCL 與 import 區塊：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># 1. 產生 HCL（讀 CLOUDFLARE_API_TOKEN）</span>
+<span class="p">$</span> cf-terraforming generate --zone $ZONE_ID --resource-type <span class="s">"cloudflare_dns_record"</span> &gt; dns.tf
+
+<span class="c"># 2. 產生 import 區塊（Terraform 1.5+），讓 Terraform「認領」既有資源而不是重建</span>
+<span class="p">$</span> cf-terraforming import --zone $ZONE_ID --resource-type <span class="s">"cloudflare_dns_record"</span> --modern-import-block &gt; imports.tf
+
+<span class="c"># 3. plan 應該顯示「只有 import，沒有任何變更」才算成功</span>
+<span class="p">$</span> terraform plan</code></pre></div>
+        <p>建議一次匯入一類資源（先 DNS、再 Zone 設定、再 Rulesets），每次都確認 <code>plan</code> 乾淨再繼續。</p>
+
+        <h3>放進 CI：PR 看 plan、合併才 apply</h3>
+        <div class="code"><div class="code-title">.github/workflows/infra.yml</div><pre><code><span class="k">name</span>: infra
+<span class="k">on</span>:
+  <span class="k">pull_request</span>: { <span class="k">paths</span>: [<span class="s">"infra/**"</span>] }
+  <span class="k">push</span>: { <span class="k">branches</span>: [main], <span class="k">paths</span>: [<span class="s">"infra/**"</span>] }
+
+<span class="k">concurrency</span>: infra-prod          <span class="c"># 同一時間只允許一個 Terraform 執行，避免 State 互相覆蓋</span>
+
+<span class="k">jobs</span>:
+  <span class="k">terraform</span>:
+    <span class="k">runs-on</span>: ubuntu-latest
+    <span class="k">defaults</span>: { <span class="k">run</span>: { <span class="k">working-directory</span>: infra } }
+    <span class="k">env</span>:
+      <span class="k">CLOUDFLARE_API_TOKEN</span>: ${{ secrets.CF_TERRAFORM_TOKEN }}
+      <span class="k">AWS_ACCESS_KEY_ID</span>: ${{ secrets.R2_STATE_KEY_ID }}
+      <span class="k">AWS_SECRET_ACCESS_KEY</span>: ${{ secrets.R2_STATE_SECRET }}
+    <span class="k">steps</span>:
+      - <span class="k">uses</span>: actions/checkout@v4
+      - <span class="k">uses</span>: hashicorp/setup-terraform@v3
+      - <span class="k">run</span>: terraform init
+      - <span class="k">run</span>: terraform fmt -check
+      - <span class="k">run</span>: terraform plan -var-file=prod.tfvars -out=tfplan
+<span class="hl">      - <span class="k">if</span>: github.event_name == 'push'</span>
+        <span class="k">run</span>: terraform apply -auto-approve tfplan</code></pre></div>
+        <p>這樣 PR 上可以看到 <code>plan</code> 的結果供審查，合併到 main 才真正套用。搭配第 8 章部署 Worker 的 workflow，整個系統（設定＋程式碼）都經過 Git。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p>① <strong>漂移</strong>：有人在 Dashboard 改了 Terraform 管的資源，下次 <code>apply</code> 會被改回去。可在 DNS 記錄加 comment、在團隊規範中講清楚，並定期跑 <code>terraform plan</code> 偵測。② <strong>State 含機密</strong>（例如 Tunnel 密鑰），R2 Bucket 不要公開，存取金鑰只給 CI。③ <strong>Ruleset 一個 Phase 一個主人</strong>：Terraform 管了 <code>http_request_firewall_custom</code>，Dashboard 上手動加的規則會在下次 apply 被清掉。④ 別把 <code>CLOUDFLARE_API_TOKEN</code> 寫進 <code>.tfvars</code> 或 <code>provider</code> 區塊。⑤ v5 早期版本有不少問題，請鎖住 Provider 版本並閱讀升級的 changelog。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>可觀測性靠三種訊號：Metrics 看趨勢、Logs 看細節、Traces 看慢在哪。Dashboard Analytics、Workers Logs、Workers Traces 分別提供。</li>
+          <li><code>observability.enabled</code> 開 Logs，<code>observability.traces.enabled</code> 另開 Traces；用 <code>head_sampling_rate</code> 控制量。日誌寫成 JSON 物件才能被索引查詢。</li>
+          <li>2026-12-01 起，Workers Logs/Traces 等改為依 GB 計費、共用帳號額度池（Paid 含 50 GB 寫入、10 GB-month 儲存）。</li>
+          <li>GraphQL Analytics API 用來撈統計數字；Notifications 讓問題主動找上你。</li>
+          <li>Logpush 把 HTTP 請求、WAF、Worker、Access 等日誌分批送到 R2 或 SIEM；不會補送，要搭配失敗告警。</li>
+          <li>API 回應都有 success / errors / result 信封；Token 要「一個用途一把、權限剛好、限縮資源」，長期自動化用 Account Token，永遠不用 Global API Key。</li>
+          <li>Terraform 管 DNS、Zone 設定、Rulesets、Tunnel、Access；Wrangler 管 Worker 程式碼與 Binding。State 放 R2，PR 看 plan、合併才 apply。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>為 hello-worker 加上 <code>requestLogger</code> 中介層並部署，用 Query Builder 找出 P95 延遲最高的三個路由（依 <code>path</code> 分組）。</li>
+          <li>開啟 Traces（取樣 100%，只在 staging），呼叫 <code>/api/ai/summary/:id</code>，在瀑布圖中找出耗時最長的 Span。</li>
+          <li>建立一個 Logpush 工作，把 <code>example.com</code> 狀態碼 ≥ 500 的請求送到 R2 <code>hello-logs/errors/{DATE}</code>，並設定「Logpush 工作失敗」告警。</li>
+          <li>把第 3 章清快取腳本使用的 Token 換成「只限 example.com、只有 Cache Purge 權限、90 天到期」的 Account Token，並改用 <code>scripts/cf.ts</code> 的 <code>cf()</code> 改寫該腳本。</li>
+          <li>用 cf-terraforming 匯入 <code>example.com</code> 現有的 DNS 記錄，讓 <code>terraform plan</code> 顯示零變更；接著用 Terraform 新增一筆 <code>status.example.com</code> 的 CNAME，觀察 plan 的輸出。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

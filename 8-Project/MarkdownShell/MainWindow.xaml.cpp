@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "Core/PathUtil.h"
 #include "Core/Text.h"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
@@ -38,7 +39,9 @@ namespace winrt::MarkdownShell::implementation
 
         m_tabs = Features::Tabs::Create({
             .tabView = ContentTabs(), .backButton = BackButton(), .forwardButton = ForwardButton(),
-            .documentPanel = EditorArea(), .imagePanel = ImageArea(), .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
+            .documentPanel = EditorArea(), .imagePanel = ImageArea(), .pdfPanel = PdfArea(),
+            .webPanel = SiteArea(), .webButtons = SiteButtons(), .sourceButton = SourceButton(),
+            .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
             .documentHeader = DocumentHeader(), .modeButtons = ModeButtons(), .pageTitle = PageTitle(),
             .closeTabButton = NewTabCloseButton(), .acceleratorHost = RootGrid() }, {
             .activated = [this](int id, bool isSettings) { if (!isSettings) m_editor->SwitchTo(id); },
@@ -47,6 +50,10 @@ namespace winrt::MarkdownShell::implementation
             .forward = [this] { m_editor->GoForward(); } });
 
         m_imageViewer = Features::ImageViewer::Create({ ImageScroller(), ImageView(), ImageInfo(), ImageMessage() }, { .status = status });
+        m_pdfViewer = Features::PdfViewer::Create({ PdfView(), PdfMessage() }, { .status = status });
+        m_webViewer = Features::WebViewer::Create({ SiteView(), SiteMessage(), SiteReloadButton(), SiteDevToolsButton() }, {
+            .status = status,
+            .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); } });
 
         m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
@@ -65,9 +72,14 @@ namespace winrt::MarkdownShell::implementation
             },
             .documentChanged = [this](bool resetScroll)
             {
-                // 圖片交給圖片檢視；resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
-                if (m_editor->IsImage()) m_imageViewer->Show(m_editor->CurrentFile(), !resetScroll);
+                // 圖片交給圖片檢視、PDF 交給 PDF 檢視、.html 交給網頁檢視；resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
+                auto const& file = m_editor->CurrentFile();
+                if (Core::IsImage(file)) m_imageViewer->Show(file, !resetScroll);
                 else m_imageViewer->Clear();
+                if (Core::IsPdf(file)) m_pdfViewer->Show(file, !resetScroll);
+                else m_pdfViewer->Clear();
+                if (Core::IsWebPage(file)) m_webViewer->Show(file, !resetScroll);
+                else m_webViewer->Clear();
                 m_preview->Update(resetScroll);
             },
             .textEdited = [this] { m_preview->Schedule(); },
@@ -116,7 +128,7 @@ namespace winrt::MarkdownShell::implementation
             .activeFile = [this] { return m_editor->CurrentFile(); },
             .activeText = [this]() -> std::optional<std::wstring>
             {
-                if (m_editor->CurrentFile().empty() || m_editor->IsImage()) return std::nullopt;
+                if (m_editor->CurrentFile().empty() || m_editor->IsViewOnly()) return std::nullopt;
                 return Core::CrToLf(m_editor->Text());
             },
             .replaceText = [this](std::wstring const& text) { return m_editor->ReplaceText(text); },
@@ -139,6 +151,11 @@ namespace winrt::MarkdownShell::implementation
             .refreshButton = RefreshButton(), .collapseAllButton = CollapseAllButton(),
             .owner = Microsoft::UI::GetWindowFromWindowId(AppWindow().Id()) }, {
             .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); },
+            .openSource = [this](fs::path const& path)
+            {
+                OpenFile(path, false);
+                m_tabs->ShowSource(m_tabs->ActiveId(), true);
+            },
             .status = status,
             .folderOpened = [this](fs::path const& root, bool changed)
             {
@@ -252,6 +269,7 @@ namespace winrt::MarkdownShell::implementation
         SaveTabs();
         m_settings.Save();
         m_fileTree->Stop();
+        m_webViewer->Stop();
         m_terminal->Stop();
         m_agent->Stop();
         m_mcp->Stop();

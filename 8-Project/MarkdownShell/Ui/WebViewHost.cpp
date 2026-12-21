@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Ui/WebViewHost.h"
+#include "Core/FileUrl.h"
 #include "Platform/Shell.h"
 
 using namespace winrt;
@@ -40,14 +41,38 @@ namespace Ui
         return L"https://" + hostName + L"/index.html";
     }
 
+    CoreWebView2WebResourceResponse FileResponse(CoreWebView2Environment const& env, std::filesystem::path const& file, std::wstring const& cacheControl)
+    {
+        auto notFound = [&] { return env.CreateWebResourceResponse(nullptr, 404, L"Not Found", L""); };
+        std::error_code ec;
+        if (file.empty() || !std::filesystem::is_regular_file(file, ec)) return notFound();
+        com_ptr<IStream> stream;
+        if (FAILED(SHCreateStreamOnFileEx(file.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, 0, FALSE, nullptr, stream.put())))
+        {
+            return notFound();
+        }
+        winrt::Windows::Storage::Streams::IRandomAccessStream content{ nullptr };
+        if (FAILED(CreateRandomAccessStreamOverStream(stream.get(), BSOS_DEFAULT,
+            guid_of<winrt::Windows::Storage::Streams::IRandomAccessStream>(), put_abi(content))))
+        {
+            return notFound();
+        }
+        return env.CreateWebResourceResponse(content, 200, L"OK",
+            L"Content-Type: " + Core::ContentTypeFor(file) + L"\r\nCache-Control: " + cacheControl);
+    }
+
     winrt::Windows::Foundation::IAsyncOperation<hstring> PrepareWebViewAsync(
         winrt::Microsoft::UI::Xaml::Controls::WebView2 view, WebViewSetup setup, std::function<void(std::wstring const&)> onExternal)
     {
-        auto index = setup.folder / L"index.html";
-        std::error_code ec;
-        if (!std::filesystem::exists(index, ec))
+        bool hasPage = !setup.hostName.empty();
+        if (hasPage)
         {
-            co_return hstring(L"找不到" + setup.label + L"頁面：" + index.wstring());
+            auto index = setup.folder / L"index.html";
+            std::error_code ec;
+            if (!std::filesystem::exists(index, ec))
+            {
+                co_return hstring(L"找不到" + setup.label + L"頁面：" + index.wstring());
+            }
         }
 
         Platform::UseLocalWebView2DataFolder();
@@ -73,11 +98,14 @@ namespace Ui
             settings.IsZoomControlEnabled(false);
         }
 #ifndef _DEBUG
-        settings.AreDevToolsEnabled(false);
+        settings.AreDevToolsEnabled(setup.devTools);
 #endif
-        core.SetVirtualHostNameToFolderMapping(setup.hostName, setup.folder.wstring(), CoreWebView2HostResourceAccessKind::Allow);
+        if (hasPage)
+        {
+            core.SetVirtualHostNameToFolderMapping(setup.hostName, setup.folder.wstring(), CoreWebView2HostResourceAccessKind::Allow);
+        }
 
-        auto ownPrefix = L"https://" + setup.hostName + L"/";
+        auto ownPrefix = !setup.allowedPrefix.empty() ? setup.allowedPrefix : L"https://" + setup.hostName + L"/";
         core.NavigationStarting([ownPrefix, onExternal](auto&&, CoreWebView2NavigationStartingEventArgs const& args)
         {
             std::wstring uri{ args.Uri() };

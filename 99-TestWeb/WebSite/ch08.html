@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 8 章　Workers 進階｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch08">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第三部　Developer Platform</p>
+        <h1>第 8 章　Workers 進階</h1>
+        <p class="chapter-lead">從「一個 fetch 函式」進化到真正的應用程式：用 Hono 組織 API、用 Binding 串接服務、排程、部署前端，最後用測試和 CI/CD 把它們穩穩送上線。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>用 Hono 寫出有路由、中介軟體（middleware）、輸入驗證與錯誤處理的 API。</li>
+        <li>理解 Binding 的運作方式，會用 Service Binding（含 RPC）讓 Worker 互相呼叫，並會用 Rate Limiting binding、Cache API。</li>
+        <li>用 Cron Triggers 設定排程，知道 UTC 時區與本機測試方法。</li>
+        <li>用 Static Assets 部署 SPA 或 SSR 前端，看懂 <code>not_found_handling</code> 與 <code>run_worker_first</code>。</li>
+        <li>分辨 Pages 與 Workers，新專案知道該選哪一個。</li>
+        <li>用 Vitest 寫單元測試與整合測試，並用 Workers Builds 或 GitHub Actions 建立 CI/CD。</li>
+      </ul></div>
+
+      <!-- ============================== 8.1 ============================== -->
+      <section id="s8-1">
+        <h2>8.1　使用 Hono 框架建構 API</h2>
+
+        <p>第 7 章的 <code>hello-worker</code> 用一連串 <code>if (url.pathname === ...)</code> 分辨路由。路由一多，這種寫法很快就會變得難以維護：每個路由都要自己解析參數、自己檢查 HTTP 方法、自己處理錯誤。</p>
+
+        <p><strong>Hono</strong>（日文「火焰」）是一個很小的 Web 框架，寫法跟 Express 類似，但它是照著 Web 標準 API（<code>Request</code> / <code>Response</code>）設計的，所以能直接在 Workers 上跑，不需要任何 Node.js 相容層。它的核心只有十幾 KB，啟動很快，非常適合 Isolate 這種「每次請求可能都是新環境」的執行模型。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>路由<span class="en">Routing</span></dt>
+          <dd>依照「HTTP 方法 + 路徑」決定要執行哪一段程式，例如 <code>GET /api/users/:id</code>。（注意：這跟第 7 章把 Worker 掛在網域上的 Route 是兩回事。）</dd>
+          <dt>中介軟體<span class="en">Middleware</span></dt>
+          <dd>夾在「收到請求」與「執行路由」之間的共用程式，例如記錄日誌、檢查登入、加安全標頭。可以一層一層疊起來。</dd>
+          <dt>Context（<code>c</code>）</dt>
+          <dd>Hono 傳給每個處理函式的物件，裡面有請求（<code>c.req</code>）、環境綁定（<code>c.env</code>）、<code>ExecutionContext</code>（<code>c.executionCtx</code>），以及產生回應的工具（<code>c.json()</code>、<code>c.text()</code>）。</dd>
+          <dt>Schema 驗證<span class="en">Schema Validation</span></dt>
+          <dd>先定義「資料應該長什麼樣」（欄位、型別、長度），再自動檢查使用者送來的資料，不合格就直接回 400。</dd>
+        </dl></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：洋蔥與機場安檢</span>
+          <p>Middleware 像機場的層層關卡：報到 → 安檢 → 證照查驗 → 登機門。每一關都可以放行、也可以把你攔下。通過最後一關才上得了飛機（路由處理函式）。回程時再一層層出來，所以每一關也都有機會在「回應」上加工，這就是常說的「洋蔥模型」。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Hono 中介軟體洋蔥模型">
+            <defs>
+              <marker id="ch08-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="260" rx="10"/>
+            <rect class="svg-box" x="140" y="20" width="600" height="220" rx="14"/>
+            <text class="svg-text-muted" x="160" y="44">logger()</text>
+            <rect class="svg-soft" x="200" y="55" width="520" height="170" rx="12"/>
+            <text class="svg-text-muted" x="220" y="78">secureHeaders()</text>
+            <rect class="svg-box" x="260" y="90" width="440" height="120" rx="10"/>
+            <text class="svg-text-muted" x="280" y="112">cors()（只套在 /api/*）</text>
+            <rect class="svg-primary" x="380" y="125" width="200" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="480" y="152" text-anchor="middle">路由處理函式</text>
+            <text class="svg-text-on-primary" x="480" y="172" text-anchor="middle">GET /api/hello</text>
+            <text class="svg-text" x="20" y="120">Request</text>
+            <line class="svg-line-primary" x1="20" y1="135" x2="375" y2="145" marker-end="url(#ch08-arrow1)"/>
+            <text class="svg-text" x="20" y="205">Response</text>
+            <line class="svg-line-accent" x1="375" y1="172" x2="20" y2="190" marker-end="url(#ch08-arrow1)"/>
+          </svg>
+          <figcaption>圖 8-1　Middleware 的洋蔥模型：請求由外往內穿過每一層，回應再由內往外</figcaption>
+        </figure>
+
+        <h3>建立 Hono 專案</h3>
+        <p>可以用 C3 直接選 Hono 範本，也可以在第 7 章的 <code>hello-worker</code> 裡安裝。這裡沿用 <code>hello-worker</code>：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm install hono zod @hono/zod-validator
+<span class="c"># 新專案也可以：npm create cloudflare@latest -- my-api --framework=hono</span></code></pre></div>
+
+        <h3>改寫 hello-worker</h3>
+        <p>把第 7 章的路由搬到 Hono。注意兩個重點：<code>new Hono&lt;{ Bindings: Env }&gt;()</code> 讓 <code>c.env</code> 有型別（<code>Env</code> 由 <code>npx wrangler types</code> 產生）；最後 <code>export default app</code> 就是一個合法的 Worker，因為 Hono 實作了 <code>fetch(request, env, ctx)</code>。</p>
+
+        <div class="code"><div class="code-title">src/index.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> { logger } <span class="k">from</span> <span class="s">"hono/logger"</span>;
+<span class="k">import</span> { cors } <span class="k">from</span> <span class="s">"hono/cors"</span>;
+<span class="k">import</span> { secureHeaders } <span class="k">from</span> <span class="s">"hono/secure-headers"</span>;
+<span class="k">import</span> { HTTPException } <span class="k">from</span> <span class="s">"hono/http-exception"</span>;
+<span class="k">import</span> { zValidator } <span class="k">from</span> <span class="s">"@hono/zod-validator"</span>;
+<span class="k">import</span> { z } <span class="k">from</span> <span class="s">"zod"</span>;
+
+<span class="k">const</span> app = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;();
+
+<span class="c">// 1) 全站 middleware：由上往下註冊 = 由外往內執行</span>
+app.<span class="f">use</span>(<span class="f">logger</span>());
+app.<span class="f">use</span>(<span class="f">secureHeaders</span>());
+app.<span class="f">use</span>(<span class="s">"/api/*"</span>, <span class="f">cors</span>({ origin: <span class="s">"https://example.com"</span> }));
+
+<span class="c">// 2) 路由</span>
+app.<span class="f">get</span>(<span class="s">"/"</span>, (c) =&gt; c.<span class="f">text</span>(<span class="s">`Hello from ${c.env.APP_NAME}`</span>));
+
+app.<span class="f">get</span>(<span class="s">"/whoami"</span>, (c) =&gt; {
+  <span class="k">const</span> cf = c.req.raw.cf;            <span class="c">// 第 7 章的 request.cf</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ colo: cf?.colo, country: cf?.country });
+});
+
+app.<span class="f">get</span>(<span class="s">"/api/users/:id"</span>, (c) =&gt; {
+  <span class="k">const</span> id = c.req.<span class="f">param</span>(<span class="s">"id"</span>);     <span class="c">// 路徑參數</span>
+  <span class="k">const</span> fields = c.req.<span class="f">query</span>(<span class="s">"fields"</span>); <span class="c">// ?fields=...</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ id, fields });
+});
+
+<span class="c">// 3) 輸入驗證：不合格自動回 400，合格的資料有型別</span>
+<span class="k">const</span> Hello = z.<span class="f">object</span>({
+  name: z.<span class="f">string</span>().<span class="f">min</span>(1).<span class="f">max</span>(50),
+  lang: z.<span class="f">enum</span>([<span class="s">"zh"</span>, <span class="s">"en"</span>]).<span class="f">default</span>(<span class="s">"zh"</span>),
+});
+
+<span class="hl">app.<span class="f">post</span>(<span class="s">"/api/hello"</span>, <span class="f">zValidator</span>(<span class="s">"json"</span>, Hello), (c) =&gt; {</span>
+  <span class="k">const</span> { name, lang } = c.req.<span class="f">valid</span>(<span class="s">"json"</span>);
+  <span class="c">// 背景工作：第 7 章的 waitUntil，在 Hono 裡用 c.executionCtx</span>
+  c.executionCtx.<span class="f">waitUntil</span>(
+    <span class="f">fetch</span>(c.env.LOG_ENDPOINT, { method: <span class="s">"POST"</span>, body: name })
+  );
+  <span class="k">return</span> c.<span class="f">json</span>({ message: lang === <span class="s">"zh"</span> ? <span class="s">`你好，${name}`</span> : <span class="s">`Hello, ${name}`</span> });
+});
+
+<span class="c">// 4) 統一的 404 與錯誤處理</span>
+app.<span class="f">notFound</span>((c) =&gt; c.<span class="f">json</span>({ error: <span class="s">"Not Found"</span> }, 404));
+app.<span class="f">onError</span>((err, c) =&gt; {
+  <span class="k">if</span> (err <span class="k">instanceof</span> <span class="t">HTTPException</span>) <span class="k">return</span> err.<span class="f">getResponse</span>();
+  console.<span class="f">error</span>(err);
+  <span class="k">return</span> c.<span class="f">json</span>({ error: <span class="s">"Internal Server Error"</span> }, 500);
+});
+
+<span class="k">export default</span> app;</code></pre></div>
+
+        <h3>把路由拆成多個檔案</h3>
+        <p>專案變大時，用 <code>app.route()</code> 把子路由掛上去，每個檔案負責一塊功能：</p>
+        <div class="code"><div class="code-title">src/routes/users.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+
+<span class="k">export const</span> users = <span class="k">new</span> <span class="t">Hono</span>&lt;{ Bindings: <span class="t">Env</span> }&gt;()
+  .<span class="f">get</span>(<span class="s">"/"</span>, (c) =&gt; c.<span class="f">json</span>([]))
+  .<span class="f">get</span>(<span class="s">"/:id"</span>, (c) =&gt; c.<span class="f">json</span>({ id: c.req.<span class="f">param</span>(<span class="s">"id"</span>) }));
+
+<span class="c">// src/index.ts 裡：app.route("/api/users", users);</span></code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-1　Hono 內建常用 middleware</caption>
+          <thead><tr><th>Middleware</th><th>匯入路徑</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>logger()</code></td><td><code>hono/logger</code></td><td>在 <code>wrangler tail</code> / Workers Logs 印出每個請求的方法、路徑、狀態碼與耗時</td></tr>
+            <tr><td><code>cors()</code></td><td><code>hono/cors</code></td><td>處理跨來源請求與 <code>OPTIONS</code> 預檢</td></tr>
+            <tr><td><code>secureHeaders()</code></td><td><code>hono/secure-headers</code></td><td>加上 <code>X-Content-Type-Options</code>、<code>X-Frame-Options</code> 等安全標頭</td></tr>
+            <tr><td><code>bearerAuth()</code> / <code>basicAuth()</code></td><td><code>hono/bearer-auth</code> 等</td><td>簡單的 Token / 帳密驗證</td></tr>
+            <tr><td><code>jwt()</code></td><td><code>hono/jwt</code></td><td>驗證 JWT，把 payload 放進 <code>c.get("jwtPayload")</code></td></tr>
+            <tr><td><code>etag()</code></td><td><code>hono/etag</code></td><td>自動產生 ETag，支援 304 Not Modified</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>Middleware 順序有意義</strong>：<code>app.use()</code> 必須寫在路由<strong>之前</strong>，寫在後面的對前面已註冊的路由無效。</li>
+            <li><strong><code>c.env</code> 只在請求裡才有</strong>：不要在模組最外層讀 <code>env</code>（第 7 章說過，全域只在 Isolate 裡共用，而且當時還沒有 env）。若需要依 env 建立的物件，在 middleware 裡建立後用 <code>c.set()</code> / <code>c.get()</code> 傳遞。</li>
+            <li><strong>request body 只能讀一次</strong>：用了 <code>zValidator("json")</code> 後，請改用 <code>c.req.valid("json")</code>，不要再呼叫 <code>c.req.json()</code>。</li>
+            <li><strong>同時有其他 handler 時</strong>：<code>export default app</code> 只有 <code>fetch</code>。要加 Cron（8.3）等其他 handler，請改用 <code>export default { fetch: app.fetch, scheduled }</code>。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================== 8.2 ============================== -->
+      <section id="s8-2">
+        <h2>8.2　Bindings 概念與 Service Bindings（Worker 之間呼叫）</h2>
+
+        <p>第 7 章簡單提過 <span class="term" title="Binding：在 wrangler.jsonc 宣告、執行時以 env.名稱 取得的資源連線，例如 KV、D1、R2、另一個 Worker。">Binding</span>：在 <code>wrangler.jsonc</code> 宣告一項資源，執行時就能用 <code>env.名稱</code> 拿到一個已經「接好線」的物件。這一節把它講清楚，因為第 9～11 章的 KV、D1、R2、Durable Objects、Queues、Workers AI 全部都是用 Binding 接上的。</p>
+
+        <h3>為什麼要用 Binding，而不是 URL + API Key？</h3>
+        <div class="cards">
+          <div class="card"><h4>不用管憑證</h4><p>程式裡沒有連線字串、沒有 API Key。權限由「這個 Worker 綁了什麼」決定，Key 不會外洩到 Git。</p></div>
+          <div class="card"><h4>不走公開網路</h4><p>呼叫在 Cloudflare 內部完成，常常就在同一台機器上，比打 HTTPS API 快得多。</p></div>
+          <div class="card accent"><h4>有型別、可換環境</h4><p><code>wrangler types</code> 產生型別；staging 與 production 綁不同資源，程式碼完全不用改。</p></div>
+        </div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：飯店房卡</span>
+          <p>Binding 像飯店房卡。櫃台（<code>wrangler.jsonc</code>）事先設定好這張卡能開哪些門：健身房、某間房、停車場。你拿著卡（<code>env</code>）直接刷就進得去，不需要每次報帳號密碼；卡片上沒寫的門，就算知道位置也打不開。</p>
+        </div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-2　常見 Binding 類型與介紹章節</caption>
+          <thead><tr><th>Binding</th><th><code>wrangler.jsonc</code> 鍵</th><th>用途</th><th>章節</th></tr></thead>
+          <tbody>
+            <tr><td>環境變數 / Secret</td><td><code>vars</code> / <code>wrangler secret</code></td><td>設定值</td><td>第 7 章</td></tr>
+            <tr><td>Service Binding</td><td><code>services</code></td><td>呼叫另一個 Worker</td><td>本節</td></tr>
+            <tr><td>Rate Limiting</td><td><code>ratelimits</code></td><td>簡易速率限制</td><td>本節</td></tr>
+            <tr><td>Static Assets</td><td><code>assets.binding</code></td><td>讀取靜態檔</td><td>8.4</td></tr>
+            <tr><td>KV / D1 / R2 / Hyperdrive</td><td><code>kv_namespaces</code> / <code>d1_databases</code> / <code>r2_buckets</code> / <code>hyperdrive</code></td><td>儲存</td><td>第 9 章</td></tr>
+            <tr><td>Durable Objects / Queues / Workflows</td><td><code>durable_objects</code> / <code>queues</code> / <code>workflows</code></td><td>狀態與非同步</td><td>第 10 章</td></tr>
+            <tr><td>Workers AI / Vectorize</td><td><code>ai</code> / <code>vectorize</code></td><td>AI</td><td>第 11 章</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Service Bindings：Worker 呼叫 Worker</h3>
+        <p>當系統長大，常會拆成好幾個 Worker：對外的 API 閘道、驗證服務、寄信服務……。<strong>Service Binding</strong> 讓一個 Worker 直接呼叫另一個 Worker，<strong>不經過公開網路、沒有額外延遲</strong>，被呼叫的 Worker 甚至可以完全不對外開放（關掉 workers.dev、也不掛 Route）。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 250" role="img" aria-label="Service Binding 架構">
+            <defs>
+              <marker id="ch08-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="250" rx="10"/>
+            <rect class="svg-box" x="20" y="95" width="110" height="60" rx="8"/>
+            <text class="svg-text" x="75" y="130" text-anchor="middle">使用者</text>
+            <line class="svg-line" x1="130" y1="125" x2="225" y2="125" marker-end="url(#ch08-arrow2)"/>
+            <text class="svg-text-muted" x="178" y="115" text-anchor="middle">HTTPS</text>
+
+            <rect class="svg-soft" x="210" y="20" width="530" height="210" rx="12"/>
+            <text class="svg-text-muted" x="225" y="42">Cloudflare 內部（不經過公開網路）</text>
+
+            <rect class="svg-primary" x="230" y="90" width="170" height="70" rx="8"/>
+            <text class="svg-text-on-primary" x="315" y="120" text-anchor="middle">api-gateway</text>
+            <text class="svg-text-on-primary" x="315" y="142" text-anchor="middle">（對外，Route）</text>
+
+            <rect class="svg-box" x="540" y="55" width="180" height="60" rx="8"/>
+            <text class="svg-text" x="630" y="82" text-anchor="middle">auth-service</text>
+            <text class="svg-text-muted" x="630" y="102" text-anchor="middle">不對外</text>
+            <rect class="svg-box" x="540" y="145" width="180" height="60" rx="8"/>
+            <text class="svg-text" x="630" y="172" text-anchor="middle">mail-service</text>
+            <text class="svg-text-muted" x="630" y="192" text-anchor="middle">不對外</text>
+
+            <line class="svg-line-accent" x1="400" y1="110" x2="535" y2="85" marker-end="url(#ch08-arrow2)"/>
+            <text class="svg-text" x="468" y="88" text-anchor="middle">env.AUTH</text>
+            <line class="svg-line-accent" x1="400" y1="140" x2="535" y2="175" marker-end="url(#ch08-arrow2)"/>
+            <text class="svg-text" x="468" y="180" text-anchor="middle">env.MAIL</text>
+          </svg>
+          <figcaption>圖 8-2　用 Service Binding 拆分服務：只有閘道對外，內部服務只能透過 Binding 呼叫</figcaption>
+        </figure>
+
+        <p>Service Binding 有兩種呼叫方式：</p>
+        <div class="table-wrap"><table>
+          <caption>表 8-3　Service Binding 的兩種呼叫方式</caption>
+          <thead><tr><th></th><th>HTTP 風格（fetch）</th><th>RPC 風格（建議）</th></tr></thead>
+          <tbody>
+            <tr><td>呼叫方式</td><td><code>env.AUTH.fetch(request)</code></td><td><code>await env.AUTH.verify(token)</code></td></tr>
+            <tr><td>被呼叫端</td><td>一般的 <code>fetch</code> handler</td><td>繼承 <code>WorkerEntrypoint</code> 的類別，公開方法就是 API</td></tr>
+            <tr><td>傳遞資料</td><td>自己序列化成 HTTP body</td><td>直接傳物件、陣列、Date 等，回傳值也有型別</td></tr>
+            <tr><td>適合</td><td>轉發整個請求（代理）</td><td>內部服務之間互相呼叫</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>RPC<span class="en">Remote Procedure Call</span></dt>
+          <dd>遠端程序呼叫。呼叫另一個服務的函式，寫起來就像呼叫本地函式一樣，網路傳輸與序列化由框架處理。</dd>
+          <dt>Entrypoint<span class="en">進入點</span></dt>
+          <dd>Worker 對外「開放的門」。<code>export default</code> 是預設進入點；另外用 <code>export class X extends WorkerEntrypoint</code> 可以開出具名進入點，讓不同呼叫者看到不同的方法。</dd>
+        </dl></div>
+
+        <p><strong>被呼叫端</strong>：<code>auth-service</code></p>
+        <div class="code"><div class="code-title">auth-service/src/index.ts</div><pre><code><span class="k">import</span> { WorkerEntrypoint } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+
+<span class="k">export interface</span> <span class="t">User</span> { id: <span class="t">string</span>; role: <span class="s">"admin"</span> | <span class="s">"member"</span> }
+
+<span class="c">// 具名進入點：只能透過 Service Binding 呼叫</span>
+<span class="k">export class</span> <span class="t">AuthService</span> <span class="k">extends</span> <span class="t">WorkerEntrypoint</span>&lt;<span class="t">Env</span>&gt; {
+  <span class="k">async</span> <span class="f">verify</span>(token: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">User</span> | <span class="t">null</span>&gt; {
+    <span class="k">if</span> (token !== <span class="k">this</span>.env.DEMO_TOKEN) <span class="k">return null</span>;   <span class="c">// this.env 取得自己的 Binding</span>
+    <span class="k">return</span> { id: <span class="s">"u_1"</span>, role: <span class="s">"admin"</span> };
+  }
+}
+
+<span class="c">// 預設進入點：不對外時仍需要一個 fetch，直接回 404</span>
+<span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>() { <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"Not Found"</span>, { status: 404 }); },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</code></pre></div>
+
+        <div class="code"><div class="code-title">auth-service/wrangler.jsonc</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"auth-service"</span>,
+  <span class="s">"main"</span>: <span class="s">"src/index.ts"</span>,
+  <span class="s">"compatibility_date"</span>: <span class="s">"2026-11-01"</span>,
+  <span class="hl"><span class="s">"workers_dev"</span>: <span class="k">false</span>,       <span class="c">// 不開 workers.dev 網址</span></span>
+  <span class="s">"preview_urls"</span>: <span class="k">false</span>
+}</code></pre></div>
+
+        <p><strong>呼叫端</strong>：在 <code>hello-worker</code> 加上 Service Binding，並寫一個 Hono middleware 檢查 Token：</p>
+        <div class="code"><div class="code-title">hello-worker/wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"services"</span>: [
+    { <span class="s">"binding"</span>: <span class="s">"AUTH"</span>, <span class="s">"service"</span>: <span class="s">"auth-service"</span>, <span class="s">"entrypoint"</span>: <span class="s">"AuthService"</span> }
+  ]
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">hello-worker/src/index.ts（節錄）</div><pre><code><span class="k">import</span> { createMiddleware } <span class="k">from</span> <span class="s">"hono/factory"</span>;
+
+<span class="k">type</span> <span class="t">Vars</span> = { user: { id: <span class="t">string</span>; role: <span class="t">string</span> } };
+
+<span class="k">const</span> requireAuth = <span class="f">createMiddleware</span>&lt;{ Bindings: <span class="t">Env</span>; Variables: <span class="t">Vars</span> }&gt;(<span class="k">async</span> (c, next) =&gt; {
+  <span class="k">const</span> token = c.req.<span class="f">header</span>(<span class="s">"Authorization"</span>)?.<span class="f">replace</span>(<span class="s">"Bearer "</span>, <span class="s">""</span>) ?? <span class="s">""</span>;
+  <span class="hl"><span class="k">const</span> user = <span class="k">await</span> c.env.AUTH.<span class="f">verify</span>(token);   <span class="c">// 像呼叫本地函式</span></span>
+  <span class="k">if</span> (!user) <span class="k">return</span> c.<span class="f">json</span>({ error: <span class="s">"Unauthorized"</span> }, 401);
+  c.<span class="f">set</span>(<span class="s">"user"</span>, user);
+  <span class="k">await</span> <span class="f">next</span>();
+});
+
+app.<span class="f">get</span>(<span class="s">"/api/me"</span>, requireAuth, (c) =&gt; c.<span class="f">json</span>(c.<span class="f">get</span>(<span class="s">"user"</span>)));</code></pre></div>
+
+        <p>本機開發時，在兩個終端機分別 <code>npx wrangler dev</code>，Wrangler 會自動把兩個本機 Worker 接起來；也可以一次啟動：<code>npx wrangler dev -c wrangler.jsonc -c ../auth-service/wrangler.jsonc</code>（第一個是主 Worker）。</p>
+
+        <div class="callout tip"><span class="box-title">費用：拆服務不會讓請求數翻倍</span>
+          <p>透過 Service Binding 呼叫另一個 Worker，<strong>不會另外收一次請求費</strong>，只計算各自實際使用的 CPU time。所以「拆成多個小 Worker」在費用上幾乎沒有懲罰。但要注意：一次請求裡被 Binding 叫起來的 Worker 會和呼叫者共用子請求與同時連線數（6 條）的限制。</p>
+        </div>
+
+        <h3>Rate Limiting binding：在程式裡做速率限制</h3>
+        <p>第 5 章的 Rate Limiting 規則是在 WAF 層依 IP、路徑計數。若你想依「登入使用者 ID」「API Key」等只有程式才知道的值來限流，就用 Rate Limiting binding：</p>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"ratelimits"</span>: [
+    {
+      <span class="s">"name"</span>: <span class="s">"API_LIMITER"</span>,
+      <span class="s">"namespace_id"</span>: <span class="s">"1001"</span>,                 <span class="c">// 帳號內唯一的正整數字串</span>
+      <span class="s">"simple"</span>: { <span class="s">"limit"</span>: 100, <span class="s">"period"</span>: 60 }   <span class="c">// period 只能是 10 或 60 秒</span>
+    }
+  ]
+}</code></pre></div>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code>app.<span class="f">use</span>(<span class="s">"/api/*"</span>, requireAuth, <span class="k">async</span> (c, next) =&gt; {
+  <span class="k">const</span> { success } = <span class="k">await</span> c.env.API_LIMITER.<span class="f">limit</span>({ key: c.<span class="f">get</span>(<span class="s">"user"</span>).id });
+  <span class="k">if</span> (!success) <span class="k">return</span> c.<span class="f">json</span>({ error: <span class="s">"Too Many Requests"</span> }, 429);
+  <span class="k">await</span> <span class="f">next</span>();
+});</code></pre></div>
+        <div class="callout warn"><span class="box-title">陷阱：它是「大概」的限制</span>
+          <p>計數是<strong>每個機房各自計算</strong>，而且是最終一致（eventually consistent），短時間內可能超出設定值一些。用來擋濫用很好；如果是「每月只能呼叫 1,000 次」這種要精確計費的配額，請用第 10 章的 Durable Objects。另外，key 建議用使用者 ID 或 API Key，不要只用 IP（共用 NAT 的人會互相影響）。</p>
+        </div>
+
+        <h3>Cache API 與 <code>fetch</code> 的 <code>cf</code> 選項</h3>
+        <p>第 3 章說過，Route 上的 Worker 在快取<strong>之前</strong>執行，所以 Worker 自己產生的回應預設不會被 CDN 快取。要在 Worker 裡用快取，有兩條路：</p>
+        <div class="table-wrap"><table>
+          <caption>表 8-4　Worker 裡使用快取的兩種方式</caption>
+          <thead><tr><th></th><th><code>fetch(url, { cf: {...} })</code></th><th>Cache API（<code>caches.default</code>）</th></tr></thead>
+          <tbody>
+            <tr><td>快取什麼</td><td>對 Origin 發出的子請求回應</td><td>任何你自己放進去的 Response（例如算好的 JSON）</td></tr>
+            <tr><td>常用選項</td><td><code>cacheTtl</code>、<code>cacheEverything</code>、<code>cacheTtlByStatus</code>；<code>cacheKey</code> 僅 Enterprise</td><td><code>match()</code>、<code>put()</code>、<code>delete()</code></td></tr>
+            <tr><td>範圍</td><td>走一般 CDN 快取（含 Tiered Cache）</td><td><strong>只在當下這個機房</strong>，不會複製到其他機房</td></tr>
+            <tr><td>自訂 Cache Key</td><td>Enterprise 才能用 <code>cacheKey</code></td><td>任何方案都可以：自己組一個 Request 當 key</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="code"><div class="code-title">src/cache.ts：快取 Origin 回應與自訂 Cache Key</div><pre><code><span class="c">// 方式一：讓子請求走 CDN 快取，200 存 5 分鐘、404 存 30 秒、5xx 不存</span>
+<span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://origin.example.com/api/products"</span>, {
+  cf: { cacheEverything: <span class="k">true</span>, cacheTtlByStatus: { <span class="s">"200-299"</span>: 300, <span class="s">"404"</span>: 30, <span class="s">"500-599"</span>: 0 } },
+});
+
+<span class="c">// 方式二：Cache API，自己決定 Cache Key（忽略 utm_* 與語系以外的參數）</span>
+app.<span class="f">get</span>(<span class="s">"/api/report"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(c.req.url);
+  <span class="k">const</span> keyUrl = <span class="k">new</span> <span class="t">URL</span>(url.origin + url.pathname);
+  keyUrl.searchParams.<span class="f">set</span>(<span class="s">"lang"</span>, url.searchParams.<span class="f">get</span>(<span class="s">"lang"</span>) ?? <span class="s">"zh"</span>);
+  <span class="k">const</span> cacheKey = <span class="k">new</span> <span class="t">Request</span>(keyUrl.toString(), { method: <span class="s">"GET"</span> });
+
+  <span class="k">const</span> cache = caches.default;
+  <span class="k">const</span> hit = <span class="k">await</span> cache.<span class="f">match</span>(cacheKey);
+  <span class="k">if</span> (hit) <span class="k">return</span> hit;
+
+  <span class="k">const</span> body = <span class="k">await</span> <span class="f">buildExpensiveReport</span>(c.env);   <span class="c">// 假設很花時間</span>
+  <span class="k">const</span> res = <span class="k">new</span> <span class="t">Response</span>(JSON.<span class="f">stringify</span>(body), {
+    headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span>, <span class="s">"Cache-Control"</span>: <span class="s">"public, max-age=600"</span> },
+  });
+  c.executionCtx.<span class="f">waitUntil</span>(cache.<span class="f">put</span>(cacheKey, res.<span class="f">clone</span>()));  <span class="c">// 不讓使用者等寫入</span>
+  <span class="k">return</span> res;
+});</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">Cache API 的陷阱</span>
+          <ul>
+            <li><strong>帶 <code>Set-Cookie</code> 的回應不會被存</strong>；<code>stale-while-revalidate</code> 也不支援。</li>
+            <li><code>cache.delete()</code> 只刪<strong>這個機房</strong>的副本。要全球清除，還是要用第 3 章的 Purge（例如搭配 <code>Cache-Tag</code>）。</li>
+            <li>在 Dashboard 編輯器的預覽、Playground 裡快取操作沒有效果；請用自訂網域實測。</li>
+            <li><code>put()</code> 只接受 GET 請求當 key；POST 請求請另組一個 GET Request 當 key。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================== 8.3 ============================== -->
+      <section id="s8-3">
+        <h2>8.3　Cron Triggers 排程</h2>
+
+        <p>有些工作不是由使用者請求觸發，而是「每天凌晨三點清資料」「每五分鐘檢查一次外部服務」。傳統做法要找一台伺服器跑 <code>crontab</code>；在 Workers 上，只要加一個 <code>scheduled</code> handler 加上 Cron 運算式即可，Cloudflare 會準時叫醒你的 Worker。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Cron 運算式<span class="en">Cron Expression</span></dt>
+          <dd>用五個欄位描述「什麼時候執行」的字串：<code>分 時 日 月 星期</code>。來自 Unix 的 cron 排程工具。</dd>
+          <dt>UTC<span class="en">Coordinated Universal Time</span></dt>
+          <dd>世界協調時間。台灣時間 = UTC + 8 小時。</dd>
+          <dt>冪等<span class="en">Idempotent</span></dt>
+          <dd>同一件事做一次和做兩次，結果一樣。例如「把狀態設成已過期」是冪等的，「餘額加 100」就不是。</dd>
+        </dl></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-5　Cron 運算式範例（注意都是 UTC）</caption>
+          <thead><tr><th>運算式</th><th>意思（UTC）</th><th>台灣時間</th></tr></thead>
+          <tbody>
+            <tr><td><code>*/5 * * * *</code></td><td>每 5 分鐘</td><td>每 5 分鐘</td></tr>
+            <tr><td><code>0 * * * *</code></td><td>每小時整點</td><td>每小時整點</td></tr>
+            <tr><td><code>0 19 * * *</code></td><td>每天 19:00</td><td>每天 03:00（隔天）</td></tr>
+            <tr><td><code>30 0 * * MON</code></td><td>每週一 00:30</td><td>每週一 08:30</td></tr>
+            <tr><td><code>0 16 L * *</code></td><td>每月最後一天 16:00</td><td>每月 1 日 00:00</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>設定與程式</h3>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"triggers"</span>: {
+    <span class="s">"crons"</span>: [<span class="s">"*/5 * * * *"</span>, <span class="s">"0 19 * * *"</span>]
+  }
+}</code></pre></div>
+
+        <p>一個 Worker 可以有多個排程，<code>controller.cron</code> 會告訴你這次是哪一個觸發的。搭配 Hono 時，把 <code>export default</code> 改成物件：</p>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">async function</span> <span class="f">scheduled</span>(controller: <span class="t">ScheduledController</span>, env: <span class="t">Env</span>, ctx: <span class="t">ExecutionContext</span>) {
+  <span class="k">switch</span> (controller.cron) {
+    <span class="k">case</span> <span class="s">"*/5 * * * *"</span>: {
+      <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://example.com/healthz"</span>);
+      <span class="k">if</span> (!res.ok) ctx.<span class="f">waitUntil</span>(<span class="f">notify</span>(env, <span class="s">`healthz ${res.status}`</span>));
+      <span class="k">break</span>;
+    }
+    <span class="k">case</span> <span class="s">"0 19 * * *"</span>:
+      <span class="c">// 每天台灣 03:00 清理過期資料（第 9 章接上 D1）</span>
+      console.<span class="f">log</span>(<span class="s">"cleanup at"</span>, <span class="k">new</span> <span class="t">Date</span>(controller.scheduledTime).<span class="f">toISOString</span>());
+      <span class="k">break</span>;
+  }
+}
+
+<span class="hl"><span class="k">export default</span> { fetch: app.fetch, scheduled } <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</span></code></pre></div>
+
+        <h3>本機測試</h3>
+        <p>本機不會真的等時間到。<code>npx wrangler dev</code> 啟動後，打一個特殊網址就能模擬觸發：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler dev
+<span class="c"># 另開一個終端機；cron 參數裡的空白用 + 代替</span>
+<span class="p">$</span> curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"</code></pre></div>
+        <p>部署後，可在 Dashboard 的 Worker →「Settings」→「Trigger Events」看到排程，在「Observability」看到每次執行的紀錄。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-6　Cron Triggers 限制</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>每個帳號的 Cron Trigger 數</td><td>5</td><td>250</td></tr>
+            <tr><td>每次執行的 CPU time</td><td>10 ms</td><td>間隔 &lt; 1 小時：30 秒；間隔 ≥ 1 小時：15 分鐘</td></tr>
+            <tr><td>設定生效時間</td><td colspan="2">修改後最多約 15 分鐘才會全球生效</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>時區永遠是 UTC</strong>，不能設定。「台灣凌晨三點」要寫成 <code>0 19 * * *</code>。</li>
+            <li><strong>排程計費與一般請求相同</strong>：每 5 分鐘一次，一個月約 8,640 次請求。Free 方案每天 10 萬次額度夠用，但 CPU time 只有 10 ms。</li>
+            <li><strong>要設計成冪等</strong>：分散式系統裡，偶爾可能重試或重疊執行；不要寫「每次執行就加一」這種邏輯。</li>
+            <li><strong>一次做不完的工作</strong>：大量資料處理別硬塞在 Cron 裡，改由 Cron 把工作丟進第 10 章的 Queues 或 Workflows 分批處理。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================== 8.4 ============================== -->
+      <section id="s8-4">
+        <h2>8.4　Static Assets：用 Workers 部署前端（含 SPA / SSR 框架）</h2>
+
+        <p>過去在 Cloudflare 放前端要用 Pages。現在 Worker 本身就能附帶一個資料夾的靜態檔（HTML、CSS、JS、圖片），一次部署：<strong>前端與 API 在同一個 Worker、同一個網域</strong>，沒有 CORS 問題。最重要的是：<strong>靜態檔的請求免費且不限次數</strong>，不算進 Workers 的請求數。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>SPA<span class="en">Single Page Application</span></dt>
+          <dd>單頁應用（React、Vue 等）。只有一個 <code>index.html</code>，換頁由前端 JavaScript 處理。所以伺服器收到 <code>/users/42</code> 這種路徑時，也要回 <code>index.html</code>，否則重新整理會 404。</dd>
+          <dt>SSR<span class="en">Server-Side Rendering</span></dt>
+          <dd>伺服器端渲染。每次請求由伺服器（這裡是 Worker）產生 HTML 再送出，對 SEO 和首屏速度較好。Next.js、Nuxt、Astro、React Router、SvelteKit 都支援。</dd>
+          <dt>Vite 外掛<span class="en">@cloudflare/vite-plugin</span></dt>
+          <dd>Cloudflare 官方的 Vite 外掛，讓 <code>vite dev</code> 直接在 workerd 裡執行你的 Worker，前端與後端用同一套開發伺服器。</dd>
+        </dl></div>
+
+        <h3>請求怎麼分流？</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="Static Assets 請求分流流程">
+            <defs>
+              <marker id="ch08-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="270" rx="10"/>
+            <rect class="svg-box" x="20" y="105" width="110" height="56" rx="8"/>
+            <text class="svg-text" x="75" y="138" text-anchor="middle">請求</text>
+            <line class="svg-line" x1="130" y1="133" x2="175" y2="133" marker-end="url(#ch08-arrow3)"/>
+
+            <rect class="svg-soft" x="180" y="95" width="170" height="76" rx="8"/>
+            <text class="svg-text" x="265" y="125" text-anchor="middle">符合</text>
+            <text class="svg-text" x="265" y="147" text-anchor="middle">run_worker_first？</text>
+
+            <line class="svg-line-primary" x1="265" y1="95" x2="265" y2="55" />
+            <line class="svg-line-primary" x1="265" y1="55" x2="545" y2="55" marker-end="url(#ch08-arrow3)"/>
+            <text class="svg-text-muted" x="400" y="47" text-anchor="middle">是</text>
+
+            <line class="svg-line" x1="350" y1="133" x2="395" y2="133" marker-end="url(#ch08-arrow3)"/>
+            <text class="svg-text-muted" x="372" y="124" text-anchor="middle">否</text>
+            <rect class="svg-soft" x="400" y="95" width="140" height="76" rx="8"/>
+            <text class="svg-text" x="470" y="125" text-anchor="middle">有對應的</text>
+            <text class="svg-text" x="470" y="147" text-anchor="middle">靜態檔？</text>
+
+            <line class="svg-line-accent" x1="470" y1="171" x2="470" y2="215" marker-end="url(#ch08-arrow3)"/>
+            <text class="svg-text-muted" x="485" y="198">有</text>
+            <rect class="svg-accent" x="380" y="220" width="180" height="40" rx="8"/>
+            <text class="svg-text-on-accent" x="470" y="245" text-anchor="middle">直接回檔案（免費）</text>
+
+            <line class="svg-line" x1="540" y1="133" x2="575" y2="133"/>
+            <line class="svg-line" x1="575" y1="133" x2="575" y2="80" marker-end="url(#ch08-arrow3)"/>
+            <text class="svg-text-muted" x="590" y="118">沒有</text>
+            <rect class="svg-primary" x="550" y="30" width="190" height="48" rx="8"/>
+            <text class="svg-text-on-primary" x="645" y="59" text-anchor="middle">執行 Worker（計費）</text>
+
+            <text class="svg-text-muted" x="600" y="180">※ 沒有 Worker（只有 assets）時，</text>
+            <text class="svg-text-muted" x="600" y="200">　「沒有」改走 not_found_handling：</text>
+            <text class="svg-text-muted" x="600" y="220">　SPA 回 index.html，</text>
+            <text class="svg-text-muted" x="600" y="240">　或回 404.html</text>
+          </svg>
+          <figcaption>圖 8-3　預設「靜態檔優先」：找得到檔案就直接回應，不會執行 Worker、也不計費</figcaption>
+        </figure>
+
+        <h3>範例：React SPA + Hono API</h3>
+        <p>假設前端用 Vite 打包到 <code>dist/</code>，API 都在 <code>/api/*</code>：</p>
+        <div class="code"><div class="code-title">wrangler.jsonc</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"hello-worker"</span>,
+  <span class="s">"main"</span>: <span class="s">"src/index.ts"</span>,
+  <span class="s">"compatibility_date"</span>: <span class="s">"2026-11-01"</span>,
+  <span class="hl"><span class="s">"assets"</span>: {</span>
+    <span class="s">"directory"</span>: <span class="s">"./dist"</span>,                         <span class="c">// 要上傳的資料夾</span>
+    <span class="s">"binding"</span>: <span class="s">"ASSETS"</span>,                           <span class="c">// 程式裡用 env.ASSETS 讀檔</span>
+    <span class="s">"not_found_handling"</span>: <span class="s">"single-page-application"</span>, <span class="c">// 找不到檔案回 index.html</span>
+    <span class="s">"run_worker_first"</span>: [<span class="s">"/api/*"</span>]                 <span class="c">// /api 一律先進 Worker</span>
+  }
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code>app.<span class="f">get</span>(<span class="s">"/api/hello"</span>, (c) =&gt; c.<span class="f">json</span>({ ok: <span class="k">true</span> }));
+
+<span class="c">// 進到 Worker 但不是 API 的請求，交還給靜態檔處理</span>
+app.<span class="f">all</span>(<span class="s">"*"</span>, (c) =&gt; c.env.ASSETS.<span class="f">fetch</span>(c.req.raw));</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-7　<code>assets</code> 常用設定</caption>
+          <thead><tr><th>鍵</th><th>值</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td><code>directory</code></td><td>路徑</td><td>要上傳的靜態檔資料夾（用 Vite 外掛時可省略，由外掛決定）</td></tr>
+            <tr><td><code>binding</code></td><td>名稱</td><td>讓 Worker 用 <code>env.ASSETS.fetch()</code> 讀取靜態檔</td></tr>
+            <tr><td rowspan="2"><code>not_found_handling</code></td><td><code>"single-page-application"</code></td><td>找不到檔案時回 <code>index.html</code>（200），給 SPA 用</td></tr>
+            <tr><td><code>"404-page"</code></td><td>回最近的 <code>404.html</code>（404），給靜態網站用</td></tr>
+            <tr><td><code>run_worker_first</code></td><td><code>true</code> 或路徑陣列</td><td>符合的路徑先執行 Worker；可用 <code>!/api/docs/*</code> 排除</td></tr>
+            <tr><td><code>html_handling</code></td><td><code>"auto-trailing-slash"</code> 等</td><td>控制 <code>/about</code> 與 <code>/about/</code>、<code>.html</code> 副檔名的轉址行為</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>SSR 框架</h3>
+        <p>Next.js、Astro、React Router、Nuxt、SvelteKit 等都可以部署到 Workers。最簡單的方式是用 C3 建立，它會幫你接好 Vite 外掛或框架轉接器（adapter）：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm create cloudflare@latest -- my-site --framework=astro
+<span class="p">$</span> npm create cloudflare@latest -- my-app --framework=react-router
+<span class="c"># Next.js 使用 OpenNext 轉接器（@opennextjs/cloudflare）</span>
+<span class="p">$</span> npm create cloudflare@latest -- my-next --framework=next</code></pre></div>
+        <p>這類專案的結構都一樣：框架把「靜態資源」放進 assets，把「伺服器端程式」編譯成 Worker 的 <code>main</code>。所以本章學的 Binding、Cron、Service Binding 在 SSR 框架裡一樣能用（框架通常提供讀取 <code>env</code> 的方法）。</p>
+
+        <h3><code>_headers</code> 與 <code>_redirects</code></h3>
+        <p>在靜態檔資料夾放這兩個純文字檔，就能替靜態檔加標頭、設轉址，不必寫程式：</p>
+        <div class="code"><div class="code-title">public/_headers</div><pre><code>/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/*
+  X-Frame-Options: DENY</code></pre></div>
+        <div class="code"><div class="code-title">public/_redirects</div><pre><code>/old-blog/*  /blog/:splat  301
+/docs        https://docs.example.com  302</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-8　Static Assets 限制與計費</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>每個版本的檔案數</td><td>20,000</td><td>100,000（需 Wrangler 4.34.0 以上）</td></tr>
+            <tr><td>單一檔案大小</td><td>25 MiB</td><td>25 MiB</td></tr>
+            <tr><td>靜態檔請求</td><td colspan="2"><strong>免費、不限次數</strong>，儲存也不另收費</td></tr>
+            <tr><td><code>run_worker_first</code> 符合的請求</td><td colspan="2">會執行 Worker，按 Workers 請求計費；Free 超額時回 429</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>SPA 模式下 API 打錯路徑會拿到 <code>index.html</code></strong>：前端 <code>fetch("/api/usr")</code> 得到 200 + HTML，解析 JSON 時才爆炸。用 <code>run_worker_first: ["/api/*"]</code> 讓 API 路徑一定進 Worker，並在 Hono 裡回 JSON 404。</li>
+            <li><strong>Worker 的程式碼不會「保護」靜態檔</strong>：沒列在 <code>run_worker_first</code> 的檔案會直接送出，你寫的登入檢查根本不會執行。需要保護的頁面請列入 <code>run_worker_first</code>，或改用第 12 章的 Access。</li>
+            <li><strong>大檔案（影片、使用者上傳）不要放 assets</strong>：25 MiB 上限且每次部署都要上傳，改放第 9 章的 R2。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================== 8.5 ============================== -->
+      <section id="s8-5">
+        <h2>8.5　Pages 與 Workers 的關係與選擇</h2>
+
+        <p><strong>Cloudflare Pages</strong> 是較早推出的「前端託管」產品：連上 Git、自動建置、每個分支有預覽網址，伺服器端程式則放在 <code>functions/</code> 資料夾（Pages Functions，底層其實就是 Workers）。</p>
+
+        <p>隨著 Workers 加入 Static Assets、Workers Builds、預覽網址，兩者的功能已經大幅重疊，而且 Cloudflare 新功能都優先做在 Workers。官方的遷移指南也明白指出 Workers 的功能範圍「明顯更廣」。<strong>新專案請直接選 Workers</strong>；既有的 Pages 專案仍然受支援，不急著搬。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：套餐 vs 單點</span>
+          <p>Pages 像速食套餐：漢堡、薯條、飲料固定組合，點起來很快，但想把薯條換沙拉就不行。Workers + Static Assets 像單點：同樣能點到套餐的內容，還可以加點 Cron、Durable Objects、Queues，想怎麼配都行。</p>
+        </div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-9　Pages 與 Workers（含 Static Assets）比較</caption>
+          <thead><tr><th>功能</th><th>Pages</th><th>Workers</th></tr></thead>
+          <tbody>
+            <tr><td>靜態檔託管、<code>_headers</code> / <code>_redirects</code></td><td>✔</td><td>✔</td></tr>
+            <tr><td>Git 連動自動部署、預覽網址</td><td>✔</td><td>✔（Workers Builds、<code>preview_urls</code>）</td></tr>
+            <tr><td>檔案式路由 <code>functions/</code></td><td>✔ 原生</td><td>需轉換，或改用 Hono / HonoX</td></tr>
+            <tr><td>Cron Triggers</td><td>✘</td><td>✔</td></tr>
+            <tr><td>Durable Objects</td><td>需另建 Worker</td><td>✔ 直接定義</td></tr>
+            <tr><td>Queue consumer、Rate Limiting binding、Email Workers</td><td>✘</td><td>✔</td></tr>
+            <tr><td>Workers Logs、Logpush、Tail Workers、Source Maps</td><td>✘</td><td>✔</td></tr>
+            <tr><td>漸進式部署（Gradual Deployments）</td><td>✘</td><td>✔</td></tr>
+            <tr><td>掛在網域的子路徑（例如 <code>example.com/app/*</code>）</td><td>✘</td><td>✔（Route）</td></tr>
+            <tr><td>網域 DNS 不在 Cloudflare 也能綁自訂網域</td><td>✔</td><td>✘</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>從 Pages 搬到 Workers 的要點</h3>
+        <ol class="steps">
+          <li>在 <code>wrangler.jsonc</code> 把 <code>pages_build_output_dir</code> 改成 <code>assets.directory</code>，並加上 <code>name</code>、<code>compatibility_date</code>。</li>
+          <li>純靜態網站：不用 <code>main</code>；SPA 記得設 <code>not_found_handling: "single-page-application"</code>（Pages 是自動判斷的，Workers 要明講）。</li>
+          <li>有 <code>functions/</code>：改寫成 Hono 路由放進 <code>main</code>，或用 <code>npx wrangler pages functions build</code> 編譯成 Worker。</li>
+          <li><code>_headers</code>、<code>_redirects</code> 原樣保留即可。</li>
+          <li>部署並測試後，再把自訂網域從 Pages 專案移到 Worker。</li>
+        </ol>
+      </section>
+
+      <!-- ============================== 8.6 ============================== -->
+      <section id="s8-6">
+        <h2>8.6　測試（Vitest 整合）與 CI/CD（GitHub Actions / Workers Builds）</h2>
+
+        <p>Worker 一部署就是全球生效，壞掉也是全球一起壞。所以「改完先跑測試、通過才自動部署」特別重要。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Vitest</dt>
+          <dd>Vite 生態系的測試框架，API 與 Jest 幾乎一樣（<code>describe</code> / <code>it</code> / <code>expect</code>），速度快、原生支援 TypeScript。</dd>
+          <dt>單元測試 vs 整合測試<span class="en">Unit / Integration Test</span></dt>
+          <dd>單元測試直接呼叫某個函式或 handler；整合測試則像真實使用者一樣送 HTTP 請求給整個 Worker，連 middleware、路由一起驗證。</dd>
+          <dt>CI/CD<span class="en">Continuous Integration / Continuous Deployment</span></dt>
+          <dd>持續整合 / 持續部署。每次推送程式碼，自動跑測試；通過就自動部署。</dd>
+        </dl></div>
+
+        <h3>Vitest 整合：在 workerd 裡跑測試</h3>
+        <p>Cloudflare 提供 <code>@cloudflare/vitest-plugin</code>。它的重點是：<strong>測試本身就在 workerd 裡執行</strong>（跟線上同一個 runtime），讀得到 <code>wrangler.jsonc</code> 裡設定的 Binding（KV、D1 等會用 Miniflare 模擬）。所以你不需要自己 mock <code>env</code>。</p>
+
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm install -D vitest @cloudflare/vitest-plugin</code></pre></div>
+
+        <div class="code"><div class="code-title">vitest.config.ts</div><pre><code><span class="k">import</span> { cloudflareTest } <span class="k">from</span> <span class="s">"@cloudflare/vitest-plugin"</span>;
+<span class="k">import</span> { defineConfig } <span class="k">from</span> <span class="s">"vitest/config"</span>;
+
+<span class="k">export default</span> <span class="f">defineConfig</span>({
+  plugins: [
+    <span class="f">cloudflareTest</span>({
+      wrangler: { configPath: <span class="s">"./wrangler.jsonc"</span> },
+      <span class="c">// 測試專用的覆寫，例如給 Secret 一個假值</span>
+      miniflare: { bindings: { DEMO_TOKEN: <span class="s">"test-token"</span> } },
+    }),
+  ],
+});</code></pre></div>
+
+        <div class="code"><div class="code-title">test/index.spec.ts</div><pre><code><span class="k">import</span> { env, exports } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+<span class="k">import</span> { createExecutionContext, waitOnExecutionContext, createScheduledController } <span class="k">from</span> <span class="s">"cloudflare:test"</span>;
+<span class="k">import</span> { describe, it, expect } <span class="k">from</span> <span class="s">"vitest"</span>;
+<span class="k">import</span> worker <span class="k">from</span> <span class="s">"../src/index"</span>;
+
+<span class="f">describe</span>(<span class="s">"hello-worker"</span>, () =&gt; {
+  <span class="c">// 整合測試：像真的使用者一樣打 Worker</span>
+  <span class="f">it</span>(<span class="s">"POST /api/hello 回傳問候"</span>, <span class="k">async</span> () =&gt; {
+    <span class="k">const</span> res = <span class="k">await</span> exports.default.<span class="f">fetch</span>(<span class="s">"https://example.com/api/hello"</span>, {
+      method: <span class="s">"POST"</span>,
+      headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+      body: JSON.<span class="f">stringify</span>({ name: <span class="s">"小明"</span> }),
+    });
+    <span class="f">expect</span>(res.status).<span class="f">toBe</span>(200);
+    <span class="f">expect</span>(<span class="k">await</span> res.<span class="f">json</span>()).<span class="f">toEqual</span>({ message: <span class="s">"你好，小明"</span> });
+  });
+
+  <span class="f">it</span>(<span class="s">"輸入不合格回 400"</span>, <span class="k">async</span> () =&gt; {
+    <span class="k">const</span> res = <span class="k">await</span> exports.default.<span class="f">fetch</span>(<span class="s">"https://example.com/api/hello"</span>, {
+      method: <span class="s">"POST"</span>, headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> }, body: <span class="s">"{}"</span>,
+    });
+    <span class="f">expect</span>(res.status).<span class="f">toBe</span>(400);
+  });
+
+  <span class="c">// 單元測試：直接呼叫 scheduled handler</span>
+  <span class="f">it</span>(<span class="s">"每日清理排程可正常執行"</span>, <span class="k">async</span> () =&gt; {
+    <span class="k">const</span> ctrl = <span class="f">createScheduledController</span>({ cron: <span class="s">"0 19 * * *"</span>, scheduledTime: <span class="k">new</span> <span class="t">Date</span>() });
+    <span class="k">const</span> ctx = <span class="f">createExecutionContext</span>();
+    <span class="k">await</span> worker.<span class="f">scheduled</span>(ctrl, env, ctx);
+    <span class="k">await</span> <span class="f">waitOnExecutionContext</span>(ctx);   <span class="c">// 等 waitUntil 的背景工作做完</span>
+  });
+});</code></pre></div>
+
+        <div class="code"><div class="code-title">package.json（節錄）</div><pre><code>{
+  <span class="s">"scripts"</span>: {
+    <span class="s">"dev"</span>: <span class="s">"wrangler dev"</span>,
+    <span class="s">"test"</span>: <span class="s">"vitest run"</span>,
+    <span class="s">"deploy"</span>: <span class="s">"wrangler deploy"</span>,
+    <span class="s">"cf-typegen"</span>: <span class="s">"wrangler types"</span>
+  }
+}</code></pre></div>
+
+        <div class="callout note"><span class="box-title">版本提醒</span>
+          <p>目前的整合套件是 <code>@cloudflare/vitest-plugin</code>（需 Vitest 4.1 以上），整合測試用 <code>cloudflare:workers</code> 的 <code>exports.default.fetch()</code>。網路上較舊的文章會寫 <code>@cloudflare/vitest-pool-workers</code>、<code>defineWorkersConfig</code> 與 <code>SELF.fetch()</code>，那是舊版寫法，看到時要能認得。另外，Static Assets 不會透過 <code>exports</code> 提供，要測前端檔案請另外用 <code>wrangler dev</code> 或 E2E 工具。</p>
+        </div>
+
+        <h3>CI/CD 的兩條路</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 240" role="img" aria-label="兩種 CI/CD 流程">
+            <defs>
+              <marker id="ch08-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="240" rx="10"/>
+            <rect class="svg-box" x="20" y="90" width="120" height="60" rx="8"/>
+            <text class="svg-text" x="80" y="117" text-anchor="middle">git push</text>
+            <text class="svg-text-muted" x="80" y="137" text-anchor="middle">GitHub / GitLab</text>
+
+            <text class="svg-title" x="230" y="35">A. Workers Builds（Cloudflare 幫你建置）</text>
+            <line class="svg-line-primary" x1="140" y1="105" x2="225" y2="65" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-primary" x="230" y="45" width="150" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="305" y="72" text-anchor="middle">npm run build</text>
+            <line class="svg-line-primary" x1="380" y1="67" x2="420" y2="67" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-primary" x="425" y="45" width="140" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="495" y="72" text-anchor="middle">npm test</text>
+            <line class="svg-line-primary" x1="565" y1="67" x2="605" y2="67" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-primary" x="610" y="45" width="130" height="44" rx="8"/>
+            <text class="svg-text-on-primary" x="675" y="72" text-anchor="middle">wrangler deploy</text>
+
+            <text class="svg-title" x="230" y="140">B. GitHub Actions（自己的 Runner）</text>
+            <line class="svg-line-accent" x1="140" y1="135" x2="225" y2="170" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-accent" x="230" y="150" width="150" height="44" rx="8"/>
+            <text class="svg-text-on-accent" x="305" y="177" text-anchor="middle">npm ci + test</text>
+            <line class="svg-line-accent" x1="380" y1="172" x2="420" y2="172" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-accent" x="425" y="150" width="140" height="44" rx="8"/>
+            <text class="svg-text-on-accent" x="495" y="177" text-anchor="middle">wrangler-action</text>
+            <line class="svg-line-accent" x1="565" y1="172" x2="605" y2="172" marker-end="url(#ch08-arrow4)"/>
+            <rect class="svg-soft-accent" x="610" y="150" width="130" height="44" rx="8"/>
+            <text class="svg-text" x="675" y="177" text-anchor="middle">Cloudflare API</text>
+            <text class="svg-text-muted" x="495" y="220" text-anchor="middle">需要 CLOUDFLARE_API_TOKEN / ACCOUNT_ID</text>
+          </svg>
+          <figcaption>圖 8-4　Workers Builds 由 Cloudflare 代勞；GitHub Actions 則在自己的流程中呼叫 Wrangler</figcaption>
+        </figure>
+
+        <h3>A. Workers Builds：最省事</h3>
+        <ol class="steps">
+          <li>Dashboard →「Workers &amp; Pages」→ 選你的 Worker →「Settings」→「Builds」→「Connect」，授權 GitHub 或 GitLab 並選擇 repo。（新專案也可以在「Create application」直接從 repo 建立。）</li>
+          <li>設定建置指令，例如 <code>npm run build &amp;&amp; npm test</code>；部署指令預設是 <code>npx wrangler deploy</code>。</li>
+          <li>非正式分支（non-production branch）的部署指令用 <code>npx wrangler versions upload</code>：只上傳新版本並產生<strong>預覽網址</strong>，不影響正式流量（第 7 章的版本概念）。</li>
+          <li>Build 環境變數（例如前端打包需要的 <code>VITE_API_BASE</code>）在「Build variables」設定；Worker 執行時的 Secret 仍用 <code>wrangler secret put</code>。</li>
+        </ol>
+        <div class="callout warn"><span class="box-title">常見失敗原因</span>
+          <p>Dashboard 上的 Worker 名稱必須和 repo 根目錄 <code>wrangler.jsonc</code> 的 <code>name</code> 一致，否則建置會失敗。monorepo 請在設定中指定「Root directory」。</p>
+        </div>
+
+        <h3>B. GitHub Actions：彈性最大</h3>
+        <p>已經有 GitHub Actions 流程、或要在部署前跑資料庫 migration 等步驟時，用官方的 <code>cloudflare/wrangler-action</code>。Token 建立方式在第 13 章詳述（用「Edit Cloudflare Workers」範本），先存成 repo 的 Secrets：<code>CLOUDFLARE_API_TOKEN</code>、<code>CLOUDFLARE_ACCOUNT_ID</code>。</p>
+        <div class="code"><div class="code-title">.github/workflows/deploy.yml</div><pre><code>name: Deploy hello-worker
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+      <span class="c"># PR：只上傳版本，取得預覽網址</span>
+      - if: github.event_name == 'pull_request'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: versions upload --message "PR #${{ github.event.number }}"
+
+      <span class="c"># main：正式部署</span>
+      - if: github.ref == 'refs/heads/main' &amp;&amp; github.event_name == 'push'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 8-10　Workers Builds 與 GitHub Actions 比較</caption>
+          <thead><tr><th></th><th>Workers Builds</th><th>GitHub Actions</th></tr></thead>
+          <tbody>
+            <tr><td>設定</td><td>Dashboard 點幾下</td><td>自己寫 YAML</td></tr>
+            <tr><td>API Token</td><td>不用自己管</td><td>需建立並保管 Token</td></tr>
+            <tr><td>免費額度</td><td>Free：每月 3,000 分鐘、同時 1 個建置；Paid：6,000 分鐘、同時 6 個（超額每分鐘 $0.005）</td><td>依 GitHub 方案</td></tr>
+            <tr><td>單次建置上限</td><td>20 分鐘</td><td>依 GitHub 設定</td></tr>
+            <tr><td>PR 預覽網址</td><td>內建，非正式分支自動產生</td><td>用 <code>versions upload</code> 自己組</td></tr>
+            <tr><td>適合</td><td>單純的 Worker / 前端專案</td><td>需要多步驟、多服務、核准流程的團隊</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>兩條路只選一條</strong>：同時開 Workers Builds 和 GitHub Actions 會重複部署，誰最後完成誰贏。</li>
+            <li><strong>Dashboard 上手動改的設定會被覆蓋</strong>：<code>wrangler deploy</code> 以 <code>wrangler.jsonc</code> 為準（第 7 章 <code>keep_vars</code> 例外）。讓 Git 成為唯一的真相來源。</li>
+            <li><strong>Token 權限要最小化</strong>：只給需要的帳號與權限，不要用 Global API Key（第 1 章）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li><strong>Hono</strong> 用 Web 標準 API 打造，<code>export default app</code> 就是 Worker；用 middleware 處理日誌、CORS、驗證，用 <code>zValidator</code> 驗證輸入。</li>
+          <li><strong>Binding</strong> 是「免憑證、走內部網路、有型別」的資源連線。<strong>Service Binding</strong> 讓 Worker 互相呼叫，RPC 風格（<code>WorkerEntrypoint</code>）最好用，而且不另收請求費。</li>
+          <li><strong>Rate Limiting binding</strong> 是每機房、大概的限制；精確配額請用 Durable Objects。<strong>Cache API</strong> 只作用在當下機房，自訂 Cache Key 任何方案都能做。</li>
+          <li><strong>Cron Triggers</strong> 一律 UTC，用 <code>/cdn-cgi/local/scheduled</code> 本機測試，工作要設計成冪等。</li>
+          <li><strong>Static Assets</strong> 的請求免費；SPA 設 <code>not_found_handling</code>，API 路徑用 <code>run_worker_first</code>。</li>
+          <li><strong>新專案選 Workers</strong>，Pages 仍可用但新功能以 Workers 為主。</li>
+          <li><strong>Vitest</strong> 在 workerd 裡跑測試；CI/CD 選 Workers Builds（省事）或 GitHub Actions（彈性），PR 用 <code>versions upload</code> 產生預覽。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>把第 7 章的 <code>hello-worker</code> 改寫成 Hono，加上 <code>logger()</code>、<code>secureHeaders()</code>，並為 <code>POST /api/hello</code> 加上 zod 驗證。用 <code>curl</code> 送一個缺少 <code>name</code> 的請求，確認回 400。</li>
+          <li>建立 <code>auth-service</code>（<code>workers_dev: false</code>），用 RPC 提供 <code>verify(token)</code>，在 <code>hello-worker</code> 用 Service Binding 呼叫它保護 <code>/api/me</code>。部署後確認 auth-service 沒有任何公開網址可以連。</li>
+          <li>加一個 Cron：每天台灣時間早上 9 點呼叫 <code>https://example.com/healthz</code>。先算出 UTC 的 Cron 運算式，再用 <code>/cdn-cgi/local/scheduled</code> 本機觸發。</li>
+          <li>用 <code>npm create vite@latest</code> 建一個 React 前端，打包到 <code>dist/</code>，設定 <code>not_found_handling</code> 與 <code>run_worker_first</code>，讓同一個 Worker 同時提供前端與 <code>/api/*</code>。重新整理 <code>/about</code> 不應出現 404。</li>
+          <li>為練習 1 寫三個 Vitest 測試（成功、400、404），再挑 Workers Builds 或 GitHub Actions 其中一種建立 CI/CD，開一個 PR 確認取得預覽網址。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

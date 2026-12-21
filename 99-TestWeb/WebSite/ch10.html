@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 10 章　狀態、非同步與工作流程｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch10">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第三部　Developer Platform</p>
+        <h1>第 10 章　狀態、非同步與工作流程</h1>
+        <p class="chapter-lead">Worker 本身「沒有記憶、做完就走」。本章學三個補足這件事的工具：讓大家排隊找同一個人的 Durable Objects、把工作丟到背景慢慢做的 Queues，以及能跑好幾天、中途失敗還能接著做的 Workflows。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說明 Durable Objects「全球唯一、一次只處理一件事」的特性，並用它做出精確的每日配額計數器。</li>
+        <li>使用 WebSocket Hibernation API 寫一個聊天室，理解休眠如何省下費用。</li>
+        <li>用 Queues 把耗時工作移到背景，設定重試與 Dead Letter Queue，並寫出可重複執行（冪等）的 Consumer。</li>
+        <li>用 Workflows 撰寫多步驟、可等待數天、失敗會自動重試的流程，並知道撰寫時的規則。</li>
+        <li>能判斷 Cron、Queue、Workflow、Durable Object Alarm 各自適合的情境。</li>
+      </ul></div>
+
+      <!-- ===================== 10.1 ===================== -->
+      <section id="s10-1">
+        <h2>10.1　Durable Objects：強一致性、單一實體、SQLite 儲存</h2>
+
+        <h3>為什麼需要它</h3>
+        <p>第 7 章說過，同一個 Worker 會同時在世界各地成千上萬個 Isolate 裡執行，彼此不共享記憶體；第 9 章的 KV 又是最終一致。這在多數情況都沒問題，但遇到下面這些需求就麻煩了：</p>
+        <ul>
+          <li><strong>精確計數</strong>：「每位使用者每天最多呼叫 100 次」——第 8 章的 Rate Limiting binding 是每機房、最終一致，只能「大約」擋住。</li>
+          <li><strong>搶購／庫存</strong>：只剩 1 件商品，兩個人同時按下購買，只能有一個人成功。</li>
+          <li><strong>即時協作</strong>：聊天室、白板、多人遊戲，所有人必須連到「同一個地方」才能互相看到。</li>
+        </ul>
+        <p>這些問題的共同點是：<strong>需要一個「大家都去找它」的單一協調者</strong>。Durable Objects（以下簡稱 DO）就是這個協調者。</p>
+
+        <div class="callout analogy"><span class="box-title">比喻：每個帳戶一位專屬行員</span>
+          <p>想像一家全球連鎖銀行，每個帳戶都配一位專屬行員，而且這位行員全世界只有一個。不管你在台北還是倫敦的分行（Worker）辦事，分行都會把你的單子轉給這位行員。行員一次只處理一張單子，處理完才叫下一號，所以帳戶餘額絕不會算錯。行員手邊有一本只屬於這個帳戶的帳簿（SQLite 儲存），下班（閒置）時帳簿會收進保險庫，明天再拿出來。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Durable Object<span class="en">Durable Object</span></dt>
+          <dd>一個 JavaScript class 的「實體」，有全球唯一的 ID。同一個 ID 在任何時刻，全世界最多只會有一個實體在執行；它有自己私有、強一致的儲存空間。</dd>
+          <dt>命名空間<span class="en">Namespace</span></dt>
+          <dd>一個 DO class 對應一個 Namespace。透過 Binding 取得 Namespace 後，可以用名稱或 ID 找到其中的某個實體。</dd>
+          <dt>Stub<span class="en">Stub</span></dt>
+          <dd>指向某個 DO 實體的「遙控器」。對 Stub 呼叫方法，實際上是送 RPC 到那個實體所在的機房執行。</dd>
+          <dt>Actor 模型<span class="en">Actor model</span></dt>
+          <dd>一種並行設計：每個 Actor 有自己的狀態，外界只能透過送訊息請它做事，它一次處理一則訊息。DO 就是 Actor 模型的實作。</dd>
+          <dt>Alarm<span class="en">Alarm</span></dt>
+          <dd>DO 專屬的鬧鐘。可以指定未來某個時間點，讓這個實體醒來執行 <code>alarm()</code> 方法。每個實體同時只能有一個 Alarm。</dd>
+          <dt>逐出<span class="en">Eviction</span></dt>
+          <dd>DO 閒置一段時間後，平台會把它從記憶體移除。記憶體裡的變數會消失，但寫進儲存空間的資料會保留，下次有請求時再重新建構。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="各地 Worker 依名稱找到同一個 Durable Object">
+            <defs>
+              <marker id="ch10-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="300"/>
+            <text class="svg-title" x="110" y="26" text-anchor="middle">各地機房的 Worker</text>
+            <text class="svg-title" x="610" y="26" text-anchor="middle">Durable Objects（全球各一）</text>
+
+            <rect class="svg-box" x="20" y="45" width="180" height="50" rx="8"/>
+            <text class="svg-text" x="110" y="68" text-anchor="middle">台北 Worker</text>
+            <text class="svg-text-muted" x="110" y="86" text-anchor="middle">user:42 的請求</text>
+            <rect class="svg-box" x="20" y="125" width="180" height="50" rx="8"/>
+            <text class="svg-text" x="110" y="148" text-anchor="middle">東京 Worker</text>
+            <text class="svg-text-muted" x="110" y="166" text-anchor="middle">user:42 的請求</text>
+            <rect class="svg-box" x="20" y="205" width="180" height="50" rx="8"/>
+            <text class="svg-text" x="110" y="228" text-anchor="middle">法蘭克福 Worker</text>
+            <text class="svg-text-muted" x="110" y="246" text-anchor="middle">user:7 的請求</text>
+
+            <rect class="svg-primary" x="480" y="60" width="260" height="80" rx="10"/>
+            <text class="svg-text-on-primary" x="610" y="88" text-anchor="middle">QuotaCounter「user:42」</text>
+            <text class="svg-text-on-primary" x="610" y="110" text-anchor="middle">一次處理一個請求</text>
+            <text class="svg-text-on-primary" x="610" y="128" text-anchor="middle">私有 SQLite</text>
+
+            <rect class="svg-soft-accent" x="480" y="190" width="260" height="70" rx="10"/>
+            <text class="svg-text" x="610" y="220" text-anchor="middle">QuotaCounter「user:7」</text>
+            <text class="svg-text-muted" x="610" y="242" text-anchor="middle">另一個獨立實體，互不影響</text>
+
+            <line class="svg-line-primary" x1="200" y1="70" x2="476" y2="90" marker-end="url(#ch10-arrow1)"/>
+            <line class="svg-line-primary" x1="200" y1="150" x2="476" y2="112" marker-end="url(#ch10-arrow1)"/>
+            <line class="svg-line-accent" x1="200" y1="230" x2="476" y2="225" marker-end="url(#ch10-arrow1)"/>
+            <text class="svg-text-muted" x="335" y="62" text-anchor="middle">getByName("user:42")</text>
+            <text class="svg-text-muted" x="335" y="270" text-anchor="middle">getByName("user:7")</text>
+          </svg>
+          <figcaption>圖 10-1　不同機房的 Worker 只要用同一個名稱，就會連到同一個 DO 實體</figcaption>
+        </figure>
+
+        <p>DO 的「規模化單位」是<strong>實體的數量</strong>，不是單一實體的效能。一個實體大約只能承受每秒 1,000 個請求（軟性上限），但你可以有幾百萬個實體。所以設計時要把資料<strong>切得夠細</strong>：一個使用者一個、一個聊天室一個、一件商品一個，而不是整個網站共用一個。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 10-1　KV、D1、Durable Objects 比較</caption>
+          <thead><tr><th>項目</th><th>KV</th><th>D1</th><th>Durable Objects</th></tr></thead>
+          <tbody>
+            <tr><td>一致性</td><td>最終一致（約 60 秒）</td><td>強一致（單一主庫）</td><td>強一致（每個實體）</td></tr>
+            <tr><td>並行控制</td><td>無，後寫覆蓋</td><td>SQL 交易</td><td>單執行緒，天生不會競爭</td></tr>
+            <tr><td>擴展方式</td><td>全球讀取快取</td><td>多個小資料庫</td><td>大量小實體</td></tr>
+            <tr><td>能否執行程式</td><td>否</td><td>否</td><td>可以（它本身就是程式）</td></tr>
+            <tr><td>典型用途</td><td>設定、快取</td><td>關聯式業務資料</td><td>計數、鎖、即時協作、每使用者狀態</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>範例：精確的每日配額</h3>
+        <p>第 5、8 章承諾過要做「精確配額」。我們替 <code>hello-worker</code> 加一個 <code>QuotaCounter</code>：每位使用者一個實體，記錄每天用了幾次。</p>
+
+        <p><strong>步驟 1：在 wrangler.jsonc 宣告 Binding 與 Migration。</strong>DO 的 class 新增、改名、刪除都要寫 Migration，而且 <code>tag</code> 要一路累加，不能修改已部署的舊項目。</p>
+        <div class="code"><div class="code-title">hello-worker/wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"durable_objects"</span>: {
+    <span class="s">"bindings"</span>: [
+      { <span class="s">"name"</span>: <span class="s">"QUOTA"</span>, <span class="s">"class_name"</span>: <span class="s">"QuotaCounter"</span> }
+    ]
+  },
+  <span class="s">"migrations"</span>: [
+<span class="hl">    { <span class="s">"tag"</span>: <span class="s">"v1"</span>, <span class="s">"new_sqlite_classes"</span>: [<span class="s">"QuotaCounter"</span>] }</span>
+  ]
+}</code></pre></div>
+        <div class="callout warn"><span class="box-title">一定要用 new_sqlite_classes</span>
+          <p>DO 有兩種儲存後端：新的 <strong>SQLite</strong> 與舊的 Key-Value 後端（用 <code>new_classes</code> 宣告）。官方建議所有新專案都用 SQLite；Workers Free 方案也只能用 SQLite 版。<strong>class 建立後不能切換後端</strong>，選錯只能另建新 class 再搬資料。</p>
+        </div>
+
+        <p><strong>步驟 2：寫 DO class。</strong>繼承 <code>cloudflare:workers</code> 的 <code>DurableObject</code>，公開方法就能被 RPC 呼叫。</p>
+        <div class="code"><div class="code-title">src/quota.ts</div><pre><code><span class="k">import</span> { DurableObject } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+
+<span class="k">export class</span> <span class="t">QuotaCounter</span> <span class="k">extends</span> <span class="t">DurableObject</span>&lt;<span class="t">Env</span>&gt; {
+  <span class="k">private</span> sql: <span class="t">SqlStorage</span>;
+
+  <span class="k">constructor</span>(ctx: <span class="t">DurableObjectState</span>, env: <span class="t">Env</span>) {
+    <span class="k">super</span>(ctx, env);
+    <span class="k">this</span>.sql = ctx.storage.sql;
+    <span class="c">// 每次實體被建構都會執行；IF NOT EXISTS 讓它可重複執行</span>
+    <span class="k">this</span>.sql.<span class="f">exec</span>(
+      <span class="s">"CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, count INTEGER NOT NULL)"</span>
+    );
+  }
+
+  <span class="c">// 公開方法 = RPC 介面</span>
+  <span class="k">async</span> <span class="f">consume</span>(limit: <span class="t">number</span>): <span class="t">Promise</span>&lt;{ allowed: <span class="t">boolean</span>; remaining: <span class="t">number</span> }&gt; {
+    <span class="k">const</span> day = <span class="k">new</span> <span class="t">Date</span>().<span class="f">toISOString</span>().<span class="f">slice</span>(<span class="s">0</span>, <span class="s">10</span>); <span class="c">// UTC 日期</span>
+    <span class="k">const</span> used = <span class="k">this</span>.sql
+      .<span class="f">exec</span>&lt;{ count: <span class="t">number</span> }&gt;(<span class="s">"SELECT count FROM usage WHERE day = ?"</span>, day)
+      .<span class="f">toArray</span>()[<span class="s">0</span>]?.count ?? <span class="s">0</span>;
+
+    <span class="k">if</span> (used &gt;= limit) <span class="k">return</span> { allowed: <span class="k">false</span>, remaining: <span class="s">0</span> };
+
+    <span class="c">// 讀和寫之間不會有別的請求插隊：同一實體一次只處理一件事</span>
+<span class="hl">    <span class="k">this</span>.sql.<span class="f">exec</span>(</span>
+<span class="hl">      <span class="s">"INSERT INTO usage (day, count) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET count = count + 1"</span>,</span>
+<span class="hl">      day</span>
+<span class="hl">    );</span>
+
+    <span class="c">// 沒排鬧鐘就排一個：明天 UTC 0 點清掉舊資料</span>
+    <span class="k">if</span> ((<span class="k">await</span> <span class="k">this</span>.ctx.storage.<span class="f">getAlarm</span>()) === <span class="k">null</span>) {
+      <span class="k">const</span> tomorrow = <span class="k">new</span> <span class="t">Date</span>(day + <span class="s">"T00:00:00Z"</span>).<span class="f">getTime</span>() + <span class="s">86_400_000</span>;
+      <span class="k">await</span> <span class="k">this</span>.ctx.storage.<span class="f">setAlarm</span>(tomorrow);
+    }
+    <span class="k">return</span> { allowed: <span class="k">true</span>, remaining: limit - used - <span class="s">1</span> };
+  }
+
+  <span class="c">// 鬧鐘響了會呼叫這個方法</span>
+  <span class="k">async</span> <span class="f">alarm</span>() {
+    <span class="k">const</span> today = <span class="k">new</span> <span class="t">Date</span>().<span class="f">toISOString</span>().<span class="f">slice</span>(<span class="s">0</span>, <span class="s">10</span>);
+    <span class="k">this</span>.sql.<span class="f">exec</span>(<span class="s">"DELETE FROM usage WHERE day &lt; ?"</span>, today);
+  }
+}</code></pre></div>
+
+        <p><strong>步驟 3：在主程式匯出 class，並寫 middleware 呼叫它。</strong>DO class <strong>必須從 Worker 的主入口檔案 export</strong>，Wrangler 才找得到。</p>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">import</span> { createMiddleware } <span class="k">from</span> <span class="s">"hono/factory"</span>;
+<span class="hl"><span class="k">export</span> { QuotaCounter } <span class="k">from</span> <span class="s">"./quota"</span>;</span>
+
+<span class="k">const</span> dailyQuota = (limit: <span class="t">number</span>) =&gt;
+  <span class="f">createMiddleware</span>&lt;{ Bindings: <span class="t">Env</span>; Variables: <span class="t">Vars</span> }&gt;(<span class="k">async</span> (c, next) =&gt; {
+    <span class="k">const</span> user = c.<span class="f">get</span>(<span class="s">"user"</span>);                         <span class="c">// 由第 8 章的 requireAuth 放入</span>
+<span class="hl">    <span class="k">const</span> stub = c.env.QUOTA.<span class="f">getByName</span>(<span class="s">`user:${user.id}`</span>); <span class="c">// 同名 = 同一個實體</span></span>
+<span class="hl">    <span class="k">const</span> { allowed, remaining } = <span class="k">await</span> stub.<span class="f">consume</span>(limit);</span>
+    c.<span class="f">header</span>(<span class="s">"X-Quota-Remaining"</span>, <span class="t">String</span>(remaining));
+    <span class="k">if</span> (!allowed) <span class="k">return</span> c.<span class="f">json</span>({ error: <span class="s">"今日額度已用完"</span> }, <span class="s">429</span>);
+    <span class="k">await</span> <span class="f">next</span>();
+  });
+
+app.<span class="f">post</span>(<span class="s">"/api/report"</span>, requireAuth, <span class="f">dailyQuota</span>(<span class="s">100</span>), <span class="k">async</span> (c) =&gt; {
+  <span class="c">// …昂貴的工作…</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ ok: <span class="k">true</span> });
+});</code></pre></div>
+        <p>執行 <code>npx wrangler types</code> 後，<code>Env.QUOTA</code> 的型別會是 <code>DurableObjectNamespace&lt;QuotaCounter&gt;</code>，<code>stub.consume()</code> 就有完整的型別提示。<code>getByName(name)</code> 是 <code>idFromName(name)</code> 加 <code>get(id)</code> 的簡寫；如果不需要可讀的名稱（例如「每建立一個文件就開一個新實體」），可以用 <code>newUniqueId()</code> 產生隨機 ID，把 ID 字串存進 D1 以後再用 <code>idFromString()</code> 找回來。</p>
+
+        <h3>生命週期與「一次一件事」的真正意思</h3>
+        <ol class="steps">
+          <li><strong>第一次被呼叫</strong>：平台在<strong>靠近第一個請求的機房</strong>建立實體，執行 constructor。之後這個實體的位置就固定了（不會跟著使用者搬家）。</li>
+          <li><strong>處理請求</strong>：請求排隊，一個一個進來。</li>
+          <li><strong>閒置</strong>：沒有請求一段時間後被逐出記憶體；<code>this</code> 上的變數全部消失，SQLite 資料保留。</li>
+          <li><strong>再次被呼叫</strong>：重新執行 constructor，再處理請求。</li>
+        </ol>
+        <p>「一次一件事」由兩道閘門保證：<strong>Input gate</strong> 讓實體在等待<em>自己的儲存空間</em>時不接新事件；<strong>Output gate</strong> 讓回應在資料真正寫入磁碟前不送出。所以在同一個方法裡讀了再寫，中間不會被插隊。<strong>但是</strong>，如果你在中間 <code>await fetch(...)</code> 呼叫外部服務，閘門會打開，其他請求可以進來執行——這時就可能產生競爭。</p>
+
+        <div class="callout tip"><span class="box-title">需要非同步初始化時</span>
+          <p>constructor 不能 <code>await</code>。若要在處理任何請求前先完成初始化（例如從外部載入設定），用 <code>ctx.blockConcurrencyWhile(async () =&gt; { … })</code>，它會擋住所有請求直到完成。不要在裡面做太久的事，否則所有請求都會卡住。</p>
+        </div>
+
+        <h3>位置與資料駐留</h3>
+        <ul>
+          <li><strong>Location hint</strong>：<code>env.QUOTA.getByName(name, { locationHint: "apac" })</code>，在實體<strong>第一次建立時</strong>建議放在哪個區域，例如你知道使用者都在亞太。</li>
+          <li><strong>Jurisdiction</strong>：<code>env.QUOTA.jurisdiction("eu").getByName(name)</code>，保證資料只存在歐盟境內，用於 GDPR 等法規需求。</li>
+        </ul>
+
+        <h3>限制與計費</h3>
+        <div class="table-wrap"><table>
+          <caption>表 10-2　SQLite 版 Durable Objects 主要限制與計費（2026）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>請求數</td><td>每日 10 萬</td><td>每月含 100 萬，超過 $0.15／百萬</td></tr>
+            <tr><td>執行時間（Duration）</td><td>每日 13,000 GB-s</td><td>每月含 40 萬 GB-s，超過 $12.50／百萬 GB-s</td></tr>
+            <tr><td>讀取列數</td><td>每日 500 萬</td><td>每月含 250 億，超過 $0.001／百萬</td></tr>
+            <tr><td>寫入列數</td><td>每日 10 萬</td><td>每月含 5,000 萬，超過 $1.00／百萬</td></tr>
+            <tr><td>儲存量</td><td>帳號合計 5 GB</td><td>每月含 5 GB-月，超過 $0.20／GB-月</td></tr>
+            <tr><td>每個實體儲存上限</td><td colspan="2">10 GB</td></tr>
+            <tr><td>DO class 數量</td><td>100</td><td>500</td></tr>
+            <tr><td>每個實體吞吐量</td><td colspan="2">約每秒 1,000 個請求（軟性上限）</td></tr>
+            <tr><td>每請求 CPU</td><td colspan="2">預設 30 秒，可用 <code>limits.cpu_ms</code> 調高到 5 分鐘</td></tr>
+            <tr><td>單一值／單列大小</td><td colspan="2">2 MB；SQL 敘述最長 100 KB、綁定參數最多 100 個</td></tr>
+          </tbody>
+        </table></div>
+        <p>Duration 是「實體在記憶體裡的時間 × 128 MB」，只要實體醒著就算，<strong>即使只是在 <code>await</code> 外部服務</strong>。這和 Workers 只算 CPU time 不同，也是下一節 Hibernation 存在的原因。</p>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>全站只用一個 DO</strong>：例如 <code>getByName("global-counter")</code>。所有請求都排同一條隊，很快就撞到每秒約 1,000 請求的上限，而且全世界的請求都要繞到那一個機房。要切細，真的需要全站總數就用多個分片再加總。</li>
+            <li><strong>把資料只放在 <code>this</code> 上</strong>：實體隨時可能被逐出或重啟，記憶體只能當快取，真正的狀態要寫進 <code>ctx.storage</code>。</li>
+            <li><strong>改 class 名稱或刪除 class 忘了寫 Migration</strong>：要用 <code>renamed_classes</code> / <code>deleted_classes</code> 並新增 tag，否則部署會失敗；刪除 class 會連同資料一起刪掉。</li>
+            <li><strong>Alarm 是「至少一次」</strong>：失敗會自動重試，所以 <code>alarm()</code> 要能重複執行不出錯（上例的 DELETE 就是）。</li>
+            <li><strong>在 DO 裡 <code>await</code> 外部 API 期間會被插隊</strong>：需要「讀→呼叫外部→寫」完全不被打斷時，要自己設計狀態（例如先寫入「處理中」標記）。</li>
+          </ul>
+        </div>
+
+        <div class="callout note"><span class="box-title">測試 DO</span>
+          <p>第 8 章的 Vitest 設定可以直接測 DO：在測試中用 <code>env.QUOTA.getByName("user:test")</code> 取得 Stub 呼叫方法；需要檢查內部狀態時，<code>cloudflare:test</code> 提供 <code>runInDurableObject(stub, (instance, state) =&gt; …)</code>，可以直接讀實體的儲存；<code>runDurableObjectAlarm(stub)</code> 則能立刻觸發鬧鐘。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 10.2 ===================== -->
+      <section id="s10-2">
+        <h2>10.2　WebSocket 與 Hibernation API（即時應用）</h2>
+
+        <h3>觀念：為什麼聊天室要用 DO</h3>
+        <p>一般 HTTP 是「問一句答一句」，伺服器沒辦法主動推訊息給瀏覽器。WebSocket 則是一條<strong>一直開著的雙向管線</strong>，伺服器有新訊息就能立刻推送。</p>
+        <p>問題是：聊天室裡的 A 連到台北的 Worker，B 連到東京的 Worker，A 送出的訊息要怎麼送到 B 那條連線？答案是讓同一個聊天室的所有 WebSocket 都<strong>接到同一個 DO</strong>，由它負責廣播。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>WebSocket<span class="en">WebSocket</span></dt>
+          <dd>建立在 HTTP 之上的長連線協定。瀏覽器先送一個帶 <code>Upgrade: websocket</code> 標頭的請求，伺服器回 <code>101 Switching Protocols</code>，之後雙方可以隨時互傳訊息。</dd>
+          <dt>休眠<span class="en">Hibernation</span></dt>
+          <dd>DO 沒事做時，平台把它從記憶體移除，但<strong>WebSocket 連線仍由 Cloudflare 幫忙保持</strong>；有新訊息進來才把 DO 叫醒。休眠期間不收 Duration 費。</dd>
+          <dt>廣播<span class="en">Broadcast</span></dt>
+          <dd>把一則訊息送給房間內所有連線。</dd>
+          <dt>附件<span class="en">Attachment</span></dt>
+          <dd>綁在每條 WebSocket 上的一小份資料（例如使用者名稱），休眠後仍會保留，醒來時可以讀回。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="WebSocket 連線與 Hibernation 生命週期">
+            <defs>
+              <marker id="ch10-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="300"/>
+            <rect class="svg-box" x="20" y="20" width="110" height="34" rx="6"/>
+            <text class="svg-text" x="75" y="42" text-anchor="middle">瀏覽器 A</text>
+            <rect class="svg-box" x="20" y="64" width="110" height="34" rx="6"/>
+            <text class="svg-text" x="75" y="86" text-anchor="middle">瀏覽器 B</text>
+            <rect class="svg-box" x="20" y="108" width="110" height="34" rx="6"/>
+            <text class="svg-text" x="75" y="130" text-anchor="middle">瀏覽器 C</text>
+
+            <rect class="svg-soft" x="220" y="55" width="170" height="54" rx="8"/>
+            <text class="svg-text" x="305" y="78" text-anchor="middle">Worker（Hono）</text>
+            <text class="svg-text-muted" x="305" y="97" text-anchor="middle">只負責轉交</text>
+
+            <rect class="svg-primary" x="490" y="45" width="250" height="74" rx="10"/>
+            <text class="svg-text-on-primary" x="615" y="73" text-anchor="middle">ChatRoom「lobby」</text>
+            <text class="svg-text-on-primary" x="615" y="97" text-anchor="middle">持有 3 條 WebSocket</text>
+
+            <line class="svg-line" x1="130" y1="37" x2="216" y2="72" marker-end="url(#ch10-arrow2)"/>
+            <line class="svg-line" x1="130" y1="81" x2="216" y2="82" marker-end="url(#ch10-arrow2)"/>
+            <line class="svg-line" x1="130" y1="125" x2="216" y2="94" marker-end="url(#ch10-arrow2)"/>
+            <line class="svg-line-primary" x1="390" y1="82" x2="486" y2="82" marker-end="url(#ch10-arrow2)"/>
+            <text class="svg-text-muted" x="438" y="74" text-anchor="middle">stub.fetch</text>
+
+            <text class="svg-title" x="380" y="175" text-anchor="middle">ChatRoom 的狀態變化</text>
+            <rect class="svg-primary" x="20" y="195" width="150" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="95" y="219" text-anchor="middle">活躍</text>
+            <text class="svg-text-on-primary" x="95" y="239" text-anchor="middle">計 Duration</text>
+            <rect class="svg-soft" x="210" y="195" width="150" height="56" rx="8"/>
+            <text class="svg-text" x="285" y="219" text-anchor="middle">休眠</text>
+            <text class="svg-text-muted" x="285" y="239" text-anchor="middle">連線保持、不計費</text>
+            <rect class="svg-soft-accent" x="400" y="195" width="150" height="56" rx="8"/>
+            <text class="svg-text" x="475" y="219" text-anchor="middle">喚醒</text>
+            <text class="svg-text-muted" x="475" y="239" text-anchor="middle">重跑 constructor</text>
+            <rect class="svg-accent" x="590" y="195" width="150" height="56" rx="8"/>
+            <text class="svg-text-on-accent" x="665" y="219" text-anchor="middle">webSocketMessage</text>
+            <text class="svg-text-on-accent" x="665" y="239" text-anchor="middle">處理後再休眠</text>
+            <line class="svg-line" x1="170" y1="223" x2="206" y2="223" marker-end="url(#ch10-arrow2)"/>
+            <line class="svg-line" x1="360" y1="223" x2="396" y2="223" marker-end="url(#ch10-arrow2)"/>
+            <line class="svg-line" x1="550" y1="223" x2="586" y2="223" marker-end="url(#ch10-arrow2)"/>
+            <path class="svg-line svg-dash" d="M665,251 L665,280 L285,280 L285,255" fill="none" marker-end="url(#ch10-arrow2)"/>
+            <text class="svg-text-muted" x="188" y="213" text-anchor="middle">閒置</text>
+            <text class="svg-text-muted" x="378" y="213" text-anchor="middle">新訊息</text>
+          </svg>
+          <figcaption>圖 10-2　Worker 把連線交給同一個 ChatRoom；沒有訊息時 DO 休眠，連線不中斷</figcaption>
+        </figure>
+
+        <h3>範例：聊天室</h3>
+        <div class="code"><div class="code-title">src/chat-room.ts</div><pre><code><span class="k">import</span> { DurableObject } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+
+<span class="k">type</span> <span class="t">Session</span> = { name: <span class="t">string</span> };
+
+<span class="k">export class</span> <span class="t">ChatRoom</span> <span class="k">extends</span> <span class="t">DurableObject</span>&lt;<span class="t">Env</span>&gt; {
+  <span class="k">constructor</span>(ctx: <span class="t">DurableObjectState</span>, env: <span class="t">Env</span>) {
+    <span class="k">super</span>(ctx, env);
+    <span class="c">// 客戶端送 "ping" 時由平台直接回 "pong"，完全不用叫醒 DO</span>
+    ctx.<span class="f">setWebSocketAutoResponse</span>(<span class="k">new</span> <span class="t">WebSocketRequestResponsePair</span>(<span class="s">"ping"</span>, <span class="s">"pong"</span>));
+  }
+
+  <span class="c">// Worker 轉交過來的升級請求</span>
+  <span class="k">async</span> <span class="f">fetch</span>(request: <span class="t">Request</span>): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="k">const</span> name = <span class="k">new</span> <span class="t">URL</span>(request.url).searchParams.<span class="f">get</span>(<span class="s">"name"</span>) ?? <span class="s">"匿名"</span>;
+    <span class="k">const</span> [client, server] = <span class="t">Object</span>.<span class="f">values</span>(<span class="k">new</span> <span class="t">WebSocketPair</span>());
+
+<span class="hl">    <span class="k">this</span>.ctx.<span class="f">acceptWebSocket</span>(server);               <span class="c">// 用 Hibernation API 接手（不是 server.accept()）</span></span>
+<span class="hl">    server.<span class="f">serializeAttachment</span>({ name } <span class="k">satisfies</span> <span class="t">Session</span>); <span class="c">// 休眠後仍保留</span></span>
+    <span class="k">this</span>.<span class="f">broadcast</span>(<span class="s">`${name} 加入了`</span>);
+
+    <span class="k">return new</span> <span class="t">Response</span>(<span class="k">null</span>, { status: <span class="s">101</span>, webSocket: client });
+  }
+
+  <span class="c">// 收到訊息（DO 可能剛從休眠被叫醒）</span>
+  <span class="k">async</span> <span class="f">webSocketMessage</span>(ws: <span class="t">WebSocket</span>, message: <span class="t">string</span> | <span class="t">ArrayBuffer</span>) {
+    <span class="k">const</span> { name } = ws.<span class="f">deserializeAttachment</span>() <span class="k">as</span> <span class="t">Session</span>;
+    <span class="k">this</span>.<span class="f">broadcast</span>(<span class="s">`${name}：${message}`</span>);
+  }
+
+  <span class="k">async</span> <span class="f">webSocketClose</span>(ws: <span class="t">WebSocket</span>, code: <span class="t">number</span>, reason: <span class="t">string</span>) {
+    <span class="k">const</span> { name } = ws.<span class="f">deserializeAttachment</span>() <span class="k">as</span> <span class="t">Session</span>;
+    ws.<span class="f">close</span>(code, reason);
+    <span class="k">this</span>.<span class="f">broadcast</span>(<span class="s">`${name} 離開了`</span>);
+  }
+
+  <span class="k">private</span> <span class="f">broadcast</span>(text: <span class="t">string</span>) {
+<span class="hl">    <span class="k">for</span> (<span class="k">const</span> ws <span class="k">of</span> <span class="k">this</span>.ctx.<span class="f">getWebSockets</span>()) {  <span class="c">// 平台記得所有連線，不必自己存陣列</span></span>
+      <span class="k">try</span> { ws.<span class="f">send</span>(text); } <span class="k">catch</span> { <span class="c">/* 已斷線的忽略 */</span> }
+    }
+  }
+}</code></pre></div>
+
+        <p>Worker 端只要把請求原封不動交給對應房間的 DO：</p>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">export</span> { ChatRoom } <span class="k">from</span> <span class="s">"./chat-room"</span>;
+
+app.<span class="f">get</span>(<span class="s">"/api/rooms/:room/ws"</span>, (c) =&gt; {
+  <span class="k">if</span> (c.req.<span class="f">header</span>(<span class="s">"Upgrade"</span>) !== <span class="s">"websocket"</span>) {
+    <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"Expected WebSocket"</span>, <span class="s">426</span>);
+  }
+  <span class="k">const</span> stub = c.env.CHAT.<span class="f">getByName</span>(c.req.<span class="f">param</span>(<span class="s">"room"</span>));
+<span class="hl">  <span class="k">return</span> stub.<span class="f">fetch</span>(c.req.raw);   <span class="c">// 交出原始 Request，回應的 101 直接回給瀏覽器</span></span>
+});</code></pre></div>
+        <div class="code"><div class="code-title">wrangler.jsonc（節錄，在 10.1 的設定上追加）</div><pre><code>{
+  <span class="s">"durable_objects"</span>: {
+    <span class="s">"bindings"</span>: [
+      { <span class="s">"name"</span>: <span class="s">"QUOTA"</span>, <span class="s">"class_name"</span>: <span class="s">"QuotaCounter"</span> },
+<span class="hl">      { <span class="s">"name"</span>: <span class="s">"CHAT"</span>, <span class="s">"class_name"</span>: <span class="s">"ChatRoom"</span> }</span>
+    ]
+  },
+  <span class="s">"migrations"</span>: [
+    { <span class="s">"tag"</span>: <span class="s">"v1"</span>, <span class="s">"new_sqlite_classes"</span>: [<span class="s">"QuotaCounter"</span>] },
+<span class="hl">    { <span class="s">"tag"</span>: <span class="s">"v2"</span>, <span class="s">"new_sqlite_classes"</span>: [<span class="s">"ChatRoom"</span>] }</span>
+  ]
+}</code></pre></div>
+
+        <p>瀏覽器端：</p>
+        <div class="code"><div class="code-title">dist/chat.ts（前端）</div><pre><code><span class="k">const</span> ws = <span class="k">new</span> <span class="t">WebSocket</span>(<span class="s">`wss://${location.host}/api/rooms/lobby/ws?name=Amy`</span>);
+ws.<span class="f">addEventListener</span>(<span class="s">"message"</span>, (e) =&gt; console.<span class="f">log</span>(e.data));
+ws.<span class="f">addEventListener</span>(<span class="s">"open"</span>, () =&gt; ws.<span class="f">send</span>(<span class="s">"大家好"</span>));
+<span class="c">// 每 30 秒 ping 一次保持連線；由自動回應處理，不會叫醒 DO</span>
+<span class="f">setInterval</span>(() =&gt; ws.<span class="f">send</span>(<span class="s">"ping"</span>), <span class="s">30_000</span>);</code></pre></div>
+
+        <h3>為什麼一定要用 Hibernation API</h3>
+        <div class="table-wrap"><table>
+          <caption>表 10-3　兩種接受 WebSocket 的方式</caption>
+          <thead><tr><th>項目</th><th><code>server.accept()</code>（標準 API）</th><th><code>ctx.acceptWebSocket(server)</code>（Hibernation）</th></tr></thead>
+          <tbody>
+            <tr><td>處理訊息</td><td><code>addEventListener("message")</code></td><td>class 方法 <code>webSocketMessage()</code></td></tr>
+            <tr><td>閒置時</td><td>DO 必須一直醒著</td><td>可休眠，連線不斷</td></tr>
+            <tr><td>Duration 計費</td><td><strong>整條連線存在期間都算</strong></td><td>只算處理事件的時間</td></tr>
+            <tr><td>適用</td><td>連線很短的情境</td><td>聊天室、通知、協作等長連線（建議預設）</td></tr>
+          </tbody>
+        </table></div>
+        <p>計費方面：建立連線算 1 個請求；<strong>收到</strong>的 WebSocket 訊息以 20:1 換算成請求數（100 則訊息算 5 個請求）；送出的訊息與 ping 不計費。單則接收訊息最大 32 MiB。</p>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>休眠後記憶體全部清空</strong>：醒來時 constructor 會重跑，<code>this.users = []</code> 這類變數會變回空的。每條連線的身分放 attachment（只適合小資料），房間層級的資料放 <code>ctx.storage</code>。</li>
+            <li><strong>有東西在等就不會休眠</strong>：<code>setTimeout</code>、<code>setInterval</code>、尚未完成的 <code>fetch</code> 都會讓 DO 保持清醒並持續計費。需要定時工作請改用 Alarm。</li>
+            <li><strong>不要用框架的 WebSocket helper 在 Worker 裡接連線</strong>：例如 Hono 的 <code>upgradeWebSocket</code> 是在 Worker 本身接住連線，連線只活在單一 Isolate、不能廣播也不能休眠。要做房間就把 <code>c.req.raw</code> 交給 DO。</li>
+            <li><strong>部署新版本會中斷連線</strong>：DO 程式更新時，現有 WebSocket 會被斷開，前端要寫自動重連。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 10.3 ===================== -->
+      <section id="s10-3">
+        <h2>10.3　Queues：非同步訊息處理、重試與 Dead Letter Queue</h2>
+
+        <h3>觀念：先回應，事情晚點做</h3>
+        <p>使用者送出聯絡表單後，我們想寄一封確認信。寄信要呼叫外部郵件 API，可能要 1～2 秒，偶爾還會失敗。如果在請求裡同步做，使用者要等，而且郵件服務一掛，表單也跟著失敗。</p>
+        <p>比較好的做法是：Worker 只把「要寄信」這件事寫成一則訊息丟進佇列，立刻回應使用者；另一段程式從佇列取出訊息慢慢寄，失敗就重試。這就是 <strong>Queues</strong>。</p>
+        <div class="callout analogy"><span class="box-title">比喻：餐廳的出單夾</span>
+          <p>服務生（Producer）點完餐把單子夾到出單口就去招呼下一桌，不必站在廚房等。廚師（Consumer）一次拿幾張單子做；某道菜做壞了就把單子夾回去重做；同一張單子重做太多次還是失敗，就放到「問題單」區（Dead Letter Queue）讓店長處理。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>生產者<span class="en">Producer</span></dt><dd>把訊息送進佇列的一方，通常是處理 HTTP 請求的 Worker。</dd>
+          <dt>消費者<span class="en">Consumer</span></dt><dd>從佇列取出訊息處理的一方。在 Cloudflare 上就是一個有 <code>queue()</code> handler 的 Worker。</dd>
+          <dt>批次<span class="en">Batch</span></dt><dd>Consumer 每次被呼叫時收到的一組訊息。</dd>
+          <dt>確認／重試<span class="en">Ack / Retry</span></dt><dd>Ack 表示「這則處理好了，刪掉」；Retry 表示「放回去，等一下再給我」。</dd>
+          <dt>死信佇列<span class="en">Dead Letter Queue, DLQ</span></dt><dd>重試次數用完仍失敗的訊息，會被移到另一個佇列保存，等人工或其他程式處理，而不是直接丟掉。</dd>
+          <dt>至少一次投遞<span class="en">At-least-once delivery</span></dt><dd>保證訊息不會遺失，但<strong>可能送到不只一次</strong>。所以 Consumer 必須冪等。</dd>
+          <dt>冪等<span class="en">Idempotent</span></dt><dd>同一件事做一次和做好幾次，結果都一樣。例如「把狀態設成已寄出」是冪等的，「寄一封信」不是。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="Queues 訊息流程與重試、Dead Letter Queue">
+            <defs>
+              <marker id="ch10-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="270"/>
+            <rect class="svg-box" x="20" y="60" width="150" height="60" rx="8"/>
+            <text class="svg-text" x="95" y="86" text-anchor="middle">Producer</text>
+            <text class="svg-text-muted" x="95" y="106" text-anchor="middle">POST /api/contact</text>
+
+            <rect class="svg-soft" x="240" y="45" width="190" height="90" rx="8"/>
+            <rect class="svg-primary" x="260" y="70" width="34" height="40" rx="4"/>
+            <rect class="svg-primary" x="302" y="70" width="34" height="40" rx="4"/>
+            <rect class="svg-primary" x="344" y="70" width="34" height="40" rx="4"/>
+            <rect class="svg-primary" x="386" y="70" width="34" height="40" rx="4"/>
+            <text class="svg-text" x="335" y="62" text-anchor="middle">Queue：hello-notify</text>
+            <text class="svg-text-muted" x="335" y="128" text-anchor="middle">訊息依序等待</text>
+
+            <rect class="svg-primary" x="500" y="60" width="160" height="60" rx="8"/>
+            <text class="svg-text-on-primary" x="580" y="86" text-anchor="middle">Consumer</text>
+            <text class="svg-text-on-primary" x="580" y="106" text-anchor="middle">queue(batch)</text>
+
+            <line class="svg-line" x1="170" y1="90" x2="236" y2="90" marker-end="url(#ch10-arrow3)"/>
+            <text class="svg-text-muted" x="203" y="82" text-anchor="middle">send</text>
+            <line class="svg-line-primary" x1="430" y1="90" x2="496" y2="90" marker-end="url(#ch10-arrow3)"/>
+            <text class="svg-text-muted" x="463" y="82" text-anchor="middle">批次</text>
+
+            <line class="svg-line-primary" x1="660" y1="90" x2="740" y2="90" marker-end="url(#ch10-arrow3)"/>
+            <text class="svg-text" x="700" y="80" text-anchor="middle">ack ✓</text>
+
+            <path class="svg-line-accent svg-dash" d="M560,120 L560,175 L335,175 L335,139" fill="none" marker-end="url(#ch10-arrow3)"/>
+            <text class="svg-text" x="450" y="195" text-anchor="middle">retry（可延遲），attempts + 1</text>
+
+            <rect class="svg-accent" x="580" y="200" width="160" height="50" rx="8"/>
+            <text class="svg-text-on-accent" x="660" y="230" text-anchor="middle">DLQ：hello-notify-dlq</text>
+            <path class="svg-line-accent" d="M620,120 L620,196" fill="none" marker-end="url(#ch10-arrow3)"/>
+            <text class="svg-text-muted" x="690" y="160" text-anchor="middle">超過 max_retries</text>
+          </svg>
+          <figcaption>圖 10-3　訊息從 Producer 進入佇列，Consumer 成功就 ack，失敗就重試，用完重試次數進入 DLQ</figcaption>
+        </figure>
+
+        <h3>範例：聯絡表單送出後寄確認信</h3>
+        <ol class="steps">
+          <li>建立主佇列與 DLQ：
+            <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler queues create hello-notify
+<span class="p">$</span> npx wrangler queues create hello-notify-dlq</code></pre></div>
+          </li>
+          <li>在 wrangler.jsonc 設定 Producer 與 Consumer。同一個 Worker 可以同時是兩者：
+            <div class="code"><div class="code-title">hello-worker/wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"queues"</span>: {
+    <span class="s">"producers"</span>: [
+      { <span class="s">"binding"</span>: <span class="s">"NOTIFY_QUEUE"</span>, <span class="s">"queue"</span>: <span class="s">"hello-notify"</span> }
+    ],
+    <span class="s">"consumers"</span>: [
+      {
+        <span class="s">"queue"</span>: <span class="s">"hello-notify"</span>,
+        <span class="s">"max_batch_size"</span>: 10,        <span class="c">// 一次最多幾則（上限 100）</span>
+        <span class="s">"max_batch_timeout"</span>: 5,      <span class="c">// 湊不滿也最多等幾秒（上限 60）</span>
+        <span class="s">"max_retries"</span>: 5,            <span class="c">// 預設 3，上限 100</span>
+<span class="hl">        <span class="s">"dead_letter_queue"</span>: <span class="s">"hello-notify-dlq"</span></span>
+      }
+    ]
+  }
+}</code></pre></div>
+          </li>
+          <li>Producer：在第 9 章的 <code>contact.ts</code> 寫入 D1 之後送出訊息。
+            <div class="code"><div class="code-title">src/routes/contact.ts（節錄）</div><pre><code><span class="k">export type</span> <span class="t">NotifyMessage</span> = { type: <span class="s">"contact.created"</span>; messageId: <span class="t">number</span>; email: <span class="t">string</span> };
+
+contact.<span class="f">post</span>(<span class="s">"/"</span>, <span class="f">zValidator</span>(<span class="s">"json"</span>, schema), <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> { name, email, body } = c.req.<span class="f">valid</span>(<span class="s">"json"</span>);
+  <span class="k">const</span> result = <span class="k">await</span> c.env.DB
+    .<span class="f">prepare</span>(<span class="s">"INSERT INTO messages (name, email, body, created_at) VALUES (?, ?, ?, ?)"</span>)
+    .<span class="f">bind</span>(name, email, body, <span class="t">Date</span>.<span class="f">now</span>())
+    .<span class="f">run</span>();
+  <span class="k">const</span> messageId = result.meta.last_row_id;
+
+<span class="hl">  <span class="k">await</span> c.env.NOTIFY_QUEUE.<span class="f">send</span>({ type: <span class="s">"contact.created"</span>, messageId, email } <span class="k">satisfies</span> <span class="t">NotifyMessage</span>);</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ id: messageId }, <span class="s">201</span>);   <span class="c">// 不必等信寄出</span>
+});</code></pre></div>
+            <p>型別上，<code>NOTIFY_QUEUE</code> 是 <code>Queue&lt;NotifyMessage&gt;</code>（<code>wrangler types</code> 產生的是 <code>Queue</code>，可以自行在 Env 宣告泛型）。一次要送很多則時用 <code>sendBatch([{ body }, …])</code>，單次最多 100 則、合計 256 KB。也可以加 <code>{ delaySeconds: 600 }</code> 讓訊息 10 分鐘後才可被取出。</p>
+          </li>
+          <li>Consumer：在預設匯出加上 <code>queue</code> handler。
+            <div class="code"><div class="code-title">src/queue.ts</div><pre><code><span class="k">import type</span> { NotifyMessage } <span class="k">from</span> <span class="s">"./routes/contact"</span>;
+
+<span class="k">export async function</span> <span class="f">handleQueue</span>(batch: <span class="t">MessageBatch</span>&lt;<span class="t">NotifyMessage</span>&gt;, env: <span class="t">Env</span>) {
+  <span class="k">for</span> (<span class="k">const</span> msg <span class="k">of</span> batch.messages) {
+    <span class="k">try</span> {
+      <span class="c">// 冪等檢查：已寄過就直接 ack（訊息可能重複送達）</span>
+<span class="hl">      <span class="k">const</span> done = <span class="k">await</span> env.DB</span>
+<span class="hl">        .<span class="f">prepare</span>(<span class="s">"UPDATE messages SET notified_at = ? WHERE id = ? AND notified_at IS NULL"</span>)</span>
+<span class="hl">        .<span class="f">bind</span>(<span class="t">Date</span>.<span class="f">now</span>(), msg.body.messageId).<span class="f">run</span>();</span>
+      <span class="k">if</span> (done.meta.changes === <span class="s">0</span>) { msg.<span class="f">ack</span>(); <span class="k">continue</span>; }
+
+      <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://api.mail.example.com/send"</span>, {
+        method: <span class="s">"POST"</span>,
+        headers: { Authorization: <span class="s">`Bearer ${env.MAIL_API_KEY}`</span>, <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+        body: <span class="t">JSON</span>.<span class="f">stringify</span>({ to: msg.body.email, template: <span class="s">"contact-received"</span> }),
+      });
+      <span class="k">if</span> (!res.ok) {
+        <span class="c">// 寄信失敗：把標記還原，讓重試時能再寄</span>
+        <span class="k">await</span> env.DB.<span class="f">prepare</span>(<span class="s">"UPDATE messages SET notified_at = NULL WHERE id = ?"</span>)
+          .<span class="f">bind</span>(msg.body.messageId).<span class="f">run</span>();
+        <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`mail API ${res.status}`</span>);
+      }
+<span class="hl">      msg.<span class="f">ack</span>();</span>
+    } <span class="k">catch</span> (err) {
+      console.<span class="f">error</span>(<span class="s">"notify failed"</span>, msg.id, msg.attempts, err);
+      <span class="c">// 指數退避：30 秒、60 秒、120 秒…</span>
+<span class="hl">      msg.<span class="f">retry</span>({ delaySeconds: <span class="s">30</span> * <span class="s">2</span> ** (msg.attempts - <span class="s">1</span>) });</span>
+    }
+  }
+}</code></pre></div>
+            <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">import</span> { handleQueue } <span class="k">from</span> <span class="s">"./queue"</span>;
+<span class="k">import type</span> { NotifyMessage } <span class="k">from</span> <span class="s">"./routes/contact"</span>;
+
+<span class="k">export default</span> {
+  fetch: app.fetch,
+  scheduled,
+<span class="hl">  queue: handleQueue,</span>
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>, <span class="t">NotifyMessage</span>&gt;;</code></pre></div>
+            <p>上例需要在 D1 加一個 <code>notified_at</code> 欄位（新增 Migration <code>0003_notified.sql</code>），以及 <code>npx wrangler secret put MAIL_API_KEY</code>。</p>
+          </li>
+        </ol>
+
+        <div class="callout tip"><span class="box-title">逐則 ack，而不是整批成敗</span>
+          <p>如果 <code>queue()</code> 直接丟出例外、又沒對任何訊息呼叫 <code>ack()</code>，<strong>整批訊息都會重試</strong>，已經寄成功的信也會再寄一次。所以要像上例一樣逐則 <code>ack()</code> / <code>retry()</code>。也可用 <code>batch.ackAll()</code>、<code>batch.retryAll()</code> 一次處理全部。</p>
+        </div>
+
+        <h3>本機開發與觀察</h3>
+        <ul>
+          <li><code>npx wrangler dev</code> 會在本機模擬佇列，Producer 送出的訊息會直接觸發同一個 Worker 的 <code>queue()</code>。</li>
+          <li>Dashboard 的 <strong>Storage &amp; Databases → Queues</strong> 可看到積壓訊息數（backlog）、Consumer 執行狀況，也能手動送出或檢視訊息，用來除錯 DLQ 很方便。</li>
+          <li>DLQ 本身也是普通佇列：可以再為它設定一個 Consumer（例如寫進 D1 並通知管理員），或在問題修好後把訊息重新送回主佇列。</li>
+          <li>測試：<code>cloudflare:test</code> 提供 <code>createMessageBatch()</code> 與 <code>getQueueResult()</code>，能直接呼叫 <code>queue()</code> 並檢查哪些訊息被 ack、哪些被 retry。</li>
+          <li>不在 Worker 裡的程式也能用 <strong>Pull Consumer</strong>：透過 HTTP API 拉取並確認訊息，適合由既有後端處理。</li>
+        </ul>
+
+        <div class="callout note"><span class="box-title">其他服務也能把事件送進 Queue</span>
+          <p>R2 的 <strong>Event Notifications</strong> 可以在物件上傳或刪除時，自動送一則訊息到指定佇列。例如使用者上傳附件到 <code>hello-uploads</code> 後，由 Consumer 產生縮圖或掃毒，不必在上傳 API 裡處理。</p>
+        </div>
+
+        <h3>限制與計費</h3>
+        <div class="table-wrap"><table>
+          <caption>表 10-4　Queues 主要限制（2026）</caption>
+          <thead><tr><th>項目</th><th>限制</th></tr></thead>
+          <tbody>
+            <tr><td>單則訊息大小</td><td>128 KB（含約 100 bytes 中繼資料）</td></tr>
+            <tr><td>sendBatch</td><td>最多 100 則或合計 256 KB</td></tr>
+            <tr><td>Consumer 批次大小</td><td>最多 100 則（預設 10）；等待時間最多 60 秒</td></tr>
+            <tr><td>單一佇列吞吐量</td><td>每秒 5,000 則；超過時 <code>send()</code> 會丟出 Too Many Requests</td></tr>
+            <tr><td>Consumer 同時執行數</td><td>最多 250（依積壓量自動擴增）</td></tr>
+            <tr><td>Consumer 執行時間</td><td>Wall time 15 分鐘；CPU 預設 30 秒，可調到 5 分鐘</td></tr>
+            <tr><td>重試次數</td><td>預設 3，最多 100</td></tr>
+            <tr><td>延遲（delaySeconds）</td><td>最多 24 小時</td></tr>
+            <tr><td>訊息保留</td><td>Paid 預設 4 天、最多 14 天；Free 固定 24 小時</td></tr>
+          </tbody>
+        </table></div>
+        <div class="table-wrap"><table>
+          <caption>表 10-5　Queues 計費</caption>
+          <thead><tr><th>方案</th><th>內含</th><th>超額</th></tr></thead>
+          <tbody>
+            <tr><td>Workers Free</td><td>每日 10,000 次操作</td><td>不可超額</td></tr>
+            <tr><td>Workers Paid</td><td>每月 100 萬次操作</td><td>$0.40／百萬次操作</td></tr>
+          </tbody>
+        </table></div>
+        <p>「操作」是每 64 KB 的寫入、讀取或刪除算一次。一則小訊息正常走完會用掉 <strong>3 次操作</strong>（寫入、讀取、刪除），每多重試一次再加一次讀取。所以 100 萬則小訊息約需 300 萬次操作，扣掉內含後大約 $0.80。</p>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>以為訊息只會送一次</strong>：任何有副作用的動作（寄信、扣款）都要用唯一鍵或狀態欄位做冪等。</li>
+            <li><strong>以為有順序</strong>：Queues 不保證訊息順序。需要嚴格依序處理同一對象的事件，改用 DO 或 Workflows。</li>
+            <li><strong>一個佇列只能有一個 Consumer Worker</strong>：要讓多個服務都收到同一事件，就送到多個佇列。</li>
+            <li><strong>Free 方案只保留 24 小時</strong>：Consumer 掛掉超過一天，積壓訊息就會消失。</li>
+            <li><strong>訊息必須可序列化</strong>：只能放可被 structured clone 的資料，不能放 <code>Request</code>、函式或 class 實體。大型內容先存 R2，訊息只放 Key。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 10.4 ===================== -->
+      <section id="s10-4">
+        <h2>10.4　Workflows：長時間、可重試的多步驟流程</h2>
+
+        <h3>觀念：會自動存檔的流程</h3>
+        <p>有些業務流程不是一下子做完的。例如收到客戶留言之後：</p>
+        <ol>
+          <li>讀出留言內容。</li>
+          <li>通知客服團隊（Slack Webhook，可能失敗要重試）。</li>
+          <li><strong>等待</strong>客服在後台按下「已處理」，最多等 3 天；超過就升級給主管。</li>
+          <li>處理完 7 天後，寄一份滿意度問卷。</li>
+        </ol>
+        <p>用 Queue 加 Cron 加 D1 狀態欄位也能拼出來，但程式會散在好幾個地方，而且要自己處理「做到一半掛掉從哪裡繼續」。<strong>Workflows</strong> 讓你把整個流程寫成<strong>一個普通的 async 函式</strong>，平台負責在每一步之後自動存檔：某一步失敗只重試那一步；要等 7 天就真的停下來 7 天，期間不佔資源也不計 CPU。</p>
+
+        <div class="callout analogy"><span class="box-title">比喻：電玩的存檔點</span>
+          <p>每通過一關（step）遊戲就自動存檔。死掉了不會從第一關重來，而是從最後的存檔點重試那一關。你也可以在存檔點關機休息一週（sleep），回來時一切都還在。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Workflow<span class="en">Workflow</span></dt><dd>流程的定義，是一個繼承 <code>WorkflowEntrypoint</code> 的 class，核心是 <code>run(event, step)</code> 方法。</dd>
+          <dt>實例<span class="en">Instance</span></dt><dd>某一次實際執行的流程，有自己的 ID、參數與狀態（queued / running / waiting / complete / errored 等）。</dd>
+          <dt>步驟<span class="en">Step</span></dt><dd>用 <code>step.do()</code> 包起來的一段工作。它的回傳值會被持久保存，是重試與恢復的最小單位。</dd>
+          <dt>持久執行<span class="en">Durable Execution</span></dt><dd>程式執行到一半中斷（失敗、重啟、休眠）後，能依保存的步驟結果繼續往下跑的執行方式。</dd>
+          <dt>重播<span class="en">Replay</span></dt><dd>流程恢復時，平台會從頭重新執行 <code>run()</code>，但已完成的 <code>step.do()</code> 不會真的再做，而是直接回傳先前存下的結果。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 250" role="img" aria-label="Workflow 步驟、存檔與重試示意">
+            <defs>
+              <marker id="ch10-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="250"/>
+            <rect class="svg-primary" x="15" y="50" width="120" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="75" y="74" text-anchor="middle">讀取留言</text>
+            <text class="svg-text-on-primary" x="75" y="94" text-anchor="middle">step.do ✓</text>
+            <rect class="svg-primary" x="165" y="50" width="120" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="225" y="74" text-anchor="middle">通知客服</text>
+            <text class="svg-text-on-primary" x="225" y="94" text-anchor="middle">step.do ✓</text>
+            <rect class="svg-soft" x="315" y="50" width="130" height="56" rx="8"/>
+            <text class="svg-text" x="380" y="74" text-anchor="middle">等待「已處理」</text>
+            <text class="svg-text-muted" x="380" y="94" text-anchor="middle">waitForEvent</text>
+            <rect class="svg-soft svg-dash" x="475" y="50" width="120" height="56" rx="8"/>
+            <text class="svg-text" x="535" y="74" text-anchor="middle">等 7 天</text>
+            <text class="svg-text-muted" x="535" y="94" text-anchor="middle">step.sleep</text>
+            <rect class="svg-accent" x="625" y="50" width="120" height="56" rx="8"/>
+            <text class="svg-text-on-accent" x="685" y="74" text-anchor="middle">寄問卷</text>
+            <text class="svg-text-on-accent" x="685" y="94" text-anchor="middle">step.do</text>
+
+            <line class="svg-line" x1="135" y1="78" x2="161" y2="78" marker-end="url(#ch10-arrow4)"/>
+            <line class="svg-line" x1="285" y1="78" x2="311" y2="78" marker-end="url(#ch10-arrow4)"/>
+            <line class="svg-line" x1="445" y1="78" x2="471" y2="78" marker-end="url(#ch10-arrow4)"/>
+            <line class="svg-line" x1="595" y1="78" x2="621" y2="78" marker-end="url(#ch10-arrow4)"/>
+
+            <circle class="svg-primary" cx="75" cy="135" r="8"/>
+            <circle class="svg-primary" cx="225" cy="135" r="8"/>
+            <circle class="svg-primary" cx="380" cy="135" r="8"/>
+            <circle class="svg-primary" cx="535" cy="135" r="8"/>
+            <line class="svg-line-primary svg-dash" x1="75" y1="135" x2="535" y2="135"/>
+            <text class="svg-text-muted" x="305" y="160" text-anchor="middle">每一步完成都存檔（保存回傳值）</text>
+
+            <path class="svg-line-accent" d="M205,106 C205,130 245,130 245,110" fill="none" marker-end="url(#ch10-arrow4)"/>
+            <text class="svg-text" x="225" y="195" text-anchor="middle">失敗只重試這一步</text>
+            <text class="svg-text-muted" x="225" y="215" text-anchor="middle">（依 retries 設定退避）</text>
+            <text class="svg-text" x="535" y="195" text-anchor="middle">休眠中不佔資源</text>
+            <text class="svg-text-muted" x="535" y="215" text-anchor="middle">7 天後自動喚醒繼續</text>
+          </svg>
+          <figcaption>圖 10-4　Workflow 的每一步都是存檔點；失敗只重做該步，sleep 期間不消耗 CPU</figcaption>
+        </figure>
+
+        <h3>範例：留言後續追蹤流程</h3>
+        <div class="code"><div class="code-title">src/followup.ts</div><pre><code><span class="k">import</span> { WorkflowEntrypoint, <span class="k">type</span> WorkflowEvent, <span class="k">type</span> WorkflowStep } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+<span class="k">import</span> { NonRetryableError } <span class="k">from</span> <span class="s">"cloudflare:workflows"</span>;
+
+<span class="k">export type</span> <span class="t">FollowupParams</span> = { messageId: <span class="t">number</span> };
+<span class="k">type</span> <span class="t">ResolvedEvent</span> = { by: <span class="t">string</span> };
+
+<span class="k">export class</span> <span class="t">ContactFollowup</span> <span class="k">extends</span> <span class="t">WorkflowEntrypoint</span>&lt;<span class="t">Env</span>, <span class="t">FollowupParams</span>&gt; {
+  <span class="k">async</span> <span class="f">run</span>(event: <span class="t">WorkflowEvent</span>&lt;<span class="t">FollowupParams</span>&gt;, step: <span class="t">WorkflowStep</span>) {
+    <span class="c">// 1. 讀資料：回傳值會被保存，重播時不再查 D1</span>
+<span class="hl">    <span class="k">const</span> msg = <span class="k">await</span> step.<span class="f">do</span>(<span class="s">"load message"</span>, <span class="k">async</span> () =&gt; {</span>
+      <span class="k">const</span> row = <span class="k">await</span> <span class="k">this</span>.env.DB
+        .<span class="f">prepare</span>(<span class="s">"SELECT id, name, email FROM messages WHERE id = ?"</span>)
+        .<span class="f">bind</span>(event.payload.messageId)
+        .<span class="f">first</span>&lt;{ id: <span class="t">number</span>; name: <span class="t">string</span>; email: <span class="t">string</span> }&gt;();
+      <span class="c">// 資料不存在，重試也沒用 → 直接讓實例失敗</span>
+      <span class="k">if</span> (!row) <span class="k">throw new</span> <span class="t">NonRetryableError</span>(<span class="s">"message not found"</span>);
+      <span class="k">return</span> row;
+    });
+
+    <span class="c">// 2. 通知客服：自訂重試策略</span>
+    <span class="k">await</span> step.<span class="f">do</span>(
+      <span class="s">"notify team"</span>,
+<span class="hl">      { retries: { limit: <span class="s">10</span>, delay: <span class="s">"30 seconds"</span>, backoff: <span class="s">"exponential"</span> }, timeout: <span class="s">"1 minute"</span> },</span>
+      <span class="k">async</span> () =&gt; {
+        <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="k">this</span>.env.SLACK_WEBHOOK, {
+          method: <span class="s">"POST"</span>,
+          body: <span class="t">JSON</span>.<span class="f">stringify</span>({ text: <span class="s">`新留言 #${msg.id}，來自 ${msg.name}`</span> }),
+        });
+        <span class="k">if</span> (!res.ok) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`Slack ${res.status}`</span>); <span class="c">// 丟錯 = 要重試</span>
+      }
+    );
+
+    <span class="c">// 3. 等待後台按下「已處理」，最多 3 天</span>
+    <span class="k">try</span> {
+<span class="hl">      <span class="k">const</span> resolved = <span class="k">await</span> step.<span class="f">waitForEvent</span>&lt;<span class="t">ResolvedEvent</span>&gt;(<span class="s">"wait for resolve"</span>, {</span>
+<span class="hl">        type: <span class="s">"resolved"</span>,</span>
+<span class="hl">        timeout: <span class="s">"3 days"</span>,</span>
+<span class="hl">      });</span>
+      <span class="k">await</span> step.<span class="f">do</span>(<span class="s">"log resolver"</span>, <span class="k">async</span> () =&gt; {
+        console.<span class="f">log</span>(<span class="s">`#${msg.id} resolved by ${resolved.payload.by}`</span>);
+      });
+    } <span class="k">catch</span> {
+      <span class="c">// 逾時：升級處理後結束流程</span>
+      <span class="k">await</span> step.<span class="f">do</span>(<span class="s">"escalate"</span>, <span class="k">async</span> () =&gt; {
+        <span class="k">await</span> <span class="f">fetch</span>(<span class="k">this</span>.env.SLACK_WEBHOOK, {
+          method: <span class="s">"POST"</span>,
+          body: <span class="t">JSON</span>.<span class="f">stringify</span>({ text: <span class="s">`⚠️ 留言 #${msg.id} 超過 3 天未處理`</span> }),
+        });
+      });
+      <span class="k">return</span> { status: <span class="s">"escalated"</span> };
+    }
+
+    <span class="c">// 4. 停 7 天（不計 CPU、不佔資源）</span>
+<span class="hl">    <span class="k">await</span> step.<span class="f">sleep</span>(<span class="s">"cool down"</span>, <span class="s">"7 days"</span>);</span>
+
+    <span class="k">await</span> step.<span class="f">do</span>(<span class="s">"send survey"</span>, <span class="k">async</span> () =&gt; {
+      <span class="k">await</span> <span class="k">this</span>.env.NOTIFY_QUEUE.<span class="f">send</span>({ type: <span class="s">"survey"</span>, messageId: msg.id, email: msg.email });
+    });
+    <span class="k">return</span> { status: <span class="s">"done"</span> };
+  }
+}</code></pre></div>
+        <p>上例的「寄問卷」直接把訊息丟給 10.3 的佇列，記得把 <code>NotifyMessage</code> 的 <code>type</code> 擴充成 <code>"contact.created" | "survey"</code>。Workflows 與 Queues 常這樣搭配：Workflow 管「流程走到哪」，Queue 管「大量、可平行的單一工作」。</p>
+
+        <p><strong>設定與觸發：</strong></p>
+        <div class="code"><div class="code-title">hello-worker/wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"workflows"</span>: [
+    { <span class="s">"name"</span>: <span class="s">"contact-followup"</span>, <span class="s">"binding"</span>: <span class="s">"FOLLOWUP"</span>, <span class="s">"class_name"</span>: <span class="s">"ContactFollowup"</span> }
+  ]
+}</code></pre></div>
+        <div class="code"><div class="code-title">src/routes/contact.ts（節錄）</div><pre><code><span class="c">// 新增留言後啟動流程；用留言 ID 當實例 ID，之後才找得回來</span>
+<span class="hl"><span class="k">await</span> c.env.FOLLOWUP.<span class="f">create</span>({ id: <span class="s">`contact-${messageId}`</span>, params: { messageId } });</span>
+
+<span class="c">// 第 9 章的「標記已處理」API：送事件喚醒正在等待的流程</span>
+contact.<span class="f">post</span>(<span class="s">"/:id/resolve"</span>, requireAuth, <span class="k">async</span> (c) =&gt; {
+  <span class="c">// …第 9 章的 batch 更新 resolved 與 audit_log…</span>
+  <span class="k">const</span> instance = <span class="k">await</span> c.env.FOLLOWUP.<span class="f">get</span>(<span class="s">`contact-${c.req.param("id")}`</span>);
+<span class="hl">  <span class="k">await</span> instance.<span class="f">sendEvent</span>({ type: <span class="s">"resolved"</span>, payload: { by: c.<span class="f">get</span>(<span class="s">"user"</span>).id } });</span>
+  <span class="k">return</span> c.<span class="f">json</span>({ ok: <span class="k">true</span>, workflow: <span class="k">await</span> instance.<span class="f">status</span>() });
+});</code></pre></div>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">export</span> { ContactFollowup } <span class="k">from</span> <span class="s">"./followup"</span>;</code></pre></div>
+        <p>事件可以在流程走到 <code>waitForEvent</code> <strong>之前</strong>就送出，平台會先暫存，等流程到了再交給它。<code>waitForEvent</code> 的逾時預設 24 小時，最長 365 天；逾時會丟出錯誤，所以要用 <code>try…catch</code> 決定後續。</p>
+
+        <p><strong>從命令列觀察：</strong></p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler workflows list
+<span class="p">$</span> npx wrangler workflows trigger contact-followup '{"messageId": 1}'
+<span class="p">$</span> npx wrangler workflows instances list contact-followup
+<span class="p">$</span> npx wrangler workflows instances describe contact-followup latest</code></pre></div>
+        <p><code>describe</code> 會列出每一步的狀態、重試次數、輸出與錯誤訊息；Dashboard 的 <strong>Compute → Workflows</strong> 也有同樣的圖形化畫面，還能手動暫停、恢復、終止或重新啟動實例。</p>
+
+        <h3>撰寫 Workflow 的規則</h3>
+        <p>因為恢復時會<strong>從頭重播 <code>run()</code></strong>，下面這些規則很重要：</p>
+        <ol class="steps">
+          <li><strong>有副作用或不確定的東西都放進 <code>step.do()</code></strong>：<code>fetch</code>、讀寫資料庫、<code>Date.now()</code>、<code>Math.random()</code>、<code>crypto.randomUUID()</code>。放在 step 外，每次重播都會重算出不同的值。</li>
+          <li><strong>步驟名稱要固定</strong>：平台用名稱比對快取的結果。不要寫 <code>step.do(`call ${Date.now()}`)</code>。迴圈裡的步驟可以用索引或資料 ID 命名，例如 <code>`send-${user.id}`</code>。</li>
+          <li><strong>不要依賴 step 外的變數被修改</strong>：在 step 裡改外面的陣列，重播時已完成的 step 不會再執行，那些修改就不見了。要用的資料請從 step 的<strong>回傳值</strong>取得。</li>
+          <li><strong>每個 step 本身也要冪等</strong>：step 可能做到一半失敗而重試（例如 Slack 已收到但回應逾時）。能用冪等鍵的 API 就帶上。</li>
+          <li><strong>回傳值要可序列化且不超過 1 MiB</strong>：大資料存 R2，step 只回傳 Key。</li>
+          <li><strong>確定沒救的錯誤用 <code>NonRetryableError</code></strong>：避免白白重試。預設重試策略是最多 5 次、間隔 10 秒、指數退避，每次逾時 10 分鐘。</li>
+        </ol>
+
+        <h3>限制與計費</h3>
+        <div class="table-wrap"><table>
+          <caption>表 10-6　Workflows 主要限制（2026）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>每個 Workflow 的步驟數</td><td>1,024</td><td>預設 10,000，可設定到 25,000（<code>step.sleep</code> 不計）</td></tr>
+            <tr><td>每步 CPU time</td><td>10 ms</td><td>預設 30 秒，最多 5 分鐘</td></tr>
+            <tr><td>每步 wall time</td><td colspan="2">不限</td></tr>
+            <tr><td>step 回傳值／事件內容</td><td colspan="2">1 MiB</td></tr>
+            <tr><td>每個實例的保存狀態</td><td>100 MB</td><td>1 GB</td></tr>
+            <tr><td>同時執行的實例</td><td>100</td><td>50,000</td></tr>
+            <tr><td>建立實例速率</td><td>每秒 100</td><td>每帳號每秒 300、每個 Workflow 每秒 100</td></tr>
+            <tr><td>step.sleep 最長</td><td colspan="2">365 天</td></tr>
+            <tr><td>完成後保留紀錄</td><td>3 天</td><td>30 天</td></tr>
+          </tbody>
+        </table></div>
+        <p>Workflows 依 Workers 的標準方式計費（請求數 + CPU time），另外對保存的狀態收儲存費。<strong>sleep 與等待事件的期間不消耗 CPU time</strong>，所以「等 7 天」幾乎不花錢。「同時執行的實例」只計算正在跑的，處於 sleep 或等待事件的實例不佔名額。費率以官方 Workflows Pricing 頁面為準。</p>
+
+        <h3>該選哪一個？</h3>
+        <div class="table-wrap"><table>
+          <caption>表 10-7　背景與排程工作的選擇</caption>
+          <thead><tr><th>工具</th><th>觸發方式</th><th>適合</th><th>不適合</th></tr></thead>
+          <tbody>
+            <tr><td>Cron Triggers（第 8 章）</td><td>固定時間表</td><td>每日清理、定時報表、健康檢查</td><td>針對個別資料、需要重試的工作</td></tr>
+            <tr><td>Queues</td><td>程式送訊息</td><td>大量、互相獨立、可平行的單一動作（寄信、縮圖、Webhook）</td><td>有先後順序、要等待的多步驟流程</td></tr>
+            <tr><td>Workflows</td><td>程式建立實例</td><td>多步驟、需等待（時間或人工事件）、要可追蹤每一步的流程</td><td>每秒數千筆的簡單工作（Queue 更省）</td></tr>
+            <tr><td>DO Alarm</td><td>DO 自己設定</td><td>和某個實體狀態綁在一起的計時（配額重置、房間閒置關閉）</td><td>跨實體的流程</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout tip"><span class="box-title">組合使用</span>
+          <p>實務上常這樣搭：Cron 每天觸發一次，送出一批訊息到 Queue；Consumer 對每筆需要長流程的資料建立 Workflow 實例；Workflow 的某一步再透過 DO 做精確的配額扣減。每個工具只做它最擅長的那一段。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li><strong>Durable Objects</strong> 是「全球唯一、一次處理一件事」的程式實體，自帶強一致的 SQLite 儲存。用名稱找實體，同名就同一個；設計時要切細，避免單一熱點。新 class 一律用 <code>new_sqlite_classes</code>。</li>
+          <li>DO 的記憶體隨時可能消失，狀態要寫進 <code>ctx.storage</code>；<code>await</code> 外部服務時可能被插隊；Alarm 是至少一次執行。</li>
+          <li><strong>WebSocket Hibernation</strong>：用 <code>ctx.acceptWebSocket()</code> 接連線、以 <code>webSocketMessage()</code> 等方法處理，閒置時休眠不計 Duration；每條連線的資料放 attachment。</li>
+          <li><strong>Queues</strong> 把工作移到背景：至少一次投遞、不保證順序，Consumer 要逐則 ack/retry 並保持冪等；用 DLQ 收容處理不了的訊息。一則訊息約 3 次操作。</li>
+          <li><strong>Workflows</strong> 把多步驟流程寫成一個函式，每步自動存檔、失敗只重試該步，能 sleep 或等待事件長達一年；副作用一定要放在 <code>step.do()</code> 裡。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li><strong>庫存搶購</strong>：寫一個 <code>Inventory</code> DO（每件商品一個實體），提供 <code>reserve(qty)</code> 方法，庫存不足時回傳失敗。用兩個終端機同時以迴圈呼叫 API，確認庫存不會變成負數。</li>
+          <li><strong>線上人數</strong>：擴充 <code>ChatRoom</code>，新增 <code>GET /api/rooms/:room/online</code> 回傳目前連線人數（提示：<code>ctx.getWebSockets().length</code>，用 RPC 方法公開）。觀察 Dashboard 中這個 DO 的 Duration 在沒人說話時是否幾乎不增加。</li>
+          <li><strong>DLQ 演練</strong>：把郵件 API 網址故意改錯，送出一則聯絡表單，觀察 <code>msg.attempts</code> 遞增與延遲時間，最後在 Dashboard 確認訊息出現在 <code>hello-notify-dlq</code>。接著為 DLQ 寫一個 Consumer，把失敗訊息寫入第 9 章練習的 <code>audit_log</code> 表。</li>
+          <li><strong>Workflow 重播</strong>：在 <code>ContactFollowup</code> 的 step 外加一行 <code>console.log("run started", Date.now())</code>，並把 <code>"3 days"</code> 改為 <code>"2 minutes"</code>、<code>"7 days"</code> 改為 <code>"1 minute"</code>。用 <code>npx wrangler tail</code> 觀察這行被印了幾次，說明為什麼，以及為什麼時間戳記不該在 step 外取得。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

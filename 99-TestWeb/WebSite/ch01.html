@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 1 章　Cloudflare 全貌｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch01">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第一部　基礎觀念</p>
+        <h1>第 1 章　Cloudflare 全貌</h1>
+        <p class="chapter-lead">先建立心智模型：Cloudflare 站在哪裡、一個請求經過哪些關卡、帳號怎麼組織、產品怎麼分類、錢怎麼算。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>能用一句話說明 Cloudflare 是「站在你伺服器前面的全球反向代理」，並解釋 Anycast 帶來的好處。</li>
+        <li>能畫出一個 HTTP 請求從瀏覽器到 Origin 的路徑，並指出快取、安全、規則、Workers 各在哪一段作用。</li>
+        <li>分清楚 Account、Zone、Member、API Token 的關係，知道為什麼該用 API Token 而不是 Global API Key。</li>
+        <li>認識四大產品線，知道本教材每一章對應哪一塊。</li>
+        <li>理解「網域方案按 Zone 計費」與「開發者服務按帳號用量計費」兩種模型。</li>
+      </ul></div>
+
+      <!-- ===================== 1.1 ===================== -->
+      <section id="s1-1">
+        <h2>1.1　Cloudflare 是什麼：反向代理、全球 Anycast 網路、Edge</h2>
+
+        <p>如果只能用一句話描述 Cloudflare：<strong>它是一個擋在你的伺服器前面、遍布全球的「代收窗口」</strong>。使用者以為自己在跟你的網站說話，其實先碰到的是 Cloudflare；Cloudflare 決定要直接回答（快取）、擋下（攻擊）、改寫（規則），還是轉交給你的伺服器。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：大樓的管理室</span>
+          <p>你的伺服器（Origin）是住在大樓裡的住戶，Cloudflare 是一樓的管理室。訪客不會直接敲你家的門，而是先到管理室：常見的包裹管理室直接幫你收（快取）；可疑人物管理室直接擋掉（WAF、DDoS 防護）；真正需要你本人處理的，管理室才打電話上樓（回源）。更特別的是，這間管理室在全世界每個城市都有分處，訪客永遠找最近的那一間。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>反向代理<span class="en">Reverse Proxy</span></dt>
+          <dd>代替「伺服器」接收請求的中間人。一般的代理（Forward Proxy）是代替「使用者」出去上網；反向代理則站在伺服器那一側，替伺服器擋在前面。Nginx、AWS ALB 也是反向代理，Cloudflare 是放在全球網路上的版本。</dd>
+          <dt>源站<span class="en">Origin</span></dt>
+          <dd>你真正放網站或 API 的伺服器，例如 VPS、雲端主機、S3 bucket。Cloudflare 處理不了的請求才會轉給它。</dd>
+          <dt>邊緣<span class="en">Edge</span></dt>
+          <dd>離使用者最近的網路節點。Cloudflare 在世界各地的資料中心（官方稱 PoP，Point of Presence）都是 Edge。「在 Edge 執行」的意思是：程式在離使用者最近的機房跑，而不是在你自己的機房跑。</dd>
+          <dt>任播<span class="en">Anycast</span></dt>
+          <dd>讓<strong>同一個 IP 位址</strong>同時在很多地點對外公告的路由方式。網際網路的路由器會自動把封包送到「網路距離最近」的那一點。相對的，一般的 Unicast 是一個 IP 只對應一台機器。</dd>
+        </dl></div>
+
+        <h3>Anycast 解決了什麼問題？</h3>
+        <p>傳統 CDN 常用 GeoDNS：DNS 依照使用者所在地回傳不同 IP。缺點是 DNS 判斷不一定準，而且某個機房掛了要等 DNS 快取過期才會切換。Cloudflare 改用 Anycast：<strong>全世界拿到的都是同一組 IP</strong>，由網路路由本身決定最近的機房。帶來三個好處：</p>
+        <ul>
+          <li><strong>快</strong>：使用者自然連到最近的節點，TLS 交握、快取命中都在附近完成。</li>
+          <li><strong>耐打</strong>：DDoS 流量會被「攤」到全球數百個機房，而不是集中打爆一個點。</li>
+          <li><strong>自動容錯</strong>：某個機房下線時，路由會自動改走下一個最近的機房，不必等 DNS 更新。</li>
+        </ul>
+        <p>Cloudflare 的網路分布在全球 330 多個城市（數字持續成長，以官方 <em>Network</em> 頁面為準），台灣也有節點。而且<strong>每個節點都跑完整的服務</strong>：CDN、WAF、Workers 等，不是只有部分機房才有某些功能。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="沒有 Cloudflare 與有 Cloudflare 的連線比較">
+            <defs>
+              <marker id="ch01-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="300" class="svg-bg"/>
+            <!-- 左：沒有 Cloudflare -->
+            <text x="185" y="30" text-anchor="middle" class="svg-title">沒有 Cloudflare</text>
+            <rect x="20" y="60" width="90" height="36" rx="6" class="svg-box"/><text x="65" y="83" text-anchor="middle" class="svg-text">台北使用者</text>
+            <rect x="20" y="130" width="90" height="36" rx="6" class="svg-box"/><text x="65" y="153" text-anchor="middle" class="svg-text">倫敦使用者</text>
+            <rect x="20" y="200" width="90" height="36" rx="6" class="svg-box"/><text x="65" y="223" text-anchor="middle" class="svg-text">攻擊流量</text>
+            <rect x="250" y="120" width="100" height="56" rx="8" class="svg-primary"/><text x="300" y="145" text-anchor="middle" class="svg-text-on-primary">Origin</text><text x="300" y="163" text-anchor="middle" class="svg-text-on-primary">（美國）</text>
+            <line x1="110" y1="78" x2="248" y2="135" class="svg-line" marker-end="url(#ch01-arrow1)"/>
+            <line x1="110" y1="148" x2="248" y2="148" class="svg-line" marker-end="url(#ch01-arrow1)"/>
+            <line x1="110" y1="218" x2="248" y2="162" class="svg-line-accent" marker-end="url(#ch01-arrow1)"/>
+            <text x="185" y="275" text-anchor="middle" class="svg-text-muted">每個請求都跨洋直連；攻擊直接打到主機</text>
+            <!-- 分隔線 -->
+            <line x1="380" y1="20" x2="380" y2="285" class="svg-line svg-dash"/>
+            <!-- 右：有 Cloudflare -->
+            <text x="570" y="30" text-anchor="middle" class="svg-title">有 Cloudflare（Anycast）</text>
+            <rect x="400" y="60" width="90" height="36" rx="6" class="svg-box"/><text x="445" y="83" text-anchor="middle" class="svg-text">台北使用者</text>
+            <rect x="400" y="130" width="90" height="36" rx="6" class="svg-box"/><text x="445" y="153" text-anchor="middle" class="svg-text">倫敦使用者</text>
+            <rect x="400" y="200" width="90" height="36" rx="6" class="svg-box"/><text x="445" y="223" text-anchor="middle" class="svg-text">攻擊流量</text>
+            <rect x="530" y="60" width="90" height="36" rx="6" class="svg-soft-accent"/><text x="575" y="83" text-anchor="middle" class="svg-text">台北 Edge</text>
+            <rect x="530" y="130" width="90" height="36" rx="6" class="svg-soft-accent"/><text x="575" y="153" text-anchor="middle" class="svg-text">倫敦 Edge</text>
+            <rect x="530" y="200" width="90" height="36" rx="6" class="svg-soft-accent"/><text x="575" y="223" text-anchor="middle" class="svg-text">各地 Edge</text>
+            <rect x="660" y="120" width="86" height="56" rx="8" class="svg-primary"/><text x="703" y="145" text-anchor="middle" class="svg-text-on-primary">Origin</text><text x="703" y="163" text-anchor="middle" class="svg-text-on-primary">（美國）</text>
+            <line x1="490" y1="78" x2="528" y2="78" class="svg-line-primary" marker-end="url(#ch01-arrow1)"/>
+            <line x1="490" y1="148" x2="528" y2="148" class="svg-line-primary" marker-end="url(#ch01-arrow1)"/>
+            <line x1="490" y1="218" x2="528" y2="218" class="svg-line-accent" marker-end="url(#ch01-arrow1)"/>
+            <text x="575" y="258" text-anchor="middle" class="svg-text-muted">✕ 在 Edge 擋下</text>
+            <line x1="620" y1="78" x2="658" y2="132" class="svg-line svg-dash" marker-end="url(#ch01-arrow1)"/>
+            <line x1="620" y1="148" x2="658" y2="148" class="svg-line svg-dash" marker-end="url(#ch01-arrow1)"/>
+            <text x="570" y="285" text-anchor="middle" class="svg-text-muted">就近處理；只有快取未命中才回源（虛線）</text>
+          </svg>
+          <figcaption>圖 1-1　沒有與有 Cloudflare 時，請求的走法</figcaption>
+        </figure>
+
+        <h3>Cloudflare 怎麼「站到前面」？</h3>
+        <p>關鍵在 DNS。你把網域的 <span class="term" title="負責回答「這個網域的 DNS 記錄是什麼」的伺服器">Nameserver</span> 改成 Cloudflare 提供的那兩台，並把 DNS 記錄設成 <strong>Proxied（橘色雲朵）</strong>。之後有人查詢 <code>www.example.com</code>，拿到的是 Cloudflare 的 Anycast IP，而不是你主機的真實 IP。流量自然就先流進 Cloudflare。詳細設定見第 2 章。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：灰色雲朵等於沒有保護</span>
+          <p>DNS 記錄若設為 <strong>DNS only（灰色雲朵）</strong>，Cloudflare 只負責回答 DNS，查到的是你主機的真實 IP，流量<strong>不會</strong>經過 Cloudflare，快取、WAF、Workers 全部不會生效。另外，Origin 的真實 IP 一旦曾經公開過（例如舊的 DNS 記錄、郵件伺服器同一台主機），攻擊者就能繞過 Cloudflare 直接打。第 4、6 章會介紹怎麼把 Origin 鎖起來。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 1.2 ===================== -->
+      <section id="s1-2">
+        <h2>1.2　一個請求的旅程</h2>
+
+        <p>理解 Cloudflare 最有效的方法，是跟著一個請求走一遍。假設使用者在瀏覽器輸入 <code>https://www.example.com/products</code>：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 780 330" role="img" aria-label="請求從 Client 經過 Edge 各階段到 Origin">
+            <defs>
+              <marker id="ch01-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="780" height="330" class="svg-bg"/>
+            <!-- Client -->
+            <rect x="10" y="130" width="80" height="60" rx="8" class="svg-box"/>
+            <text x="50" y="157" text-anchor="middle" class="svg-text">Client</text>
+            <text x="50" y="175" text-anchor="middle" class="svg-text-muted">瀏覽器</text>
+            <!-- DNS -->
+            <rect x="10" y="30" width="80" height="44" rx="8" class="svg-soft"/>
+            <text x="50" y="57" text-anchor="middle" class="svg-text">① DNS</text>
+            <line x1="50" y1="128" x2="50" y2="76" class="svg-line svg-dash" marker-end="url(#ch01-arrow2)"/>
+            <!-- Edge 框 -->
+            <rect x="120" y="20" width="540" height="290" rx="12" class="svg-soft-accent"/>
+            <text x="390" y="44" text-anchor="middle" class="svg-title">Cloudflare Edge（最近的資料中心）</text>
+            <!-- stages -->
+            <rect x="135" y="130" width="80" height="60" rx="8" class="svg-box"/>
+            <text x="175" y="155" text-anchor="middle" class="svg-text">② TLS</text>
+            <text x="175" y="173" text-anchor="middle" class="svg-text-muted">解密</text>
+            <rect x="230" y="130" width="90" height="60" rx="8" class="svg-box"/>
+            <text x="275" y="155" text-anchor="middle" class="svg-text">③ 安全</text>
+            <text x="275" y="173" text-anchor="middle" class="svg-text-muted">DDoS/WAF/Bot</text>
+            <rect x="335" y="130" width="90" height="60" rx="8" class="svg-box"/>
+            <text x="380" y="155" text-anchor="middle" class="svg-text">④ 規則</text>
+            <text x="380" y="173" text-anchor="middle" class="svg-text-muted">轉址/改寫</text>
+            <rect x="440" y="130" width="90" height="60" rx="8" class="svg-accent"/>
+            <text x="485" y="155" text-anchor="middle" class="svg-text-on-accent">⑤ Workers</text>
+            <text x="485" y="173" text-anchor="middle" class="svg-text-on-accent">（若有綁定）</text>
+            <rect x="545" y="130" width="100" height="60" rx="8" class="svg-primary"/>
+            <text x="595" y="155" text-anchor="middle" class="svg-text-on-primary">⑥ 快取</text>
+            <text x="595" y="173" text-anchor="middle" class="svg-text-on-primary">HIT / MISS</text>
+            <line x1="90" y1="160" x2="133" y2="160" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <line x1="215" y1="160" x2="228" y2="160" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <line x1="320" y1="160" x2="333" y2="160" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <line x1="425" y1="160" x2="438" y2="160" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <line x1="530" y1="160" x2="543" y2="160" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <!-- 擋下 -->
+            <line x1="275" y1="192" x2="275" y2="238" class="svg-line-accent" marker-end="url(#ch01-arrow2)"/>
+            <text x="275" y="256" text-anchor="middle" class="svg-text">403 / Challenge</text>
+            <!-- Workers 直接回應 -->
+            <line x1="485" y1="128" x2="485" y2="82" class="svg-line svg-dash" marker-end="url(#ch01-arrow2)"/>
+            <text x="485" y="72" text-anchor="middle" class="svg-text-muted">可直接產生回應</text>
+            <!-- HIT -->
+            <line x1="595" y1="192" x2="595" y2="238" class="svg-line-primary" marker-end="url(#ch01-arrow2)"/>
+            <text x="595" y="256" text-anchor="middle" class="svg-text">HIT：直接回傳</text>
+            <!-- Origin -->
+            <rect x="685" y="130" width="85" height="60" rx="8" class="svg-primary"/>
+            <text x="727" y="155" text-anchor="middle" class="svg-text-on-primary">⑦ Origin</text>
+            <text x="727" y="173" text-anchor="middle" class="svg-text-on-primary">你的主機</text>
+            <line x1="645" y1="160" x2="683" y2="160" class="svg-line svg-dash" marker-end="url(#ch01-arrow2)"/>
+            <text x="664" y="122" text-anchor="middle" class="svg-text-muted">MISS</text>
+            <text x="390" y="295" text-anchor="middle" class="svg-text-muted">回應沿原路回去，途中可再被規則改寫標頭、寫入快取</text>
+          </svg>
+          <figcaption>圖 1-2　一個 HTTP 請求在 Cloudflare 中的主要關卡（簡化版）</figcaption>
+        </figure>
+
+        <ol class="steps">
+          <li><strong>DNS 查詢</strong>：瀏覽器查 <code>www.example.com</code>。因為記錄是 Proxied，Cloudflare 回傳自己的 Anycast IP。</li>
+          <li><strong>連到最近的 Edge、完成 TLS</strong>：Edge 用 Cloudflare 自動簽發的憑證和瀏覽器完成 HTTPS 交握，並把請求解密。<em>解密之後才看得到網址、標頭，後面的關卡才能運作</em>（第 4 章）。</li>
+          <li><strong>安全檢查</strong>：DDoS 防護、WAF 規則、Rate Limiting、Bot 偵測依序檢查。可疑的請求在這裡就被擋下（回 403）或要求驗證（Challenge），根本到不了你的主機（第 5 章）。</li>
+          <li><strong>規則處理</strong>：Redirect Rules 可直接回 301；Transform Rules 改寫網址或標頭；Origin Rules 改變要連的主機或 Port（第 6 章）。</li>
+          <li><strong>Workers</strong>：如果這個網址有綁定 Worker（Route 或 Custom Domain），程式碼在這裡執行。它可以自己產生回應，也可以呼叫 <code>fetch()</code> 往後送（第 7 章）。</li>
+          <li><strong>快取</strong>：查看 Edge 是否有這個資源的副本。有（HIT）就直接回傳；沒有（MISS）才回源（第 3 章）。</li>
+          <li><strong>回源</strong>：Cloudflare 連到你的 Origin 取得回應，依規則決定是否存入快取，再沿原路回傳給使用者。</li>
+        </ol>
+
+        <div class="callout note"><span class="box-title">補充：實際順序比圖更細</span>
+          <p>Cloudflare 內部的處理階段其實有十幾個，官方稱為 <span class="term" title="Ruleset Engine 依序執行的處理階段，例如 http_request_firewall_custom、http_request_cache_settings">Phase</span>，例如「自訂 WAF 規則」、「快取設定」、「Origin Rules」各是一個 Phase。這裡先記住大方向：<strong>安全 → 規則 → Workers → 快取 → Origin</strong>。值得注意的是，綁定在 Route 上的 Worker 會在快取<strong>之前</strong>執行，Worker 裡的 <code>fetch()</code> 才會去查快取或回源，所以 Worker 本身每次都會被執行並計入請求數。</p>
+        </div>
+
+        <h3>動手看：每個回應都留下了足跡</h3>
+        <p>經過 Cloudflare 的回應會帶上幾個特殊標頭。用 <code>curl -I</code> 看任何一個使用 Cloudflare 的網站（例如 Cloudflare 官網）：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> curl -sI https://www.cloudflare.com/ | grep -iE "^(server|cf-ray|cf-cache-status)"
+server: cloudflare
+cf-ray: 9a1b2c3d4e5f6789-TPE
+cf-cache-status: HIT</code></pre></div>
+        <div class="table-wrap"><table><caption>表 1-1　Cloudflare 常見回應標頭</caption>
+          <thead><tr><th>標頭</th><th>意義</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>server: cloudflare</code></td><td>這個回應經過 Cloudflare</td><td>快速判斷 Proxy 有沒有生效</td></tr>
+            <tr><td><code>cf-ray</code></td><td>每個請求的唯一 ID，最後的三碼是處理的資料中心（以機場代碼表示，<code>TPE</code> = 台北）</td><td>回報問題、查 Log 時用來對照</td></tr>
+            <tr><td><code>cf-cache-status</code></td><td>快取結果：<code>HIT</code>、<code>MISS</code>、<code>DYNAMIC</code>、<code>BYPASS</code> 等</td><td>快取除錯（第 3.6 節）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">實用技巧：看自己連到哪個機房</span>
+          <p>任何使用 Cloudflare 的網域都可以開 <code>/cdn-cgi/trace</code>，例如 <code>https://www.cloudflare.com/cdn-cgi/trace</code>。回應中的 <code>colo=TPE</code> 就是你目前連到的資料中心，<code>tls=</code> 是 TLS 版本。除錯「為什麼只有某地使用者有問題」時很好用。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Origin 看到的 IP 是 Cloudflare 的</span>
+          <p>因為請求是 Cloudflare 幫你轉送的，Origin 的存取記錄裡看到的來源 IP 會是 Cloudflare 的 IP，而不是使用者的。要取得使用者真實 IP，請讀取 <code>CF-Connecting-IP</code> 標頭（或 <code>X-Forwarded-For</code>），並設定 Web Server 只信任來自 Cloudflare IP 範圍的這個標頭。在 Worker 裡則可以直接讀 <code>request.headers.get("CF-Connecting-IP")</code>。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 1.3 ===================== -->
+      <section id="s1-3">
+        <h2>1.3　帳號結構：Account、Zone、Member、API Token</h2>
+
+        <p>第一次打開 Dashboard 常會困惑：為什麼有些設定在「帳號首頁」，有些要先點進某個網域？原因是 Cloudflare 的資源分成兩層：<strong>帳號層</strong>與<strong>網域（Zone）層</strong>。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 320" role="img" aria-label="User、Account、Zone、帳號層資源的關係">
+            <defs>
+              <marker id="ch01-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/></marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="320" class="svg-bg"/>
+            <!-- Users -->
+            <rect x="20" y="40" width="130" height="44" rx="8" class="svg-box"/>
+            <text x="85" y="67" text-anchor="middle" class="svg-text">User：你（Owner）</text>
+            <rect x="20" y="110" width="130" height="44" rx="8" class="svg-box"/>
+            <text x="85" y="137" text-anchor="middle" class="svg-text">User：同事</text>
+            <text x="85" y="185" text-anchor="middle" class="svg-text-muted">以 Member 身分</text>
+            <text x="85" y="203" text-anchor="middle" class="svg-text-muted">加入帳號並指派角色</text>
+            <line x1="150" y1="62" x2="198" y2="100" class="svg-line-primary" marker-end="url(#ch01-arrow3)"/>
+            <line x1="150" y1="132" x2="198" y2="120" class="svg-line-primary" marker-end="url(#ch01-arrow3)"/>
+            <!-- Account -->
+            <rect x="200" y="20" width="540" height="285" rx="12" class="svg-soft"/>
+            <text x="470" y="45" text-anchor="middle" class="svg-title">Account（帳號）：計費、成員、帳號層資源</text>
+            <!-- Zones -->
+            <rect x="220" y="65" width="240" height="105" rx="10" class="svg-primary"/>
+            <text x="340" y="90" text-anchor="middle" class="svg-text-on-primary">Zone：example.com</text>
+            <text x="340" y="115" text-anchor="middle" class="svg-text-on-primary">DNS・SSL・快取・WAF</text>
+            <text x="340" y="135" text-anchor="middle" class="svg-text-on-primary">Rules・網域方案（Free/Pro…）</text>
+            <text x="340" y="157" text-anchor="middle" class="svg-text-on-primary">Worker Routes</text>
+            <rect x="220" y="185" width="240" height="44" rx="10" class="svg-primary"/>
+            <text x="340" y="212" text-anchor="middle" class="svg-text-on-primary">Zone：example.org</text>
+            <!-- Account resources -->
+            <rect x="480" y="65" width="240" height="225" rx="10" class="svg-accent"/>
+            <text x="600" y="90" text-anchor="middle" class="svg-text-on-accent">帳號層資源</text>
+            <text x="600" y="120" text-anchor="middle" class="svg-text-on-accent">Workers・Pages</text>
+            <text x="600" y="145" text-anchor="middle" class="svg-text-on-accent">KV・D1・R2・Queues</text>
+            <text x="600" y="170" text-anchor="middle" class="svg-text-on-accent">Durable Objects・AI</text>
+            <text x="600" y="195" text-anchor="middle" class="svg-text-on-accent">Zero Trust・Tunnel</text>
+            <text x="600" y="220" text-anchor="middle" class="svg-text-on-accent">Workers 方案（Free/Paid）</text>
+            <text x="600" y="245" text-anchor="middle" class="svg-text-on-accent">帳號層 API Token</text>
+            <text x="340" y="270" text-anchor="middle" class="svg-text-muted">一個帳號可以有多個 Zone</text>
+          </svg>
+          <figcaption>圖 1-3　User、Account、Zone 與帳號層資源的關係</figcaption>
+        </figure>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>使用者<span class="en">User</span></dt>
+          <dd>一個登入身分（Email + 密碼 + 2FA）。一個 User 可以屬於多個 Account，例如自己的帳號和公司的帳號。</dd>
+          <dt>帳號<span class="en">Account</span></dt>
+          <dd>資源與帳單的容器，類似 GitHub 的 Organization。每個帳號有一個 <strong>Account ID</strong>（32 碼十六進位），Wrangler 和 API 會用到它。</dd>
+          <dt>網域<span class="en">Zone</span></dt>
+          <dd>帳號裡的一個網域及其所有設定（第 0 章介紹過）。每個 Zone 有自己的 <strong>Zone ID</strong>，網域方案（Free / Pro / Business / Enterprise）就是掛在 Zone 上。</dd>
+          <dt>成員<span class="en">Member</span></dt>
+          <dd>被邀請進某個帳號的 User，並被指派<strong>角色</strong>（Role），例如 Administrator、Super Administrator、或只能管 DNS 的角色。角色可以限定在部分 Zone。</dd>
+          <dt>API Token</dt>
+          <dd>給程式（Wrangler、CI、Terraform）用的憑證，可以精確限制「能對哪些資源做什麼事」，也可以設定到期日與允許的來源 IP。</dd>
+        </dl></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：公司、部門與門禁卡</span>
+          <p>Account 是公司，Zone 是公司裡的各個門市（每間門市有自己的裝潢、營業規則），帳號層資源則像總部的倉庫與工廠（Workers、資料庫），所有門市共用。Member 是員工，角色決定他能進哪些門市。API Token 則是發給機器人的門禁卡，只開它需要的那幾道門，遺失時單獨註銷即可。</p>
+        </div>
+
+        <h3>API Token vs Global API Key</h3>
+        <p>Cloudflare 有兩種給程式用的憑證，<strong>請一律使用 API Token</strong>：</p>
+        <div class="table-wrap"><table><caption>表 1-2　API Token 與 Global API Key 比較</caption>
+          <thead><tr><th></th><th>API Token <span class="tag">建議</span></th><th>Global API Key <span class="tag accent">避免</span></th></tr></thead>
+          <tbody>
+            <tr><td>權限範圍</td><td>可限定到特定帳號、特定 Zone、特定操作（例如只能編輯 DNS）</td><td>等同你本人的<strong>全部</strong>權限，所有帳號都能動</td></tr>
+            <tr><td>到期 / IP 限制</td><td>可設定</td><td>不行</td></tr>
+            <tr><td>外洩時</td><td>刪除該 Token 即可，影響範圍小</td><td>只能整把重新產生，所有用到的地方都要換</td></tr>
+            <tr><td>使用方式</td><td><code>Authorization: Bearer &lt;token&gt;</code></td><td><code>X-Auth-Email</code> + <code>X-Auth-Key</code> 兩個標頭</td></tr>
+          </tbody>
+        </table></div>
+        <p>API Token 又分兩種：建立在<strong>個人設定</strong>（My Profile → API Tokens）底下的 <em>User Token</em>，以及建立在<strong>帳號</strong>（Manage Account → Account API Tokens）底下的 <em>Account Token</em>。Account Token 不綁定某個人，員工離職也不會失效，適合 CI/CD 這類「屬於團隊」的自動化。Dashboard 提供多種範本，例如「Edit Cloudflare Workers」，第 13 章會用它來設定 CI。</p>
+
+        <h3>操作：確認 Token 有效、查 Account ID</h3>
+        <div class="code"><div class="code-title">終端機（PowerShell）</div><pre><code><span class="c"># 驗證 User Token 是否有效（Account Token 改用 /accounts/&lt;ACCOUNT_ID&gt;/tokens/verify）</span>
+<span class="p">$</span> curl.exe -s https://api.cloudflare.com/client/v4/user/tokens/verify `
+    -H "Authorization: Bearer $env:CLOUDFLARE_API_TOKEN"
+{"result":{"id":"…","status":"active"},"success":true,"errors":[],"messages":[…]}
+
+<span class="c"># 用 Wrangler 查看目前登入身分、可存取的帳號與 Account ID</span>
+<span class="p">$</span> npx wrangler whoami</code></pre></div>
+        <p>Account ID 與 Zone ID 也可以在 Dashboard 找到：進入某個 Zone 的 <em>Overview</em> 頁面，右下角的 <em>API</em> 區塊就有這兩個 ID。它們不是密碼，但也不必公開貼出。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>Token 只會顯示一次</strong>。建立後立刻存到密碼管理器或 CI 的 Secret，關掉頁面就看不到了。</li>
+            <li>Wrangler 找不到預設帳號、或你屬於多個帳號時，部署會問你要用哪個帳號；在 CI 裡沒有人能回答，所以要設定 <code>CLOUDFLARE_ACCOUNT_ID</code>，或在 <code>wrangler.jsonc</code> 寫 <code>"account_id"</code>。</li>
+            <li>Token 權限不足時，API 回的錯誤常常只是 <code>Authentication error</code>（代碼 10000）。先檢查 Token 的權限與資源範圍有沒有涵蓋你要操作的帳號或 Zone。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 1.4 ===================== -->
+      <section id="s1-4">
+        <h2>1.4　產品地圖</h2>
+
+        <p>Cloudflare 的產品超過一百種，名稱又常改，很容易迷路。其實可以用「<strong>保護誰、在哪裡運作</strong>」分成四大類：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 360" role="img" aria-label="Cloudflare 四大產品線">
+            <rect x="0" y="0" width="760" height="360" class="svg-bg"/>
+            <!-- center -->
+            <rect x="290" y="150" width="180" height="60" rx="30" class="svg-primary"/>
+            <text x="380" y="176" text-anchor="middle" class="svg-text-on-primary">全球 Anycast 網路</text>
+            <text x="380" y="196" text-anchor="middle" class="svg-text-on-primary">（每個節點跑全部服務）</text>
+            <!-- Q1 -->
+            <rect x="20" y="20" width="330" height="140" rx="12" class="svg-soft-accent"/>
+            <text x="185" y="48" text-anchor="middle" class="svg-title">Application Services</text>
+            <text x="185" y="72" text-anchor="middle" class="svg-text-muted">保護與加速「你的網站 / API」</text>
+            <text x="185" y="100" text-anchor="middle" class="svg-text">DNS・CDN・SSL/TLS・WAF</text>
+            <text x="185" y="122" text-anchor="middle" class="svg-text">DDoS・Bot・Rules・Load Balancing</text>
+            <text x="185" y="146" text-anchor="middle" class="svg-text-muted">第 2～6 章</text>
+            <!-- Q2 -->
+            <rect x="410" y="20" width="330" height="140" rx="12" class="svg-soft-accent"/>
+            <text x="575" y="48" text-anchor="middle" class="svg-title">Developer Platform</text>
+            <text x="575" y="72" text-anchor="middle" class="svg-text-muted">直接在 Edge 上「建」應用程式</text>
+            <text x="575" y="100" text-anchor="middle" class="svg-text">Workers・Pages・KV・D1・R2</text>
+            <text x="575" y="122" text-anchor="middle" class="svg-text">Durable Objects・Queues・Workers AI</text>
+            <text x="575" y="146" text-anchor="middle" class="svg-text-muted">第 7～11、13、14 章</text>
+            <!-- Q3 -->
+            <rect x="20" y="200" width="330" height="140" rx="12" class="svg-soft"/>
+            <text x="185" y="228" text-anchor="middle" class="svg-title">Zero Trust（SASE）</text>
+            <text x="185" y="252" text-anchor="middle" class="svg-text-muted">保護「你的員工與內部系統」</text>
+            <text x="185" y="280" text-anchor="middle" class="svg-text">Access・Tunnel・Gateway</text>
+            <text x="185" y="302" text-anchor="middle" class="svg-text">WARP 用戶端・CASB・DLP</text>
+            <text x="185" y="326" text-anchor="middle" class="svg-text-muted">第 12 章</text>
+            <!-- Q4 -->
+            <rect x="410" y="200" width="330" height="140" rx="12" class="svg-soft"/>
+            <text x="575" y="228" text-anchor="middle" class="svg-title">Network Services</text>
+            <text x="575" y="252" text-anchor="middle" class="svg-text-muted">保護與連接「整個企業網路」</text>
+            <text x="575" y="280" text-anchor="middle" class="svg-text">Magic Transit・Magic WAN</text>
+            <text x="575" y="302" text-anchor="middle" class="svg-text">Spectrum・Network Interconnect</text>
+            <text x="575" y="326" text-anchor="middle" class="svg-text-muted">本教材僅概述</text>
+          </svg>
+          <figcaption>圖 1-4　Cloudflare 四大產品線</figcaption>
+        </figure>
+
+        <div class="cards">
+          <div class="card"><h4>Application Services</h4><p>你已經有網站或 API，想讓它更快、更安全。這是 Cloudflare 起家的業務，大多數人第一次接觸的就是這塊，設定多半在 Zone 底下。</p></div>
+          <div class="card accent"><h4>Developer Platform</h4><p>不只保護別人的伺服器，而是讓你<strong>把程式和資料直接放在 Edge</strong>。對軟體設計師來說最有意思，也是本教材篇幅最多的部分。</p></div>
+          <div class="card"><h4>Zero Trust</h4><p>取代傳統 VPN：員工要連公司內部系統時，每次都驗證身分與裝置。Tunnel 也很適合開發者把本機或內網服務安全地公開。</p></div>
+          <div class="card"><h4>Network Services</h4><p>對象是擁有自己 IP 網段、機房與分公司網路的大企業，用 Cloudflare 取代硬體防火牆與專線。一般開發者較少用到。</p></div>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>零信任<span class="en">Zero Trust</span></dt>
+          <dd>「預設不信任任何人，包括公司內網的人」的安全模型。不再用「連上 VPN 就等於自己人」，而是每個請求都檢查身分、裝置狀態與權限。</dd>
+          <dt>SASE<span class="en">Secure Access Service Edge</span></dt>
+          <dd>把網路連線與安全功能（防火牆、Zero Trust 存取等）都搬到雲端 Edge 上提供的架構名稱。Cloudflare 把它的 Zero Trust 產品線歸在這個類別。</dd>
+        </dl></div>
+
+        <div class="callout tip"><span class="box-title">在 Dashboard 中找到它們</span>
+          <p>Dashboard 左側選單大致就照這個分類：帳號首頁可看到 <em>Compute (Workers)</em>、<em>Storage &amp; Databases</em>、<em>AI</em>、<em>Zero Trust</em> 等帳號層產品；點進某個網域之後，才會看到 DNS、SSL/TLS、Caching、Security、Rules 這些 Zone 層設定。Cloudflare 會不定期調整選單名稱與位置，找不到時可用 Dashboard 上方的搜尋框直接搜尋功能名稱。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：產品名稱會改</span>
+          <p>Cloudflare 的產品經常改名或合併，例如舊的 Page Rules 正逐步被 Cache Rules、Redirect Rules 等新規則取代；Pages 的多數功能也已整合進 Workers（Workers 可直接部署靜態資源）。搜尋網路文章時，請留意發表時間，並以 <code>developers.cloudflare.com</code> 為準。本教材會優先介紹新做法，必要時才提舊名稱。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 1.5 ===================== -->
+      <section id="s1-5">
+        <h2>1.5　方案與計費模型</h2>
+
+        <p>第 0 章提過：Cloudflare 有「網域方案」和「Workers 方案」兩條獨立的計費線，並列出了免費額度（表 0-2）。這一節把整體計費邏輯講清楚，讓你在設計架構時能估算成本。</p>
+
+        <h3>兩種計費模型</h3>
+        <div class="cards">
+          <div class="card"><h4>① 訂閱制：按 Zone 計費</h4><p>網域方案（Free / Pro / Business / Enterprise）是<strong>每個 Zone 各自</strong>選方案、各自付月費。主要差別在功能多寡與規則數量，<strong>流量本身不另外收費</strong>（CDN 不按 GB 計價）。</p></div>
+          <div class="card accent"><h4>② 用量制：按帳號計費</h4><p>Developer Platform（Workers、KV、D1、R2…）掛在帳號上，<strong>所有 Zone 共用</strong>一份額度。付費方案有包含量，超過按請求數、CPU 時間、儲存量、操作次數計費。</p></div>
+        </div>
+        <p>此外還有<strong>附加服務</strong>：例如 Zero Trust 超過免費 50 人後按使用者人數計費、Load Balancing、Argo Smart Routing、Images 等，各自另計。</p>
+
+        <h3>網域方案比較</h3>
+        <div class="table-wrap"><table><caption>表 1-3　網域方案概覽（2026 年；價格以官方 Plans 頁面為準）</caption>
+          <thead><tr><th>方案</th><th>參考價格（每 Zone）</th><th>適合誰</th><th>與前一級相比多了什麼</th></tr></thead>
+          <tbody>
+            <tr><td>Free</td><td>0 美元</td><td>個人、學習、小型網站</td><td>CDN、DNS、通用憑證、不限量 DDoS 防護、基本 WAF、各類 Rules（數量有限）</td></tr>
+            <tr><td>Pro</td><td>約 20～25 美元／月（年繳較便宜）</td><td>專業網站、小型商業</td><td>完整的 Cloudflare Managed Ruleset（WAF）、更多規則數量、圖片最佳化等</td></tr>
+            <tr><td>Business</td><td>約 200～250 美元／月</td><td>電商、需要 SLA 的服務</td><td>100% 可用性 SLA、更多自訂 WAF 規則、自訂憑證上傳、較高的上傳大小限制</td></tr>
+            <tr><td>Enterprise</td><td>洽業務報價</td><td>大型企業</td><td>專屬支援、進階 Bot 管理、最高規則上限、合約與客製化</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Workers 方案的計費方式</h3>
+        <div class="table-wrap"><table><caption>表 1-4　Workers Paid（Standard 計費模式）主要計價（2026 年）</caption>
+          <thead><tr><th>項目</th><th>每月包含</th><th>超過後</th></tr></thead>
+          <tbody>
+            <tr><td>基本月費</td><td colspan="2">每個<strong>帳號</strong> 5 美元（最低消費）</td></tr>
+            <tr><td>請求數</td><td>1,000 萬次</td><td>每百萬次 0.30 美元</td></tr>
+            <tr><td>CPU 時間</td><td>3,000 萬 CPU 毫秒</td><td>每百萬 CPU 毫秒 0.02 美元</td></tr>
+            <tr><td>執行時間（Duration）、流出流量</td><td colspan="2">不收費（等待 I/O 的時間不算錢，也沒有頻寬費）</td></tr>
+          </tbody>
+        </table></div>
+        <p>5 美元月費同時解鎖 KV、D1、Durable Objects、Queues 等服務較高的包含量（各產品細節在第 9、10 章說明）。R2 則是獨立按用量計費，不包含在這 5 美元內。</p>
+
+        <div class="callout note"><span class="box-title">算一算：一個中型 API 要多少錢？</span>
+          <p>假設每月 3,000 萬次請求、每次平均 5 ms CPU：</p>
+          <ul>
+            <li>請求：(3,000 萬 − 1,000 萬) ÷ 100 萬 × 0.30 = <strong>6 美元</strong></li>
+            <li>CPU：3,000 萬 × 5 ms = 1.5 億 ms；(1.5 億 − 3,000 萬) ÷ 100 萬 × 0.02 = <strong>2.4 美元</strong></li>
+            <li>合計：5 + 6 + 2.4 = <strong>約 13.4 美元／月</strong>，而且沒有流量費。</li>
+          </ul>
+          <p>對照傳統雲端：同樣的量常常光是負載平衡器與流出流量就超過這個數字。這就是 Cloudflare「按 CPU 時間計費、不收頻寬費」的優勢。</p>
+        </div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：停車場與計程車</span>
+          <p>網域方案像<strong>月租停車位</strong>：每個車位（Zone）一個月固定價錢，你進出幾次都一樣。Workers 方案像<strong>計程車</strong>：有基本費（5 美元），之後跳表，但只算「車子真的在跑」的時間（CPU），等紅燈（等待 I/O）不跳表。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <ul>
+            <li><strong>升級網域方案只影響那個 Zone</strong>。你有三個網域都想要 Pro 功能，就要付三份。反過來，升級 Workers Paid 是整個帳號一次生效，所有 Zone 上的 Worker 都受惠。</li>
+            <li><strong>Free 與 Paid 超額行為不同</strong>：Workers Free 超過每日額度，請求會失敗（回錯誤頁）；Workers Paid 則會自動按量計費。正式上線的服務若用 Free，要有「超量就停擺」的心理準備。</li>
+            <li><strong>小心無限迴圈與機器人</strong>：用量計費代表程式 Bug（例如 Worker 呼叫自己）或惡意流量都會變成帳單。搭配 Rate Limiting（第 5 章）與 Billing 用量通知，並在 Worker 設定 CPU 上限（<code>limits.cpu_ms</code>，第 7 章）。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>Cloudflare 是一個全球分布的<strong>反向代理</strong>。透過 Nameserver 與 Proxied DNS 記錄，讓流量先進入 Cloudflare；Anycast 讓使用者自動連到最近的節點，也讓攻擊流量被分散。</li>
+          <li>請求的主線：<strong>DNS → Edge（TLS → 安全 → 規則 → Workers → 快取）→ Origin</strong>。用 <code>cf-ray</code>、<code>cf-cache-status</code>、<code>/cdn-cgi/trace</code> 觀察。</li>
+          <li>資源分兩層：<strong>Zone 層</strong>（DNS、SSL、快取、WAF、Rules）與<strong>帳號層</strong>（Workers、儲存、Zero Trust）。程式存取一律用權限最小的 <strong>API Token</strong>，CI 用 Account Token。</li>
+          <li>四大產品線：Application Services、Developer Platform、Zero Trust、Network Services。</li>
+          <li>網域方案按 <strong>Zone 訂閱</strong>、不收流量費；Developer Platform 按<strong>帳號用量</strong>計費，Workers Paid 每月 5 美元起，只算 CPU 時間、不算等待時間。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>開啟 <code>https://www.cloudflare.com/cdn-cgi/trace</code>，找出 <code>colo</code> 的值。再用 <code>curl -sI</code> 看任一使用 Cloudflare 的網站，確認 <code>cf-ray</code> 結尾的機場代碼是否相同。</li>
+          <li>在 Dashboard 建立一個 Account API Token，只給「Account → Workers Scripts → Read」權限，設定 7 天後到期，再用 <code>tokens/verify</code> API 驗證它。練習完記得刪除。</li>
+          <li>在紙上畫出圖 1-2，並標出：(a) 被 WAF 擋下的請求會走到哪裡為止？(b) 快取 HIT 時 Origin 會不會收到請求？(c) 有綁 Worker 的網址，Worker 是否每次都會被計費？</li>
+          <li>思考題：你有 5 個網域，每個網域都跑一個 Worker，每月合計 800 萬次請求。哪些部分需要付費？選擇「5 個 Zone 都升 Pro」和「只升 Workers Paid」的成本差多少？</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

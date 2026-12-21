@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 5 章　安全防護｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch05">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第二部　Application Services</p>
+        <h1>第 5 章　安全防護</h1>
+        <p class="chapter-lead">在惡意流量碰到你的伺服器之前就把它擋在 Edge：DDoS、WAF、Rate Limiting、Bot 管理與 Turnstile，以及事後怎麼查「誰被擋、為什麼被擋」。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說明 Cloudflare DDoS 防護的運作方式，以及你能（和不能）調整什麼。</li>
+        <li>分清楚 Managed Rules 與 Custom Rules，會用 Ruleset Engine 的運算式語法寫 WAF 規則。</li>
+        <li>依方案限制設計 Rate Limiting 規則，保護登入、API 等敏感端點。</li>
+        <li>了解 Bot Fight Mode、Super Bot Fight Mode、Bot Management 的差別，並在表單上整合 Turnstile（含伺服器端驗證）。</li>
+        <li>能在 Security Events 中依 Ray ID 找出被擋的請求、判斷誤判並建立例外。</li>
+      </ul></div>
+
+      <div class="term-box"><span class="box-title">本章基本名詞</span><dl>
+        <dt>DDoS<span class="en">Distributed Denial of Service</span></dt>
+        <dd>分散式阻斷服務攻擊：用大量（通常是被入侵的）機器同時送流量，把你的頻寬、連線數或 CPU 塞滿，讓正常使用者連不上。</dd>
+        <dt>WAF<span class="en">Web Application Firewall</span></dt>
+        <dd>網站應用程式防火牆：檢查 HTTP 請求內容（網址、標頭、Body），擋下 SQL Injection、XSS 等攻擊。傳統防火牆只看 IP 和 Port，WAF 看的是 HTTP 層。</dd>
+        <dt>誤判<span class="en">False Positive</span></dt>
+        <dd>把正常請求當成攻擊擋掉。安全規則越嚴格，誤判越多，所以每條規則都要能觀察、能例外。</dd>
+        <dt>Challenge</dt>
+        <dd>不直接封鎖，而是給訪客一個驗證（例如瀏覽器跑一段 JavaScript，必要時才要求互動）。人類通過、機器人卡住。Cloudflare 推薦用 <strong>Managed Challenge</strong>，由系統自動決定驗證強度。</dd>
+      </dl></div>
+
+      <div class="callout analogy"><span class="box-title">生活比喻：大樓的多層保全</span>
+        <p>DDoS 防護是大樓外的交通管制，暴動人潮根本走不到門口；WAF 是門口的金屬探測器，檢查有沒有帶危險物品；Rate Limiting 是「同一個人一分鐘內只能進出 5 次」；Bot 管理是辨識「這個訪客是人，還是一台遙控機器」；Turnstile 則是櫃台不必請你填驗證碼，看一眼就知道你是真人。Security Events 是監視器錄影，事後可以回放。</p>
+      </div>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 760 170" role="img" aria-label="安全功能在請求流程中的順序">
+          <defs><marker id="ch05-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <rect class="svg-bg" x="0" y="0" width="760" height="170" rx="12"/>
+          <rect class="svg-box" x="15" y="55" width="80" height="56" rx="8"/><text class="svg-text" x="55" y="88" text-anchor="middle">訪客</text>
+          <rect class="svg-accent" x="120" y="55" width="100" height="56" rx="8"/><text class="svg-text-on-accent" x="170" y="80" text-anchor="middle">DDoS</text><text class="svg-text-on-accent" x="170" y="98" text-anchor="middle">L3/4/7</text>
+          <rect class="svg-soft-accent" x="245" y="55" width="110" height="56" rx="8"/><text class="svg-text" x="300" y="80" text-anchor="middle">WAF</text><text class="svg-text-muted" x="300" y="98" text-anchor="middle">Custom → Managed</text>
+          <rect class="svg-soft-accent" x="380" y="55" width="110" height="56" rx="8"/><text class="svg-text" x="435" y="80" text-anchor="middle">Rate</text><text class="svg-text" x="435" y="98" text-anchor="middle">Limiting</text>
+          <rect class="svg-soft" x="515" y="55" width="110" height="56" rx="8"/><text class="svg-text" x="570" y="80" text-anchor="middle">快取 / Workers</text><text class="svg-text-muted" x="570" y="98" text-anchor="middle">（第 3、7 章）</text>
+          <rect class="svg-primary" x="650" y="55" width="95" height="56" rx="8"/><text class="svg-text-on-primary" x="697" y="88" text-anchor="middle">Origin</text>
+          <path class="svg-line" d="M95,83 L120,83" marker-end="url(#ch05-arrow1)"/>
+          <path class="svg-line" d="M220,83 L245,83" marker-end="url(#ch05-arrow1)"/>
+          <path class="svg-line" d="M355,83 L380,83" marker-end="url(#ch05-arrow1)"/>
+          <path class="svg-line" d="M490,83 L515,83" marker-end="url(#ch05-arrow1)"/>
+          <path class="svg-line" d="M625,83 L650,83" marker-end="url(#ch05-arrow1)"/>
+          <text class="svg-text-muted" x="380" y="145" text-anchor="middle">Bot 偵測的結果（bot score、verified bot）會成為 WAF / Rate Limiting 規則可用的欄位</text>
+          <text class="svg-text-muted" x="380" y="35" text-anchor="middle">越前面越便宜：能在越早的階段擋掉，就越不會消耗後面的資源</text>
+        </svg>
+        <figcaption>圖 5-1　安全功能在請求流程中的大致位置（第 1 章圖 1-2 的「安全」階段展開）</figcaption>
+      </figure>
+
+      <!-- ===================== 5.1 ===================== -->
+      <section id="s5-1">
+        <h2>5.1　DDoS 防護機制</h2>
+
+        <p>Cloudflare 對<strong>所有方案</strong>（包含 Free）提供「不計量、不限量」（unmetered）的 DDoS 防護：不會因為你被攻擊而多收錢，也沒有「攻擊太大就把你踢掉」的上限。這是 Cloudflare 和許多雲端供應商最大的差別之一。</p>
+
+        <h3>為什麼 Cloudflare 擋得住</h3>
+        <ul>
+          <li><strong>Anycast 分散流量</strong>（第 1 章）：同一個 IP 在全球數百個機房都有，攻擊流量會被分散到離攻擊來源最近的機房，不會集中打爆單一地點。</li>
+          <li><strong>每台伺服器都能偵測與緩解</strong>：偵測系統在每台 Edge 伺服器上執行，看到攻擊特徵就在本機產生過濾規則，不必送回中央分析，所以反應以秒計。</li>
+          <li><strong>自適應</strong>（Adaptive DDoS Protection）：學習你平常的流量樣貌，偏離太多時判定為攻擊。</li>
+        </ul>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-1　DDoS 防護涵蓋的層級</caption>
+          <thead><tr><th>層級</th><th>攻擊例子</th><th>對應的託管規則集</th></tr></thead>
+          <tbody>
+            <tr><td>L3 / L4（網路、傳輸層）</td><td>UDP flood、SYN flood、反射放大攻擊（DNS、NTP、memcached）</td><td>Network-layer DDoS Attack Protection</td></tr>
+            <tr><td>L7（應用層，HTTP）</td><td>大量看似正常的 HTTP 請求、HTTP/2 Rapid Reset、針對昂貴 API 的洪水</td><td>HTTP DDoS Attack Protection</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>你能調整什麼</h3>
+        <p>DDoS 規則<strong>預設就開啟</strong>，不能關掉，但可以「覆寫」（Override）：</p>
+        <ul>
+          <li><strong>敏感度</strong>（Sensitivity）：High（預設）、Medium、Low、Essentially Off。如果你的網站本來就有爆量的正常流量（例如搶票、直播開賣），可能需要調低以免誤判。</li>
+          <li><strong>動作</strong>：例如從 Block 改成 Managed Challenge。部分動作與敏感度只有特定方案才能選。</li>
+          <li>非 Enterprise 方案只能建立 <strong>1 條</strong>套用到全部流量的覆寫，不能加條件；Enterprise 搭配 Advanced DDoS Protection 可建立最多 10 條、各自帶條件。</li>
+        </ul>
+        <p>位置：Dashboard 的 <strong>Security → Settings</strong>（新版介面依類別篩選 DDoS），或 <strong>Security → DDoS</strong>（舊版介面）。</p>
+
+        <h3>I'm Under Attack 模式</h3>
+        <p>當你確定正在被 L7 攻擊，而自動防護還不夠時，可以開啟 <strong>I'm Under Attack</strong>（在 Security 設定或網域 Overview 頁）。開啟後，<strong>每位</strong>訪客都要先通過 JavaScript 驗證才能進站。它很有效，但副作用也大：API 用戶端、行動 App、Webhook 這類不跑 JavaScript 的流量會全部失敗。比較好的做法是用 WAF 自訂規則，只對受攻擊的路徑套用 Managed Challenge。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：DDoS 防護保護不了「繞過 Cloudflare」的流量</span>
+          <p>以上防護只對經過 Cloudflare（橘雲）的流量有效。如果你的 Origin IP 外洩（舊 DNS 記錄、郵件伺服器同 IP、灰雲子網域指向同一台機器），攻擊者可以直接打 Origin。請回顧第 4 章 4.4 節鎖住 Origin，並在搬到 Cloudflare 後考慮更換 Origin IP。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 5.2 ===================== -->
+      <section id="s5-2">
+        <h2>5.2　WAF：Managed Rules 與 Custom Rules</h2>
+
+        <p>Cloudflare WAF 有兩種規則：</p>
+        <div class="cards">
+          <div class="card"><h4>Managed Rules（託管規則）</h4><p>Cloudflare 安全團隊寫好、持續更新的規則集，涵蓋 SQL Injection、XSS、已知 CVE（例如 Log4Shell）等。你只要決定開不開、要不要調整個別規則。</p></div>
+          <div class="card accent"><h4>Custom Rules（自訂規則）</h4><p>你自己用運算式寫的規則，例如「只允許台灣 IP 進後台」「封鎖特定 User-Agent」。執行順序在 Managed Rules <strong>之前</strong>。</p></div>
+        </div>
+
+        <h3>Managed Rulesets 與方案</h3>
+        <div class="table-wrap"><table>
+          <caption>表 5-2　WAF 託管規則集</caption>
+          <thead><tr><th>規則集</th><th>內容</th><th>Free</th><th>Pro / Business</th><th>Enterprise</th></tr></thead>
+          <tbody>
+            <tr><td>Cloudflare Free Managed Ruleset</td><td>影響大、被廣泛利用的漏洞</td><td>✔（預設啟用）</td><td>✔</td><td>✔</td></tr>
+            <tr><td>Cloudflare Managed Ruleset</td><td>完整規則集，含零時差漏洞，經常更新</td><td>—</td><td>✔</td><td>✔</td></tr>
+            <tr><td>Cloudflare OWASP Core Ruleset</td><td>OWASP ModSecurity CRS 的實作，採累計分數制</td><td>—</td><td>✔</td><td>✔</td></tr>
+            <tr><td>Sensitive Data Detection</td><td>在回應中偵測信用卡號等敏感資料外流</td><td>—</td><td>—</td><td>✔</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>累計威脅分數<span class="en">Anomaly / Threat Score</span></dt>
+          <dd>OWASP 規則集不是「命中一條就擋」，而是每命中一條規則就加分，總分超過門檻才執行動作。門檻越低越嚴格，誤判也越多。</dd>
+          <dt>Paranoia Level（PL）</dt>
+          <dd>OWASP 規則的嚴格程度等級，PL1 最寬鬆、PL4 最嚴格。等級越高，啟用的規則越多。建議從 PL1、中等門檻開始。</dd>
+        </dl></div>
+
+        <h3>規則運算式語法</h3>
+        <p>Custom Rules、Rate Limiting、Cache Rules（第 3 章）、以及第 6 章的各種 Rules，都使用同一套 <strong>Ruleset Engine 運算式語言</strong>，語法和 Wireshark 的過濾語法很像。學會一次，處處可用。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-3　常用欄位</caption>
+          <thead><tr><th>欄位</th><th>型別</th><th>說明 / 範例值</th></tr></thead>
+          <tbody>
+            <tr><td><code>http.host</code></td><td>字串</td><td><code>"www.example.com"</code></td></tr>
+            <tr><td><code>http.request.uri.path</code></td><td>字串</td><td><code>"/wp-login.php"</code>（不含查詢字串）</td></tr>
+            <tr><td><code>http.request.uri.query</code></td><td>字串</td><td><code>"id=1&amp;sort=asc"</code></td></tr>
+            <tr><td><code>http.request.method</code></td><td>字串</td><td><code>"POST"</code></td></tr>
+            <tr><td><code>http.user_agent</code></td><td>字串</td><td>User-Agent 標頭</td></tr>
+            <tr><td><code>http.cookie</code></td><td>字串</td><td>整個 Cookie 標頭</td></tr>
+            <tr><td><code>ip.src</code></td><td>IP</td><td>訪客 IP，可用 CIDR：<code>ip.src in {203.0.113.0/24}</code></td></tr>
+            <tr><td><code>ip.src.country</code></td><td>字串</td><td>ISO 國碼，如 <code>"TW"</code></td></tr>
+            <tr><td><code>ip.src.asnum</code></td><td>整數</td><td>來源網路的 ASN（自治系統編號，可辨識電信商或雲端業者）</td></tr>
+            <tr><td><code>cf.client.bot</code></td><td>布林</td><td>是否為已知的善意機器人（Googlebot 等）</td></tr>
+            <tr><td><code>cf.tls_client_auth.cert_verified</code></td><td>布林</td><td>用戶端憑證驗證通過（第 4 章 mTLS）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-4　常用運算子與函式</caption>
+          <thead><tr><th>寫法</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>eq</code> / <code>ne</code>（或 <code>==</code> / <code>!=</code>）</td><td>等於 / 不等於</td></tr>
+            <tr><td><code>in { ... }</code></td><td>屬於集合：<code>ip.src.country in {"TW" "JP"}</code></td></tr>
+            <tr><td><code>contains</code></td><td>字串包含</td></tr>
+            <tr><td><code>matches</code></td><td>正規表示式比對（<span class="tag accent">Business 以上</span>）</td></tr>
+            <tr><td><code>starts_with(欄位, "x")</code>、<code>ends_with(...)</code></td><td>開頭 / 結尾比對</td></tr>
+            <tr><td><code>lower(欄位)</code></td><td>轉小寫後再比，避免 <code>/Admin</code> 繞過 <code>/admin</code></td></tr>
+            <tr><td><code>and</code> / <code>or</code> / <code>not</code>（或 <code>&amp;&amp;</code> / <code>||</code> / <code>!</code>）</td><td>邏輯運算，用括號控制優先順序</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="code"><div class="code-title">Custom Rules 範例</div><pre><code><span class="c"># 1. 後台只允許台灣與公司 VPN 出口 IP（動作：Block）</span>
+(starts_with(lower(http.request.uri.path), <span class="s">"/admin"</span>)
+  and not ip.src.country eq <span class="s">"TW"</span>
+  and not ip.src in {<span class="s">198.51.100.0/24</span>})
+
+<span class="c"># 2. 網站不是 WordPress，卻一直被掃描 WordPress 漏洞（動作：Block）</span>
+(http.request.uri.path in {<span class="s">"/wp-login.php"</span> <span class="s">"/xmlrpc.php"</span>}
+  or starts_with(http.request.uri.path, <span class="s">"/wp-admin"</span>))
+
+<span class="c"># 3. API 只接受 GET / POST / OPTIONS（動作：Block）</span>
+(http.host eq <span class="s">"api.example.com"</span>
+  and not http.request.method in {<span class="s">"GET"</span> <span class="s">"POST"</span> <span class="s">"OPTIONS"</span>})
+
+<span class="c"># 4. 登入頁的非已知機器人流量，一律先驗證（動作：Managed Challenge）</span>
+(http.request.uri.path eq <span class="s">"/login"</span> and not cf.client.bot)
+
+<span class="c"># 5. 自家監控服務不要被 Managed Rules 誤擋（動作：Skip → 勾選 Managed Rules）</span>
+(ip.src in {<span class="s">203.0.113.50</span>} and http.user_agent eq <span class="s">"example-uptime/1.0"</span>)</code></pre></div>
+
+        <h3>可用的動作</h3>
+        <div class="table-wrap"><table>
+          <caption>表 5-5　Custom Rules 動作</caption>
+          <thead><tr><th>動作</th><th>效果</th></tr></thead>
+          <tbody>
+            <tr><td>Block</td><td>直接回 403（可自訂回應內容）</td></tr>
+            <tr><td>Managed Challenge</td><td>由 Cloudflare 決定給什麼驗證，大部分真人無感通過。<strong>推薦取代舊的 CAPTCHA</strong></td></tr>
+            <tr><td>JS Challenge / Interactive Challenge</td><td>強制跑 JavaScript / 強制互動。一般情況用 Managed Challenge 即可</td></tr>
+            <tr><td>Skip</td><td>符合時跳過後續的某些規則或產品（如 Managed Rules、Rate Limiting），用來做例外</td></tr>
+            <tr><td>Log</td><td>只記錄不處理，用來試跑新規則（<span class="tag accent">僅 Enterprise</span>）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-6　Custom Rules 數量與正規表示式</caption>
+          <thead><tr><th>方案</th><th>規則數</th><th>支援 <code>matches</code>（Regex）</th></tr></thead>
+          <tbody>
+            <tr><td>Free</td><td>5</td><td>否</td></tr>
+            <tr><td>Pro</td><td>20</td><td>否</td></tr>
+            <tr><td>Business</td><td>100</td><td>是</td></tr>
+            <tr><td>Enterprise</td><td>1,000</td><td>是</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：建立第一條 Custom Rule</h3>
+        <ol class="steps">
+          <li>選擇網域，進入 <strong>Security → Security rules</strong>（舊版介面為 <strong>Security → WAF → Custom rules</strong>），按 <strong>Create rule → Custom rules</strong>。</li>
+          <li>Rule name 填「Block WordPress probes」。</li>
+          <li>用 Field / Operator / Value 下拉選單組條件，或按 <strong>Edit expression</strong> 直接貼上上面的範例 2。</li>
+          <li>Choose action 選 <strong>Block</strong>，按 <strong>Deploy</strong>。</li>
+          <li>用 <code>curl -I https://www.example.com/wp-login.php</code> 測試，應該得到 <code>403</code>，回應裡的 <code>cf-ray</code> 可以在 5.5 節的 Security Events 查到。</li>
+        </ol>
+
+        <div class="callout tip"><span class="box-title">Free 方案只有 5 條規則，怎麼省？</span>
+          <p>一條規則可以用 <code>or</code> 合併多個條件；集合寫法 <code>in {...}</code> 比一長串 <code>or</code> 好讀。要擋很多 IP 時，用 <strong>Lists</strong>（帳號層級的 IP 清單，在 Manage Account → Configurations → Lists）建立清單，規則裡寫 <code>ip.src in $blocked_ips</code>，之後只要更新清單，不用改規則。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Managed Rules 擋到自己的正常功能</span>
+          <p>CMS 後台、富文字編輯器、上傳程式碼片段的功能，常會被 SQL Injection / XSS 規則誤判（因為內容真的長得像程式碼）。<strong>不要</strong>整個關掉 Managed Rules，而是：(1) 在 Security Events 找到觸發的<strong>規則 ID</strong>；(2) 用一條 Skip 規則，只對該路徑跳過那條規則，或在 Managed Ruleset 的設定裡建立「例外」（Exception）。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 5.3 ===================== -->
+      <section id="s5-3">
+        <h2>5.3　Rate Limiting</h2>
+
+        <p>Rate Limiting（速率限制）回答的問題是：「同一個來源在一段時間內送了太多請求，該怎麼辦？」它能防暴力破解密碼、撞庫攻擊、爬蟲狂抓、以及把昂貴 API 打爆的 L7 小型攻擊。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>計數特徵<span class="en">Counting Characteristics</span></dt>
+          <dd>「誰」被分開計數。預設是 IP：每個 IP 各算各的。Enterprise 可以改用 API Key 標頭、Cookie、ASN 等。</dd>
+          <dt>計數期間<span class="en">Period</span></dt>
+          <dd>多長時間內的請求數，例如「10 秒內」。</dd>
+          <dt>緩解時間<span class="en">Mitigation Timeout</span></dt>
+          <dd>超過門檻後，封鎖（或驗證）要持續多久。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 220" role="img" aria-label="Rate Limiting 計數與封鎖時間軸">
+            <rect class="svg-bg" x="0" y="0" width="760" height="220" rx="12"/>
+            <line class="svg-line" x1="40" y1="150" x2="730" y2="150"/>
+            <text class="svg-text-muted" x="40" y="175">0 秒</text>
+            <text class="svg-text-muted" x="260" y="175">10 秒</text>
+            <text class="svg-text-muted" x="480" y="175">20 秒</text>
+            <rect class="svg-soft" x="40" y="60" width="220" height="70" rx="6"/>
+            <text class="svg-text" x="150" y="88" text-anchor="middle">計數期間 10 秒</text>
+            <text class="svg-text-muted" x="150" y="110" text-anchor="middle">第 1～5 次登入嘗試 → 放行</text>
+            <rect class="svg-accent" x="190" y="20" width="70" height="30" rx="6"/>
+            <text class="svg-text-on-accent" x="225" y="40" text-anchor="middle">第 6 次</text>
+            <rect class="svg-soft-accent" x="260" y="60" width="220" height="70" rx="6"/>
+            <text class="svg-text" x="370" y="88" text-anchor="middle">緩解時間 10 秒</text>
+            <text class="svg-text-muted" x="370" y="110" text-anchor="middle">此 IP 的請求一律回 429</text>
+            <rect class="svg-soft" x="480" y="60" width="250" height="70" rx="6"/>
+            <text class="svg-text" x="605" y="88" text-anchor="middle">解除封鎖，重新計數</text>
+            <text class="svg-text-muted" x="380" y="205" text-anchor="middle">Free 方案的固定參數：每 10 秒計數、封鎖 10 秒、依 IP 計數</text>
+          </svg>
+          <figcaption>圖 5-2　「10 秒內超過 5 次就封鎖 10 秒」的時間軸</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-7　Rate Limiting 各方案差異</caption>
+          <thead><tr><th>項目</th><th>Free</th><th>Pro</th><th>Business</th><th>Enterprise</th></tr></thead>
+          <tbody>
+            <tr><td>規則數</td><td>1</td><td>2</td><td>5</td><td>100（依合約）</td></tr>
+            <tr><td>條件可用欄位</td><td>Path、Verified Bot</td><td>再加 Host、URI、Query 等</td><td>再加 Method、IP、User-Agent</td><td>再加標頭、Bot 欄位，進階版可用 Body</td></tr>
+            <tr><td>計數依據</td><td>IP</td><td>IP</td><td>IP、IP with NAT support</td><td>標頭、Cookie、ASN、國家、JA3/JA4 等</td></tr>
+            <tr><td>計數期間</td><td>10 秒</td><td>最長 1 分鐘</td><td>最長 10 分鐘</td><td>最長 65,535 秒</td></tr>
+            <tr><td>緩解時間</td><td>10 秒</td><td>最長 1 小時</td><td>最長 1 天</td><td>最長 1 天（API 可自訂）</td></tr>
+            <tr><td>Throttle（超過的部分才擋）</td><td>否</td><td>否</td><td>否</td><td>是</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：保護登入端點</h3>
+        <ol class="steps">
+          <li>進入 <strong>Security → Security rules</strong>，按 <strong>Create rule → Rate limiting rules</strong>。</li>
+          <li>條件：<code>URI Path</code> <code>equals</code> <code>/api/login</code>（Pro 以上可以再加 <code>Request Method equals POST</code>）。</li>
+          <li>When rate exceeds：<strong>5 requests per 10 seconds</strong>；計數依據：IP。</li>
+          <li>Then take action：<strong>Block</strong>，Duration 10 秒（Free 固定）。也可以選 Managed Challenge，讓真人有機會通過。</li>
+          <li>Deploy 後，用下面的指令連打 8 次，應該看到後面幾次變成 <code>429</code>。</li>
+        </ol>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> for i in $(seq 1 8); do curl -s -o /dev/null -w <span class="s">"%{http_code}\n"</span> -X POST https://www.example.com/api/login; done
+401
+401
+401
+401
+401
+<span class="hl">429</span>
+<span class="hl">429</span>
+<span class="hl">429</span></code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱 1：NAT 後面的大量真人</span>
+          <p>公司、學校、電信行動網路（CGNAT）可能讓成千上萬人共用同一個 IP。依 IP 計數時，門檻設太低會把整間公司一起封鎖。對登入頁，門檻可以低；對一般頁面或 API，門檻要依實際流量設定，或改用 Managed Challenge 而非 Block。Business 方案的 <strong>IP with NAT support</strong> 能部分緩解這個問題。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱 2：Rate Limiting 不是配額系統</span>
+          <p>Cloudflare 的計數是在各機房分散進行、近似計算的，適合「擋明顯濫用」，不適合做「每個用戶每月 1,000 次 API 呼叫」這種精確的商業配額。精確配額請在應用程式裡做，或用第 8 章的 Workers Rate Limiting binding 與第 10 章的 Durable Objects。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 5.4 ===================== -->
+      <section id="s5-4">
+        <h2>5.4　Bot 管理與 Turnstile</h2>
+
+        <p>網路上大約三成流量來自機器人。有些是好的（Google 搜尋爬蟲、監控服務、你自己的整合），有些是壞的（撞庫、搶購、爬價格、刷垃圾留言），還有越來越多 AI 爬蟲在抓內容訓練模型。Bot 管理的目標不是「擋掉所有機器人」，而是<strong>分辨好壞，再決定怎麼處理</strong>。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-8　Cloudflare 三種 Bot 方案</caption>
+          <thead><tr><th>方案</th><th>適用方案</th><th>能做什麼</th><th>限制</th></tr></thead>
+          <tbody>
+            <tr><td>Bot Fight Mode</td><td>Free</td><td>一個開關：對符合已知機器人特徵的流量發出耗費 CPU 的驗證，提高攻擊成本</td><td><strong>無法用 WAF 規則跳過</strong>；作用於整個網域，可能誤擋你的 API 或 App</td></tr>
+            <tr><td>Super Bot Fight Mode</td><td>Pro、Business</td><td>可分別設定「確定是機器人」「可能是機器人」「已驗證的善意機器人」要怎麼處理；可用 Skip 規則建立例外</td><td>沒有細緻的 bot score 欄位</td></tr>
+            <tr><td>Bot Management</td><td>Enterprise（加購）</td><td>每個請求都有 1～99 的 <strong>bot score</strong>（越低越像機器人），可在 WAF / Rate Limiting 規則中使用，並有 JA3/JA4 指紋等欄位</td><td>需額外費用</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：開了 Bot Fight Mode，App 和 Webhook 壞掉</span>
+          <p>Bot Fight Mode 在 Ruleset Engine 之外執行，所以 WAF 的 Skip 規則<strong>對它無效</strong>。如果你的網域同時服務網頁和行動 App API、或要接收金流 / GitHub 的 Webhook，開啟後這些非瀏覽器流量可能被驗證卡住。解法：把 API 放在另一個沒開 Bot Fight Mode 的網域，或升級到可以設定例外的 Super Bot Fight Mode。另外它會自動啟用 JavaScript Detections，如果你有嚴格的 Content Security Policy，要允許 <code>/cdn-cgi/challenge-platform/</code>。</p>
+        </div>
+
+        <div class="callout note"><span class="box-title">AI 爬蟲</span>
+          <p>在同一個 Bot 設定區有 <strong>Block AI bots</strong> 選項，可以一鍵封鎖已知的 AI 訓練爬蟲（所有方案可用）。你也可以在 Security Analytics 看到有多少 AI 爬蟲流量被擋。如果你希望 AI 搜尋服務能引用你的網站但不拿來訓練，要分別評估各家爬蟲，而不是全部封鎖。</p>
+        </div>
+
+        <h3>Turnstile：不需要「點紅綠燈」的驗證</h3>
+        <p>傳統 CAPTCHA 要使用者辨認圖片，體驗差、對視障者不友善，而且 AI 已經解得比人類還快。<span class="term" title="Cloudflare 的免費 CAPTCHA 替代方案，可以用在任何網站，不一定要接上 Cloudflare。">Turnstile</span> 改在背景執行一系列瀏覽器挑戰（環境檢查、工作量證明等），大部分使用者只會看到一個打勾動畫，甚至完全看不到。</p>
+        <ul>
+          <li>網站<strong>不必</strong>接上 Cloudflare CDN 也能使用，免費方案即可大量使用。</li>
+          <li>三種 Widget 模式：<strong>Managed</strong>（必要時要求點一下，推薦）、<strong>Non-interactive</strong>（只顯示載入中，不需互動）、<strong>Invisible</strong>（完全看不到）。</li>
+          <li>前端拿到的 Token <strong>5 分鐘內有效、只能用一次</strong>，而且一定要在<strong>伺服器端</strong>呼叫 Siteverify API 驗證，否則等於沒裝。</li>
+        </ul>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Turnstile 驗證流程">
+            <defs><marker id="ch05-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="260" rx="12"/>
+            <rect class="svg-box" x="20" y="90" width="150" height="70" rx="10"/><text class="svg-title" x="95" y="122" text-anchor="middle">瀏覽器</text><text class="svg-text-muted" x="95" y="144" text-anchor="middle">Turnstile Widget</text>
+            <rect class="svg-primary" x="300" y="20" width="170" height="60" rx="10"/><text class="svg-text-on-primary" x="385" y="55" text-anchor="middle">challenges.cloudflare.com</text>
+            <rect class="svg-soft" x="300" y="170" width="170" height="70" rx="10"/><text class="svg-title" x="385" y="200" text-anchor="middle">你的後端</text><text class="svg-text-muted" x="385" y="222" text-anchor="middle">Worker / Origin</text>
+            <rect class="svg-primary" x="580" y="170" width="160" height="70" rx="10"/><text class="svg-text-on-primary" x="660" y="200" text-anchor="middle">Siteverify API</text><text class="svg-text-on-primary" x="660" y="222" text-anchor="middle">（用 Secret Key）</text>
+
+            <path class="svg-line" d="M170,105 L300,55" marker-end="url(#ch05-arrow2)"/>
+            <text class="svg-text-muted" x="200" y="65">① 執行挑戰</text>
+            <path class="svg-line-primary" d="M300,70 L170,118" marker-end="url(#ch05-arrow2)"/>
+            <text class="svg-text-muted" x="245" y="112">② 發 Token</text>
+            <path class="svg-line" d="M170,145 L300,195" marker-end="url(#ch05-arrow2)"/>
+            <text class="svg-text-muted" x="160" y="190">③ 表單 + Token</text>
+            <path class="svg-line" d="M470,195 L580,195" marker-end="url(#ch05-arrow2)"/>
+            <text class="svg-text-muted" x="525" y="185" text-anchor="middle">④ 驗證</text>
+            <path class="svg-line-primary" d="M580,220 L470,220" marker-end="url(#ch05-arrow2)"/>
+            <text class="svg-text-muted" x="525" y="245" text-anchor="middle">⑤ success</text>
+          </svg>
+          <figcaption>圖 5-3　Turnstile 流程：Token 在前端產生，但一定要在後端驗證</figcaption>
+        </figure>
+
+        <h3>操作：建立 Turnstile Widget</h3>
+        <ol class="steps">
+          <li>在帳號首頁左側選 <strong>Turnstile</strong>（帳號層級，不屬於某個 Zone），按 <strong>Add widget</strong>。</li>
+          <li>填入名稱與允許的主機名稱（例如 <code>example.com</code>，開發時可加 <code>localhost</code>），模式選 <strong>Managed</strong>。</li>
+          <li>建立後取得 <strong>Site Key</strong>（公開，放前端）和 <strong>Secret Key</strong>（機密，只放後端）。</li>
+        </ol>
+
+        <div class="code"><div class="code-title">public/contact.html（前端）</div><pre><code>&lt;script src=<span class="s">"https://challenges.cloudflare.com/turnstile/v0/api.js"</span> async defer&gt;&lt;/script&gt;
+
+&lt;form method=<span class="s">"POST"</span> action=<span class="s">"/api/contact"</span>&gt;
+  &lt;input name=<span class="s">"email"</span> type=<span class="s">"email"</span> required&gt;
+  &lt;textarea name=<span class="s">"message"</span> required&gt;&lt;/textarea&gt;
+<span class="hl">  &lt;div class=<span class="s">"cf-turnstile"</span> data-sitekey=<span class="s">"你的 Site Key"</span>&gt;&lt;/div&gt;</span>
+  &lt;button type=<span class="s">"submit"</span>&gt;送出&lt;/button&gt;
+&lt;/form&gt;
+<span class="c">&lt;!-- Widget 完成後，會在表單裡自動加入隱藏欄位 cf-turnstile-response --&gt;</span></code></pre></div>
+
+        <p>後端用 Worker 驗證（Worker 的建立方式在第 7 章介紹；這裡先看驗證邏輯，Origin 用 Node.js 寫法也幾乎一樣）：</p>
+        <div class="code"><div class="code-title">src/index.ts（hello-worker）</div><pre><code><span class="k">interface</span> <span class="t">Env</span> {
+  TURNSTILE_SECRET: <span class="t">string</span>; <span class="c">// 用 npx wrangler secret put TURNSTILE_SECRET 設定</span>
+}
+
+<span class="k">interface</span> <span class="t">SiteverifyResult</span> {
+  success: <span class="t">boolean</span>;
+  hostname?: <span class="t">string</span>;
+  action?: <span class="t">string</span>;
+  <span class="s">"error-codes"</span>: <span class="t">string</span>[];
+}
+
+<span class="k">async function</span> <span class="f">verifyTurnstile</span>(token: <span class="t">string</span>, ip: <span class="t">string</span> | <span class="k">null</span>, secret: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">SiteverifyResult</span>&gt; {
+  <span class="k">const</span> body = <span class="k">new</span> <span class="t">FormData</span>();
+  body.<span class="f">append</span>(<span class="s">"secret"</span>, secret);
+  body.<span class="f">append</span>(<span class="s">"response"</span>, token);
+  <span class="k">if</span> (ip) body.<span class="f">append</span>(<span class="s">"remoteip"</span>, ip);
+
+<span class="hl">  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://challenges.cloudflare.com/turnstile/v0/siteverify"</span>, {</span>
+    method: <span class="s">"POST"</span>,
+    body,
+  });
+  <span class="k">return</span> (<span class="k">await</span> res.<span class="f">json</span>()) <span class="k">as</span> <span class="t">SiteverifyResult</span>;
+}
+
+<span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request, env): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(request.url);
+    <span class="k">if</span> (url.pathname !== <span class="s">"/api/contact"</span> || request.method !== <span class="s">"POST"</span>) {
+      <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"Not found"</span>, { status: <span class="s">404</span> });
+    }
+
+    <span class="k">const</span> form = <span class="k">await</span> request.<span class="f">formData</span>();
+    <span class="k">const</span> token = form.<span class="f">get</span>(<span class="s">"cf-turnstile-response"</span>);
+    <span class="k">if</span> (<span class="k">typeof</span> token !== <span class="s">"string"</span> || token === <span class="s">""</span>) {
+      <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"缺少驗證"</span>, { status: <span class="s">400</span> });
+    }
+
+    <span class="k">const</span> ip = request.headers.<span class="f">get</span>(<span class="s">"CF-Connecting-IP"</span>);
+    <span class="k">const</span> result = <span class="k">await</span> <span class="f">verifyTurnstile</span>(token, ip, env.TURNSTILE_SECRET);
+
+<span class="hl">    <span class="k">if</span> (!result.success || result.hostname !== url.hostname) {</span>
+      <span class="c">// 常見錯誤碼：timeout-or-duplicate（過期或重複使用）、invalid-input-response</span>
+      <span class="k">return new</span> <span class="t">Response</span>(<span class="s">`驗證失敗：${result["error-codes"].join(",")}`</span>, { status: <span class="s">403</span> });
+    }
+
+    <span class="c">// 通過驗證，處理表單（第 9、10 章會把它存進 D1 或送進 Queue）</span>
+    <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"已收到，謝謝！"</span>);
+  },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">開發與自動化測試用的測試金鑰</span>
+          <p>Cloudflare 提供固定結果的測試金鑰，方便本機開發和 E2E 測試：Site Key <code>1x00000000000000000000AA</code>（一律通過）、Secret Key <code>1x0000000000000000000000000000000AA</code>（一律回 success）。另有一律失敗的版本可測錯誤處理。上線前記得換成正式金鑰。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：只在前端檢查 Token</span>
+          <p>攻擊者可以直接 POST 到 <code>/api/contact</code>，完全不經過你的網頁。只要後端沒有呼叫 Siteverify，Turnstile 就形同虛設。另外，Token 是一次性的：如果使用者送出失敗（例如 Email 格式錯）要重送，前端必須呼叫 <code>turnstile.reset()</code> 取得新 Token，否則第二次會得到 <code>timeout-or-duplicate</code>。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 5.5 ===================== -->
+      <section id="s5-5">
+        <h2>5.5　安全事件分析（Security Events）</h2>
+
+        <p>規則上線後，你需要知道：擋了誰、為什麼擋、有沒有擋錯。Cloudflare 提供兩個檢視：</p>
+        <div class="cards">
+          <div class="card"><h4>Security Analytics</h4><p>看<strong>所有</strong>流量（不論有沒有被處理）的統計，例如 bot 比例、攻擊分數分布、AI 爬蟲。適合在寫新規則前，先估算「這個條件會影響多少請求」。</p></div>
+          <div class="card accent"><h4>Security Events</h4><p>只列出<strong>被安全功能處理過</strong>的請求（Block、Challenge、Skip、Log），每一筆都能看到是哪個產品、哪條規則、規則 ID、請求細節。用來查誤判。</p></div>
+        </div>
+        <p>位置：網域的 <strong>Security → Analytics</strong>，Events 是其中一個分頁（舊版介面為 <strong>Security → Events</strong>）。</p>
+
+        <h3>操作：使用者回報「被擋了」怎麼查</h3>
+        <ol class="steps">
+          <li>請使用者提供被擋頁面上顯示的 <strong>Ray ID</strong>（Cloudflare 的錯誤頁和驗證頁底部都有），或請他告訴你時間與 IP。</li>
+          <li>在 Security Events 按 <strong>Add filter</strong>，選 <strong>Ray ID equals ...</strong>。</li>
+          <li>展開該筆事件，看 <strong>Service</strong>（例如 Managed rules、Custom rules、Rate limiting、Bot fight mode）、<strong>Rule ID / 規則名稱</strong>、<strong>Action</strong>，以及請求的路徑、User-Agent、國家、ASN。</li>
+          <li>判斷是否誤判。若是，依產品建立例外：Custom Rule 修改條件；Managed Rule 用 Skip 或 Exception 只排除那條規則；Rate Limiting 調高門檻。</li>
+          <li>修改後，用相同的請求重測，並在 Events 確認沒有新的事件。</li>
+        </ol>
+
+        <div class="table-wrap"><table>
+          <caption>表 5-9　Security Events 常用篩選</caption>
+          <thead><tr><th>篩選</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>Action</td><td>只看 Block，或只看 Managed Challenge</td></tr>
+            <tr><td>Service</td><td>只看某個產品（WAF、Rate limiting、Bot 等）觸發的事件</td></tr>
+            <tr><td>Rule ID</td><td>某條規則最近擋了哪些請求，判斷誤判率</td></tr>
+            <tr><td>Path / Host</td><td>某個 API 是否被大量攻擊</td></tr>
+            <tr><td>Source IP / ASN / Country</td><td>攻擊是否集中來自某個網路或國家</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">Challenge Solve Rate：判斷規則好不好</span>
+          <p>對 Managed Challenge 規則，Events / Analytics 會顯示<strong>驗證通過率</strong>（CSR）。通過率很高，代表被驗證的大多是真人，規則可能太嚴、在打擾使用者；通過率接近 0，代表攔到的多半是機器人，可以考慮直接改成 Block。</p>
+        </div>
+
+        <h3>沒有 Log 動作時，怎麼安全地試跑新規則</h3>
+        <p>Enterprise 以外的方案沒有 Log 動作。建議流程：</p>
+        <ol class="steps">
+          <li>先在 <strong>Security Analytics</strong> 用相同條件篩選過去 24 小時的流量，看會影響多少請求、是哪些來源。</li>
+          <li>先用 <strong>Managed Challenge</strong> 上線（真人還能通過），觀察一兩天的 Events 和通過率。</li>
+          <li>確認沒問題後再改成 <strong>Block</strong>。</li>
+        </ol>
+
+        <div class="callout note"><span class="box-title">通知與長期保存</span>
+          <p>Events 的保存期間有限（依方案不同）。需要「被攻擊時通知我」，可在 <strong>Notifications</strong> 設定 DDoS 攻擊、WAF 事件暴增等警示（第 13 章）；需要長期保存或匯入 SIEM，則用 Logpush（Enterprise）或 GraphQL Analytics API。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>DDoS 防護所有方案都有，不計量、預設開啟；你能調整敏感度與動作，但前提是流量要經過 Cloudflare，Origin 必須鎖住。</li>
+          <li>WAF 分成 Managed Rules（Free 有精簡版，Pro 起有完整版與 OWASP）和 Custom Rules（Free 5 條）。運算式語法是整個 Ruleset Engine 共用的。</li>
+          <li>Rate Limiting 用來擋明顯濫用，Free 只有 1 條、固定 10 秒；注意 NAT 共用 IP，不要拿它做精確配額。</li>
+          <li>Bot Fight Mode 簡單但無法例外，可能誤擋 API；Turnstile 取代 CAPTCHA，Token 一定要在後端用 Siteverify 驗證。</li>
+          <li>誤判用 Security Events 依 Ray ID 查，找到規則 ID 再建立最小範圍的例外；新規則先用 Managed Challenge 試跑。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>建立一條 Custom Rule 封鎖 <code>/wp-login.php</code> 與 <code>/xmlrpc.php</code>，用 curl 測到 403，再到 Security Events 用 Ray ID 找出這筆事件。</li>
+          <li>寫出一條運算式：「<code>api.example.com</code> 上，除了 <code>/webhooks/</code> 開頭的路徑外，所有非台灣、日本的請求都要 Managed Challenge」。想一想為什麼 Webhook 要排除。</li>
+          <li>為 <code>/api/login</code> 建立 Rate Limiting 規則，用本章的 for 迴圈測出 429。</li>
+          <li>建立 Turnstile Widget，先用測試金鑰在本機完成本章的表單與 Worker 驗證，再故意用同一個 Token 送兩次，觀察錯誤碼。</li>
+          <li>思考題：你的網站同時提供網頁與行動 App API，都在 <code>example.com</code> 底下，目前是 Free 方案。老闆想「防機器人」。請比較開 Bot Fight Mode、拆分網域、寫 Custom Rule + Turnstile 三種做法的優缺點。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

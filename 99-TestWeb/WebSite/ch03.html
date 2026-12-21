@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 3 章　CDN 與快取｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch03">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第二部　Application Services</p>
+        <h1>第 3 章　CDN 與快取</h1>
+        <p class="chapter-lead">搞懂 Cloudflare 什麼時候會快取、快取多久、用什麼當鑰匙，以及內容更新時怎麼正確清掉舊的快取。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說得出 Cloudflare 預設會快取哪些內容、不會快取哪些，以及為什麼 HTML 預設不快取。</li>
+        <li>分清楚 Edge TTL 和 Browser TTL，會用 <code>Cache-Control</code>、<code>CDN-Cache-Control</code> 分別控制兩者。</li>
+        <li>會用 Cache Rules 讓特定路徑可以快取，也能設計不會「破碎」或「洩漏」的 Cache Key。</li>
+        <li>依情境選擇 Purge 方式（URL / Tag / Hostname / Prefix / Everything），並用 API 自動清除快取。</li>
+        <li>了解 Tiered Cache 與 Cache Reserve 怎麼減少回源，以及各自的費用。</li>
+        <li>能用 <code>cf-cache-status</code> 等標頭判斷一個請求「有沒有命中、為什麼沒命中」。</li>
+      </ul></div>
+
+      <div class="term-box"><span class="box-title">本章基本名詞</span><dl>
+        <dt>快取<span class="en">Cache</span></dt>
+        <dd>把回應先存一份副本，下次有人要同樣東西時直接拿副本，不必再問 Origin（你的原始伺服器）。</dd>
+        <dt>內容傳遞網路<span class="en">CDN, Content Delivery Network</span></dt>
+        <dd>分散在世界各地的快取伺服器網路。使用者連到離他最近的 Edge（Cloudflare 機房），由那裡回應。</dd>
+        <dt>命中 / 未命中<span class="en">Hit / Miss</span></dt>
+        <dd>Hit：Edge 上有副本，直接回應。Miss：沒有副本，要回 Origin 拿，這個動作叫「回源」。</dd>
+        <dt>存活時間<span class="en">TTL, Time To Live</span></dt>
+        <dd>副本可以被當成「新鮮」的時間。過期之後要回源確認或重新抓。</dd>
+        <dt>快取鑰匙<span class="en">Cache Key</span></dt>
+        <dd>用來判斷「兩個請求是不是要同一份東西」的識別字串，預設大致是「網址＋查詢字串」。</dd>
+      </dl></div>
+
+      <div class="callout analogy"><span class="box-title">生活比喻：便利商店與中央倉庫</span>
+        <p>Origin 是中央倉庫，Cloudflare 的每個 Edge 是街角的便利商店。熱門商品（圖片、JS、CSS）先擺一些在店裡，客人來了直接拿，不必每次叫倉庫出貨。TTL 是「保存期限」；Cache Key 是「商品條碼」；Purge 是「下架」。但有些東西不能先擺在店裡──例如寫著客人名字的訂製蛋糕（個人化頁面），拿錯就出事。本章就是在教你：哪些商品該上架、保存多久、條碼怎麼編，以及怎麼一次下架。</p>
+      </div>
+
+      <!-- ===================== 3.1 ===================== -->
+      <section id="s3-1">
+        <h2>3.1　預設快取行為：哪些會被快取、哪些不會</h2>
+
+        <p>把網域接上 Cloudflare、DNS 記錄設為 Proxied（橘雲，見第 2 章）之後，快取就自動開始運作，不需要另外開啟。不過 Cloudflare 的預設很<strong>保守</strong>：它只快取「看起來是靜態檔案」的東西，判斷依據是<strong>副檔名</strong>，不是 <code>Content-Type</code>。</p>
+
+        <h3>預設會快取的副檔名</h3>
+        <div class="table-wrap"><table>
+          <caption>表 3-1　Cloudflare 預設快取的副檔名（依類別整理）</caption>
+          <thead><tr><th>類別</th><th>副檔名</th></tr></thead>
+          <tbody>
+            <tr><td>前端資源</td><td>CSS、JS、EJS、WOFF、WOFF2、TTF、OTF、EOT、SVG、SVGZ</td></tr>
+            <tr><td>圖片</td><td>JPG、JPEG、PNG、GIF、WEBP、AVIF、BMP、ICO、TIF、TIFF、PICT</td></tr>
+            <tr><td>影音</td><td>MP3、MP4、WEBM、OGG、FLAC、MID、MIDI、MKV、AVI、SWF、PLS</td></tr>
+            <tr><td>文件</td><td>PDF、DOC、DOCX、XLS、XLSX、PPT、PPTX、CSV、EPS、PS</td></tr>
+            <tr><td>壓縮檔 / 安裝檔</td><td>ZIP、7Z、RAR、TAR、GZ、BZ2、ZST、ISO、DMG、EXE、APK、BIN、JAR、CLASS</td></tr>
+            <tr><td>其他</td><td><code>robots.txt</code></td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">注意：CSS 呢？HTML 呢？</span>
+          <p>CSS、JS 都在清單裡，前端資源大致不用擔心。真正要記住的是另一邊：<strong>HTML 和 JSON 預設不快取</strong>。因為 Cloudflare 不知道你的 <code>/index.html</code> 或 <code>/api/me</code> 是不是「每個人看到的內容都一樣」，所以寧可不存。想讓 HTML 也進快取，要自己寫 Cache Rule（3.3 節）。</p>
+        </div>
+
+        <h3>會阻止快取的條件</h3>
+        <p>就算副檔名在清單裡，只要遇到下面任何一種狀況，Cloudflare 就<strong>不會</strong>存：</p>
+        <ul>
+          <li>請求方法不是 <code>GET</code>（POST、PUT 等一律不快取）。</li>
+          <li>Origin 回應的 <code>Cache-Control</code> 含有 <code>private</code>、<code>no-store</code>、<code>no-cache</code> 或 <code>max-age=0</code>。</li>
+          <li>回應帶有 <code>Set-Cookie</code> 標頭（代表這份回應可能是某個人專屬的）。</li>
+          <li>檔案太大：Free / Pro / Business 單檔上限 512 MB，Enterprise 預設 5 GB。</li>
+        </ul>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 330" role="img" aria-label="Cloudflare 判斷是否快取的流程">
+            <defs><marker id="ch03-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="330" rx="12"/>
+            <rect class="svg-box" x="20" y="135" width="120" height="56" rx="8"/>
+            <text class="svg-text" x="80" y="168" text-anchor="middle">請求進來</text>
+
+            <rect class="svg-soft" x="180" y="40" width="160" height="56" rx="8"/>
+            <text class="svg-text" x="260" y="64" text-anchor="middle">有 Cache Rule</text>
+            <text class="svg-text" x="260" y="84" text-anchor="middle">指定行為？</text>
+
+            <rect class="svg-soft" x="180" y="135" width="160" height="56" rx="8"/>
+            <text class="svg-text" x="260" y="159" text-anchor="middle">GET 且副檔名</text>
+            <text class="svg-text" x="260" y="179" text-anchor="middle">在預設清單？</text>
+
+            <rect class="svg-soft" x="390" y="135" width="170" height="56" rx="8"/>
+            <text class="svg-text" x="475" y="159" text-anchor="middle">回應沒有 no-store、</text>
+            <text class="svg-text" x="475" y="179" text-anchor="middle">private、Set-Cookie？</text>
+
+            <rect class="svg-primary" x="610" y="135" width="130" height="56" rx="8"/>
+            <text class="svg-text-on-primary" x="675" y="168" text-anchor="middle">存入快取</text>
+
+            <rect class="svg-accent" x="390" y="250" width="170" height="50" rx="8"/>
+            <text class="svg-text-on-accent" x="475" y="280" text-anchor="middle">不快取（直接回源）</text>
+
+            <path class="svg-line" d="M140,163 L180,163" marker-end="url(#ch03-arrow1)"/>
+            <path class="svg-line" d="M160,163 L160,68 L180,68" marker-end="url(#ch03-arrow1)"/>
+            <path class="svg-line-primary" d="M340,68 L675,68 L675,135" marker-end="url(#ch03-arrow1)"/>
+            <text class="svg-text-muted" x="500" y="60" text-anchor="middle">規則說「可快取」→ 依規則處理</text>
+            <path class="svg-line" d="M340,163 L390,163" marker-end="url(#ch03-arrow1)"/>
+            <text class="svg-text-muted" x="365" y="155" text-anchor="middle">是</text>
+            <path class="svg-line" d="M560,163 L610,163" marker-end="url(#ch03-arrow1)"/>
+            <text class="svg-text-muted" x="585" y="155" text-anchor="middle">是</text>
+            <path class="svg-line-accent svg-dash" d="M260,191 L260,275 L390,275" marker-end="url(#ch03-arrow1)"/>
+            <text class="svg-text-muted" x="290" y="265" text-anchor="middle">否</text>
+            <path class="svg-line-accent svg-dash" d="M475,191 L475,250" marker-end="url(#ch03-arrow1)"/>
+            <text class="svg-text-muted" x="490" y="225">否</text>
+          </svg>
+          <figcaption>圖 3-1　簡化版的「要不要快取」判斷流程</figcaption>
+        </figure>
+
+        <h3>Origin 沒給 TTL 時，存多久？</h3>
+        <p>如果 Origin 完全沒送 <code>Cache-Control</code> 或 <code>Expires</code>，Cloudflare 依狀態碼套用預設 Edge TTL：</p>
+        <div class="table-wrap"><table>
+          <caption>表 3-2　沒有快取標頭時的預設 Edge TTL</caption>
+          <thead><tr><th>狀態碼</th><th>預設 Edge TTL</th></tr></thead>
+          <tbody>
+            <tr><td>200、206、301</td><td>120 分鐘</td></tr>
+            <tr><td>302、303</td><td>20 分鐘</td></tr>
+            <tr><td>404、410</td><td>3 分鐘</td></tr>
+            <tr><td>其他狀態碼（含 5xx）</td><td>不快取</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：被快取的 404</span>
+          <p>部署新版時，如果使用者剛好先請求了還不存在的 <code>/assets/app.4f3a.js</code>，這個 404 會在 Edge 存 3 分鐘。上線後幾分鐘內還有人看到壞掉的頁面，原因常常就是這個。解法：先上傳靜態檔、再切換 HTML；或用 Cache Rule 的「Status Code TTL」把 404 設為不快取。</p>
+        </div>
+
+        <div class="callout note"><span class="box-title">Workers 產生的回應</span>
+          <p>第 1 章提過，Route 上的 Worker 在快取<strong>之前</strong>執行。Worker 自己用 <code>new Response()</code> 產生的回應不會自動進 CDN 快取（<code>cf-cache-status</code> 會是空的或 <code>DYNAMIC</code>）。Worker 裡的快取要用 Cache API 或 <code>fetch</code> 的 <code>cf</code> 選項，第 8 章再談。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 3.2 ===================== -->
+      <section id="s3-2">
+        <h2>3.2　Cache-Control / CDN-Cache-Control 與 Edge TTL / Browser TTL</h2>
+
+        <p>一份回應從 Origin 出發後，可能被存在<strong>兩個地方</strong>：Cloudflare 的 Edge，以及使用者的瀏覽器。這兩個快取各有自己的保存期限：</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Edge TTL<span class="en">Edge Cache TTL</span></dt>
+          <dd>副本在 Cloudflare Edge 上可以存多久。你可以隨時 Purge，所以可以設長一點。</dd>
+          <dt>Browser TTL<span class="en">Browser Cache TTL</span></dt>
+          <dd>副本在使用者瀏覽器裡可以存多久。<strong>你清不掉</strong>使用者電腦裡的快取，所以要謹慎。</dd>
+          <dt>回源驗證<span class="en">Revalidation</span></dt>
+          <dd>副本過期後，不直接丟掉，而是帶著 <code>If-None-Match</code>（ETag）或 <code>If-Modified-Since</code> 問 Origin「有沒有變？」。沒變就回 304，省下傳輸量。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 250" role="img" aria-label="瀏覽器、Edge、Origin 三層與各自的 TTL 標頭">
+            <defs><marker id="ch03-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="250" rx="12"/>
+            <rect class="svg-box" x="30" y="70" width="170" height="90" rx="10"/>
+            <text class="svg-title" x="115" y="105" text-anchor="middle">瀏覽器</text>
+            <text class="svg-text-muted" x="115" y="130" text-anchor="middle">Browser TTL</text>
+
+            <rect class="svg-primary" x="295" y="70" width="170" height="90" rx="10"/>
+            <text class="svg-text-on-primary" x="380" y="105" text-anchor="middle">Cloudflare Edge</text>
+            <text class="svg-text-on-primary" x="380" y="130" text-anchor="middle">Edge TTL</text>
+
+            <rect class="svg-box" x="560" y="70" width="170" height="90" rx="10"/>
+            <text class="svg-title" x="645" y="105" text-anchor="middle">Origin</text>
+            <text class="svg-text-muted" x="645" y="130" text-anchor="middle">送出快取標頭</text>
+
+            <path class="svg-line-primary" d="M560,100 L465,100" marker-end="url(#ch03-arrow2)"/>
+            <path class="svg-line" d="M295,100 L200,100" marker-end="url(#ch03-arrow2)"/>
+
+            <rect class="svg-soft" x="470" y="180" width="280" height="56" rx="8"/>
+            <text class="svg-text" x="610" y="203" text-anchor="middle">Cache-Control: max-age=60,</text>
+            <text class="svg-text" x="610" y="223" text-anchor="middle">s-maxage=86400</text>
+
+            <rect class="svg-soft-accent" x="230" y="12" width="300" height="46" rx="8"/>
+            <text class="svg-text" x="380" y="40" text-anchor="middle">Edge 讀 s-maxage → 存 1 天</text>
+            <rect class="svg-soft-accent" x="10" y="180" width="300" height="56" rx="8"/>
+            <text class="svg-text" x="160" y="203" text-anchor="middle">瀏覽器讀 max-age → 存 60 秒</text>
+            <text class="svg-text-muted" x="160" y="223" text-anchor="middle">（s-maxage 對瀏覽器無效）</text>
+          </svg>
+          <figcaption>圖 3-2　同一個 Cache-Control 標頭，Edge 和瀏覽器各取所需</figcaption>
+        </figure>
+
+        <h3>常用的 Cache-Control 指令</h3>
+        <div class="table-wrap"><table>
+          <caption>表 3-3　Cache-Control 指令與 Cloudflare 的解讀</caption>
+          <thead><tr><th>指令</th><th>意思</th><th>Cloudflare Edge 的反應</th></tr></thead>
+          <tbody>
+            <tr><td><code>max-age=N</code></td><td>N 秒內是新鮮的</td><td>沒有 s-maxage 時，Edge 也用它當 TTL</td></tr>
+            <tr><td><code>s-maxage=N</code></td><td>只給「共享快取」（CDN、Proxy）看的 TTL</td><td>優先於 max-age</td></tr>
+            <tr><td><code>public</code></td><td>任何快取都可以存</td><td>允許快取</td></tr>
+            <tr><td><code>private</code></td><td>只有使用者自己的瀏覽器能存</td><td>不快取</td></tr>
+            <tr><td><code>no-store</code></td><td>任何地方都不准存</td><td>不快取</td></tr>
+            <tr><td><code>no-cache</code></td><td>可以存，但每次使用前都要回源驗證</td><td>不快取（行為同 BYPASS）</td></tr>
+            <tr><td><code>stale-while-revalidate=N</code></td><td>過期後 N 秒內可先給舊的，背景更新</td><td>支援；狀態會顯示 <code>UPDATING</code></td></tr>
+            <tr><td><code>stale-if-error=N</code></td><td>Origin 掛掉時，N 秒內可給舊的</td><td>支援；狀態會顯示 <code>STALE</code></td></tr>
+            <tr><td><code>immutable</code></td><td>這份內容永遠不會變</td><td>傳給瀏覽器，避免重新整理時回源驗證</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>CDN-Cache-Control：只給 CDN 看的標頭</h3>
+        <p><code>s-maxage</code> 的問題是：它會被<strong>所有</strong>共享快取讀到，包括公司內部的 Proxy 或你前面的另一家 CDN。如果你只想控制 Cloudflare，可以用專屬標頭：</p>
+        <div class="table-wrap"><table>
+          <caption>表 3-4　三種快取標頭的差別</caption>
+          <thead><tr><th>標頭</th><th>誰會讀</th><th>會不會繼續往下傳給瀏覽器</th></tr></thead>
+          <tbody>
+            <tr><td><code>Cache-Control</code></td><td>所有快取（瀏覽器、CDN、Proxy）</td><td>會</td></tr>
+            <tr><td><code>CDN-Cache-Control</code></td><td>所有 CDN（標準規格 RFC 9213）</td><td>會（讓下游 CDN 也看得到）</td></tr>
+            <tr><td><code>Cloudflare-CDN-Cache-Control</code></td><td>只有 Cloudflare</td><td>不會，Cloudflare 讀完就拿掉</td></tr>
+          </tbody>
+        </table></div>
+        <p>有 <code>CDN-Cache-Control</code> 時，Cloudflare 就用它決定 Edge 的行為，<code>Cache-Control</code> 原封不動交給瀏覽器。兩個 CDN 專屬標頭都有時，以 <code>Cloudflare-CDN-Cache-Control</code> 為準。</p>
+
+        <h3>範例：在 Origin 分別設定兩層 TTL</h3>
+        <p>假設你的 Origin 是一個 Node.js 服務（這裡用 Hono 示範，觀念和 Express 相同）：</p>
+        <div class="code"><div class="code-title">origin/src/server.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+
+<span class="k">const</span> app = <span class="k">new</span> <span class="t">Hono</span>();
+
+<span class="c">// 1. 帶 hash 的靜態檔：內容變了檔名就變，可以放心存一年</span>
+app.<span class="f">get</span>(<span class="s">"/assets/*"</span>, (c, next) =&gt; {
+  c.<span class="f">header</span>(<span class="s">"Cache-Control"</span>, <span class="s">"public, max-age=31536000, immutable"</span>);
+  <span class="k">return</span> <span class="f">next</span>();
+});
+
+<span class="c">// 2. 商品頁：瀏覽器只存 60 秒，Cloudflare 存 1 小時，過期後 10 分鐘內先給舊的</span>
+app.<span class="f">get</span>(<span class="s">"/products/:id"</span>, (c) =&gt; {
+  c.<span class="f">header</span>(<span class="s">"Cache-Control"</span>, <span class="s">"public, max-age=60"</span>);
+<span class="hl">  c.<span class="f">header</span>(<span class="s">"Cloudflare-CDN-Cache-Control"</span>, <span class="s">"max-age=3600, stale-while-revalidate=600"</span>);</span>
+  c.<span class="f">header</span>(<span class="s">"Cache-Tag"</span>, <span class="s">`product-${c.req.param("id")},products`</span>); <span class="c">// 3.4 節會用到</span>
+  <span class="k">return</span> c.<span class="f">html</span>(<span class="f">renderProduct</span>(c.req.<span class="f">param</span>(<span class="s">"id"</span>)));
+});
+
+<span class="c">// 3. 個人資料：絕對不能讓 CDN 存</span>
+app.<span class="f">get</span>(<span class="s">"/api/me"</span>, (c) =&gt; {
+  c.<span class="f">header</span>(<span class="s">"Cache-Control"</span>, <span class="s">"private, no-store"</span>);
+  <span class="k">return</span> c.<span class="f">json</span>(<span class="f">getCurrentUser</span>(c));
+});</code></pre></div>
+
+        <div class="callout note"><span class="box-title">別忘了：HTML 仍需要 Cache Rule</span>
+          <p>範例 2 的商品頁是 HTML，<strong>光送標頭還不夠</strong>──因為副檔名不在預設清單，Cloudflare 根本不會去看它的 TTL。要搭配 3.3 節的 Cache Rule 把 <code>/products/*</code> 設為「Eligible for cache」，Edge TTL 選「Use cache-control header if present」，標頭才會生效。</p>
+        </div>
+
+        <h3>Dashboard 上的 Browser Cache TTL</h3>
+        <p>在 <strong>Caching → Configuration</strong> 有一個全站的 <strong>Browser Cache TTL</strong> 設定。建議選 <strong>Respect Existing Headers</strong>，讓 Origin 的 <code>Cache-Control</code> 說了算；如果改成固定值（例如 4 小時），Cloudflare 會在 Origin 沒給、或給得比較短時覆寫成這個值。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：Browser TTL 設太長，Purge 救不了</span>
+          <p>Purge 只會清掉 Cloudflare Edge 上的副本，<strong>清不掉</strong>已經存在使用者瀏覽器裡的副本。如果你把 HTML 的 Browser TTL 設成一天，改版後就有使用者整整一天看到舊頁面。原則：<strong>HTML 的 Browser TTL 要短（或 0），Edge TTL 可以長</strong>；長期不變的只給帶 hash 的檔名。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 3.3 ===================== -->
+      <section id="s3-3">
+        <h2>3.3　Cache Rules 與 Cache Key 設計</h2>
+
+        <p><span class="term" title="Cloudflare 規則引擎裡專門控制快取的一組規則，取代舊的 Page Rules 快取設定。">Cache Rules</span> 讓你針對符合條件的請求改寫快取行為：讓原本不快取的 HTML 變成可快取、強制某些路徑不快取、覆寫 TTL、調整 Cache Key。它建立在第 1 章介紹的 Ruleset Engine 上，條件用同一套運算式語法（第 6 章會完整介紹）。</p>
+
+        <h3>一條 Cache Rule 長什麼樣子</h3>
+        <p>每條規則由兩部分組成：<strong>條件</strong>（When incoming requests match…）和<strong>動作</strong>（Then…）。</p>
+        <div class="code"><div class="code-title">Cache Rule 運算式範例</div><pre><code><span class="c"># 規則 1：部落格文章（HTML）也要快取</span>
+(http.host eq <span class="s">"www.example.com"</span> and starts_with(http.request.uri.path, <span class="s">"/blog/"</span>))
+
+<span class="c"># 規則 2：後台與 API 一律不快取</span>
+(starts_with(http.request.uri.path, <span class="s">"/admin"</span>) or starts_with(http.request.uri.path, <span class="s">"/api/"</span>))
+
+<span class="c"># 規則 3：已登入的人不快取（有 session cookie）</span>
+(http.cookie contains <span class="s">"session_id="</span>)</code></pre></div>
+
+        <h3>主要設定項目</h3>
+        <div class="table-wrap"><table>
+          <caption>表 3-5　Cache Rules 的動作設定</caption>
+          <thead><tr><th>設定</th><th>選項</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>Cache eligibility</td><td>Bypass cache / Eligible for cache</td><td>決定要不要快取。選 Eligible 之後才會出現下面的設定。</td></tr>
+            <tr><td>Edge TTL</td><td>Use cache-control header if present / Ignore cache-control header and use this TTL / Bypass cache if no cache-control</td><td>Edge 存多久；也可依狀態碼設定（Status Code TTL）。</td></tr>
+            <tr><td>Browser TTL</td><td>Respect origin / Override origin / Bypass</td><td>瀏覽器存多久。</td></tr>
+            <tr><td>Cache Key</td><td>見下方</td><td>調整「什麼算同一份內容」。</td></tr>
+            <tr><td>Serve stale while revalidating</td><td>開 / 關</td><td>過期時先給舊的，背景更新。</td></tr>
+            <tr><td>Respect strong ETags</td><td>開 / 關</td><td>保留 Origin 的強 ETag，讓回源驗證更精準。</td></tr>
+            <tr><td>Origin error page pass-through</td><td>開 / 關</td><td>Origin 回 5xx 時顯示 Origin 自己的錯誤頁，而不是 Cloudflare 的。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：讓部落格 HTML 進快取</h3>
+        <ol class="steps">
+          <li>在 Dashboard 選擇你的網域，進入 <strong>Caching → Cache Rules</strong>，按 <strong>Create rule</strong>。</li>
+          <li>Rule name 填「Cache blog HTML」。條件選 <strong>Custom filter expression</strong>：Field 選 <code>URI Path</code>、Operator 選 <code>starts with</code>、Value 填 <code>/blog/</code>。</li>
+          <li>Cache eligibility 選 <strong>Eligible for cache</strong>。</li>
+          <li>Edge TTL 選 <strong>Ignore cache-control header and use this TTL</strong>，設 1 天（之後靠 Purge 更新）。</li>
+          <li>Browser TTL 選 <strong>Override origin</strong>，設 2 分鐘，避免使用者瀏覽器存太久。</li>
+          <li>按 <strong>Deploy</strong>。規則由上往下執行，後面的規則可以覆寫前面的設定，所以「不快取」的規則通常放在<strong>最後</strong>。</li>
+        </ol>
+
+        <h3>Cache Key：什麼算「同一份」？</h3>
+        <p>預設的 Cache Key 大致由「協定 + Host + 路徑 + 查詢字串」組成。只要任何一部分不同，就是不同的快取項目。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 240" role="img" aria-label="Cache Key 的組成與碎片化問題">
+            <rect class="svg-bg" x="0" y="0" width="760" height="240" rx="12"/>
+            <text class="svg-title" x="20" y="34">預設 Cache Key 的組成</text>
+            <rect class="svg-soft" x="20" y="50" width="110" height="44" rx="6"/>
+            <text class="svg-text" x="75" y="77" text-anchor="middle">https</text>
+            <rect class="svg-soft" x="135" y="50" width="200" height="44" rx="6"/>
+            <text class="svg-text" x="235" y="77" text-anchor="middle">www.example.com</text>
+            <rect class="svg-soft" x="340" y="50" width="170" height="44" rx="6"/>
+            <text class="svg-text" x="425" y="77" text-anchor="middle">/blog/hello</text>
+            <rect class="svg-soft-accent" x="515" y="50" width="225" height="44" rx="6"/>
+            <text class="svg-text" x="627" y="77" text-anchor="middle">?utm_source=fb</text>
+            <text class="svg-text-muted" x="75" y="112" text-anchor="middle">協定</text>
+            <text class="svg-text-muted" x="235" y="112" text-anchor="middle">Host</text>
+            <text class="svg-text-muted" x="425" y="112" text-anchor="middle">路徑</text>
+            <text class="svg-text-muted" x="627" y="112" text-anchor="middle">查詢字串</text>
+
+            <text class="svg-title" x="20" y="150">碎片化：同一篇文章被存成三份</text>
+            <rect class="svg-box" x="20" y="165" width="230" height="50" rx="6"/>
+            <text class="svg-text" x="135" y="195" text-anchor="middle">/blog/hello</text>
+            <rect class="svg-box" x="265" y="165" width="230" height="50" rx="6"/>
+            <text class="svg-text" x="380" y="195" text-anchor="middle">/blog/hello?utm_source=fb</text>
+            <rect class="svg-box" x="510" y="165" width="230" height="50" rx="6"/>
+            <text class="svg-text" x="625" y="195" text-anchor="middle">/blog/hello?utm_source=line</text>
+          </svg>
+          <figcaption>圖 3-3　查詢字串不同就是不同的 Cache Key，命中率因此下降</figcaption>
+        </figure>
+
+        <p>Cache Key 設計有兩個方向的錯誤，都要避免：</p>
+        <div class="cards">
+          <div class="card"><h4>太細：碎片化（命中率低）</h4><p>把不影響內容的東西也算進 Key，例如 <code>utm_*</code>、<code>fbclid</code> 等追蹤參數，或查詢參數順序不同（<code>?a=1&amp;b=2</code> vs <code>?b=2&amp;a=1</code>）。結果是同一份內容被存很多份，大部分請求都 Miss。</p></div>
+          <div class="card accent"><h4>太粗：內容洩漏（更危險）</h4><p>把會影響內容的東西排除在 Key 外，例如回應依語言 Cookie 或登入狀態而不同，Key 卻沒區分。結果 A 使用者的頁面被快取，B 使用者拿到 A 的內容。</p></div>
+        </div>
+
+        <h3>各方案可用的 Cache Key 調整</h3>
+        <div class="table-wrap"><table>
+          <caption>表 3-6　Cache Key 選項與方案</caption>
+          <thead><tr><th>選項</th><th>作用</th><th>方案</th></tr></thead>
+          <tbody>
+            <tr><td>Sort query string</td><td>先把查詢參數排序再算 Key，解決順序不同的碎片化</td><td><span class="tag">所有方案</span></td></tr>
+            <tr><td>Cache by device type</td><td>依 mobile / tablet / desktop 分開存（適合 RWD 以外、伺服器端分版的網站）</td><td><span class="tag">所有方案</span></td></tr>
+            <tr><td>Cache deception armor</td><td>防止 <code>/account.php/x.jpg</code> 這類「偽裝成圖片的個人頁」被快取</td><td><span class="tag">所有方案</span></td></tr>
+            <tr><td>查詢字串包含 / 排除特定參數</td><td>例如只用 <code>page</code>、忽略 <code>utm_*</code></td><td><span class="tag accent">Enterprise</span></td></tr>
+            <tr><td>Header / Cookie / 國家 / 語言</td><td>把特定標頭或 Cookie 的值加入 Key</td><td><span class="tag accent">Enterprise</span></td></tr>
+          </tbody>
+        </table></div>
+
+        <p>非 Enterprise 方案若要處理追蹤參數，有兩個常見做法：</p>
+        <ul>
+          <li>在 <strong>Caching → Configuration → Caching Level</strong> 選 <strong>Ignore Query String</strong>（全站忽略查詢字串）。只適合查詢字串完全不影響內容的網站。</li>
+          <li>用第 6 章的 <strong>Transform Rules</strong>（URL Rewrite）先把 <code>utm_*</code> 從網址拿掉；或用 Worker 自訂 Cache Key（第 8 章）。</li>
+        </ul>
+
+        <div class="callout tip"><span class="box-title">補充：Cache Response Rules</span>
+          <p>Cache Rules 是看「請求」決定的。Cloudflare 另外提供 <strong>Cache Response Rules</strong>（同一頁的另一個分頁），可以依 Origin 的「回應」內容（狀態碼、回應標頭）調整快取：改寫 <code>Cache-Control</code>、加上或移除 Cache Tag、在存入快取前拿掉 <code>Set-Cookie</code> 或 <code>ETag</code>。當你無法修改 Origin 程式碼（例如舊系統或第三方 SaaS）時特別好用。所有方案都可使用（Free 方案 10 條）；和 Cache Rules 衝突時，以 Cache Response Rules 為準。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：快取了帶 Set-Cookie 的頁面</span>
+          <p>用 Cache Rule 讓 HTML「Eligible for cache」，並不會讓 Cloudflare 存下帶有 <code>Set-Cookie</code> 的回應──這是保護機制。如果你發現 HTML 一直是 <code>BYPASS</code>，先檢查 Origin 是不是對每個訪客都發了 session cookie（很多框架預設如此）。請修改 Origin，只在登入後才發 Cookie，而不是用 Response Rule 硬拿掉 Cookie 了事。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 3.4 ===================== -->
+      <section id="s3-4">
+        <h2>3.4　Purge 策略（URL / Tag / Prefix / Everything）</h2>
+
+        <p>TTL 是「讓副本自己過期」；<span class="term" title="主動通知 CDN 把某些快取副本作廢，下一個請求就會回源取得新版。">Purge</span> 則是「現在就把它下架」。Cloudflare 的 Purge 會在幾秒內傳遍全球所有機房。好消息是：<strong>所有方案（包含 Free）都能使用全部五種 Purge 方式</strong>，差別只在速率限制。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 3-7　五種 Purge 方式</caption>
+          <thead><tr><th>方式</th><th>清除範圍</th><th>適合情境</th></tr></thead>
+          <tbody>
+            <tr><td>Single-file（URL）</td><td>指定的完整網址</td><td>改了一篇文章、一張圖片</td></tr>
+            <tr><td>Tag</td><td>回應時帶有某個 <code>Cache-Tag</code> 的所有項目</td><td>商品 42 改價，所有出現它的頁面（商品頁、分類頁、首頁）一起清</td></tr>
+            <tr><td>Hostname</td><td>某個主機名稱下的全部內容</td><td>只更新 <code>docs.example.com</code>，不動 <code>www</code></td></tr>
+            <tr><td>Prefix</td><td>某個路徑開頭的全部內容，例如 <code>www.example.com/blog/</code></td><td>整個部落格改版型</td></tr>
+            <tr><td>Everything</td><td>整個 Zone 的所有快取</td><td>緊急狀況；平常盡量不要用</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 3-8　Purge API 速率限制（以帳號計算）</caption>
+          <thead><tr><th>方案</th><th>Tag / Hostname / Prefix / Everything</th><th>單一 URL</th><th>每個請求最多</th></tr></thead>
+          <tbody>
+            <tr><td>Free</td><td>每分鐘 5 個請求</td><td>每秒 800 個 URL</td><td>100 項</td></tr>
+            <tr><td>Pro</td><td>每秒 5 個請求</td><td>每秒 1,500 個 URL</td><td>100 項</td></tr>
+            <tr><td>Business</td><td>每秒 10 個請求</td><td>每秒 1,500 個 URL</td><td>100 項</td></tr>
+            <tr><td>Enterprise</td><td>每秒 50 個請求</td><td>每秒 3,000 個 URL</td><td>URL 500 項，其他 100 項</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>Cache Tag：讓 Purge 跟著「資料」走</h3>
+        <p>3.2 節的範例裡，Origin 對商品頁送出 <code>Cache-Tag: product-42,products</code>。Cloudflare 存副本時會記下這些標籤。之後商品 42 改價，只要清除標籤 <code>product-42</code>，所有含這個標籤的頁面都會一起作廢，你不必自己記住「商品 42 出現在哪些網址」。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 220" role="img" aria-label="以 Cache Tag 清除多個頁面">
+            <defs><marker id="ch03-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="220" rx="12"/>
+            <rect class="svg-accent" x="20" y="80" width="190" height="60" rx="8"/>
+            <text class="svg-text-on-accent" x="115" y="106" text-anchor="middle">後台：商品 42 改價</text>
+            <text class="svg-text-on-accent" x="115" y="126" text-anchor="middle">Purge tag=product-42</text>
+
+            <rect class="svg-box" x="430" y="20" width="310" height="44" rx="6"/>
+            <text class="svg-text" x="585" y="47" text-anchor="middle">/products/42　[product-42, products]</text>
+            <rect class="svg-box" x="430" y="88" width="310" height="44" rx="6"/>
+            <text class="svg-text" x="585" y="115" text-anchor="middle">/category/shoes　[product-42, product-7]</text>
+            <rect class="svg-box" x="430" y="156" width="310" height="44" rx="6"/>
+            <text class="svg-text" x="585" y="183" text-anchor="middle">/　[product-42, home]</text>
+
+            <path class="svg-line-accent" d="M210,110 L320,110 L320,42 L430,42" marker-end="url(#ch03-arrow3)"/>
+            <path class="svg-line-accent" d="M320,110 L430,110" marker-end="url(#ch03-arrow3)"/>
+            <path class="svg-line-accent" d="M320,110 L320,178 L430,178" marker-end="url(#ch03-arrow3)"/>
+          </svg>
+          <figcaption>圖 3-4　一個標籤同時作廢三個頁面</figcaption>
+        </figure>
+
+        <h3>範例：用 API 自動 Purge</h3>
+        <p>把 Purge 接到後台的「儲存」動作或 CI 部署流程裡。需要一個具備 <strong>Zone → Cache Purge → Purge</strong> 權限的 API Token（第 1 章介紹過 API Token）。</p>
+        <div class="code"><div class="code-title">scripts/purge.ts</div><pre><code><span class="k">const</span> ZONE_ID = process.env.CF_ZONE_ID!;
+<span class="k">const</span> TOKEN = process.env.CF_PURGE_TOKEN!;
+
+<span class="c">// body 只能擇一：files / tags / hosts / prefixes / purge_everything</span>
+<span class="k">type</span> <span class="t">PurgeBody</span> =
+  | { files: <span class="t">string</span>[] }
+  | { tags: <span class="t">string</span>[] }
+  | { hosts: <span class="t">string</span>[] }
+  | { prefixes: <span class="t">string</span>[] }
+  | { purge_everything: <span class="k">true</span> };
+
+<span class="k">export async function</span> <span class="f">purge</span>(body: <span class="t">PurgeBody</span>): <span class="t">Promise</span>&lt;<span class="t">void</span>&gt; {
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(
+    <span class="s">`https://api.cloudflare.com/client/v4/zones/${ZONE_ID}/purge_cache`</span>,
+    {
+      method: <span class="s">"POST"</span>,
+      headers: {
+        Authorization: <span class="s">`Bearer ${TOKEN}`</span>,
+        <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span>,
+      },
+      body: JSON.<span class="f">stringify</span>(body),
+    },
+  );
+  <span class="k">const</span> data = (<span class="k">await</span> res.<span class="f">json</span>()) <span class="k">as</span> { success: <span class="t">boolean</span>; errors: <span class="t">unknown</span>[] };
+  <span class="k">if</span> (!data.success) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`Purge 失敗：${JSON.stringify(data.errors)}`</span>);
+}
+
+<span class="c">// 使用範例</span>
+<span class="hl"><span class="k">await</span> <span class="f">purge</span>({ tags: [<span class="s">"product-42"</span>] });</span>
+<span class="k">await</span> <span class="f">purge</span>({ files: [<span class="s">"https://www.example.com/blog/hello"</span>] });
+<span class="k">await</span> <span class="f">purge</span>({ prefixes: [<span class="s">"www.example.com/blog/"</span>] });</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">最好的 Purge 是不用 Purge</span>
+          <p>對 JS、CSS、圖片這類靜態資源，最穩的策略是<strong>檔名帶內容 hash</strong>（Vite、webpack 預設就會產生 <code>app.4f3a9c.js</code>），搭配一年的 <code>max-age</code> 和 <code>immutable</code>。內容一改，檔名就變，自然是新的 Cache Key，舊檔放著自然淘汰。只有「網址不能變」的東西（HTML、API）才需要 Purge。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Purge Everything 造成回源暴衝</span>
+          <p>清掉整個 Zone 的快取後，接下來所有請求都會 Miss，全部壓到 Origin 上，流量大的網站可能因此被打掛。能用 Tag 或 Prefix 就不要用 Everything；真的要清，避開尖峰時段，並搭配下一節的 Tiered Cache 降低衝擊。另外，URL Purge 必須和 Cache Key 完全一致：如果頁面有 <code>?page=2</code>，只清 <code>/blog</code> 是清不到的。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 3.5 ===================== -->
+      <section id="s3-5">
+        <h2>3.5　Tiered Cache、Cache Reserve</h2>
+
+        <p>Cloudflare 在全球有數百個機房，每個機房的快取是<strong>各自獨立</strong>的。如果台北、東京、新加坡的機房都沒有某個檔案，就會有三個請求分別回源。對一個熱門網站來說，回源次數會隨機房數量放大。Tiered Cache 和 Cache Reserve 就是用來解決這個問題的。</p>
+
+        <h3>Tiered Cache：先問「上層倉庫」</h3>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>下層 / 上層機房<span class="en">Lower Tier / Upper Tier</span></dt>
+          <dd>使用者連到的是下層機房；下層 Miss 時，不直接回源，而是先問指定的上層機房。只有上層也 Miss，才由上層回源。</dd>
+          <dt>Smart Tiered Cache</dt>
+          <dd>Cloudflare 依延遲資料，自動替你的 Origin 挑一個「離 Origin 最近」的機房當上層。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 280" role="img" aria-label="沒有與有 Tiered Cache 的回源比較">
+            <defs><marker id="ch03-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="280" rx="12"/>
+            <text class="svg-title" x="190" y="30" text-anchor="middle">沒有 Tiered Cache</text>
+            <text class="svg-title" x="570" y="30" text-anchor="middle">有 Tiered Cache</text>
+            <line class="svg-line svg-dash" x1="380" y1="15" x2="380" y2="265"/>
+
+            <rect class="svg-box" x="20" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="65" y="85" text-anchor="middle">台北</text>
+            <rect class="svg-box" x="145" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="190" y="85" text-anchor="middle">東京</text>
+            <rect class="svg-box" x="270" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="315" y="85" text-anchor="middle">新加坡</text>
+            <rect class="svg-accent" x="130" y="210" width="120" height="44" rx="6"/><text class="svg-text-on-accent" x="190" y="237" text-anchor="middle">Origin</text>
+            <path class="svg-line-accent" d="M65,100 L170,210" marker-end="url(#ch03-arrow4)"/>
+            <path class="svg-line-accent" d="M190,100 L190,210" marker-end="url(#ch03-arrow4)"/>
+            <path class="svg-line-accent" d="M315,100 L210,210" marker-end="url(#ch03-arrow4)"/>
+            <text class="svg-text-muted" x="190" y="160" text-anchor="middle">回源 3 次</text>
+
+            <rect class="svg-box" x="400" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="445" y="85" text-anchor="middle">台北</text>
+            <rect class="svg-box" x="525" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="570" y="85" text-anchor="middle">東京</text>
+            <rect class="svg-box" x="650" y="60" width="90" height="40" rx="6"/><text class="svg-text" x="695" y="85" text-anchor="middle">新加坡</text>
+            <rect class="svg-primary" x="500" y="135" width="140" height="44" rx="6"/><text class="svg-text-on-primary" x="570" y="162" text-anchor="middle">上層機房</text>
+            <rect class="svg-accent" x="510" y="215" width="120" height="44" rx="6"/><text class="svg-text-on-accent" x="570" y="242" text-anchor="middle">Origin</text>
+            <path class="svg-line-primary" d="M445,100 L530,135" marker-end="url(#ch03-arrow4)"/>
+            <path class="svg-line-primary" d="M570,100 L570,135" marker-end="url(#ch03-arrow4)"/>
+            <path class="svg-line-primary" d="M695,100 L610,135" marker-end="url(#ch03-arrow4)"/>
+            <path class="svg-line-accent" d="M570,179 L570,215" marker-end="url(#ch03-arrow4)"/>
+            <text class="svg-text-muted" x="660" y="202">回源 1 次</text>
+          </svg>
+          <figcaption>圖 3-5　Tiered Cache 把多個機房的 Miss 收斂成一次回源</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 3-9　Tiered Cache 拓撲與方案</caption>
+          <thead><tr><th>拓撲</th><th>說明</th><th>方案</th></tr></thead>
+          <tbody>
+            <tr><td>Smart Tiered Cache</td><td>自動挑一個離 Origin 延遲最低的上層機房；Origin 在公有雲時可提供「雲端區域提示」</td><td><span class="tag">所有方案，免費</span></td></tr>
+            <tr><td>Generic Global</td><td>把全球分成多個上層池，用 Cache Key 雜湊挑上層</td><td><span class="tag accent">Enterprise</span></td></tr>
+            <tr><td>Regional Tiered Cache</td><td>在下層與遠方上層之間多加一層區域中心</td><td><span class="tag accent">Enterprise</span></td></tr>
+            <tr><td>Custom</td><td>由 Cloudflare 團隊依需求設計</td><td><span class="tag accent">Enterprise</span></td></tr>
+          </tbody>
+        </table></div>
+        <p>開啟方式：<strong>Caching → Tiered Cache</strong>，選擇 <strong>Smart Tiered Caching Topology</strong>。幾乎沒有理由不開；唯一要注意的是，第一次 Miss 會多一跳，延遲略高一點點。</p>
+
+        <h3>Cache Reserve：用 R2 當「永久倉庫」</h3>
+        <p>就算開了 Tiered Cache，Edge 快取空間仍然有限：不常被存取的檔案會被<strong>擠出去</strong>（淘汰），即使 TTL 還沒到。對有大量長尾內容的網站（例如上百萬張商品圖），常常 TTL 設一年，實際命中率卻不高。</p>
+        <p><strong>Cache Reserve</strong> 在 Tiered Cache 之上再加一層持久儲存，建立在 R2（第 9 章介紹的物件儲存）上。Edge 被淘汰的檔案仍會留在 Cache Reserve 裡，下次 Miss 時從這裡取，不必回源。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 3-10　Cache Reserve 費用與條件（需付費方案；Enterprise 洽業務）</caption>
+          <thead><tr><th>項目</th><th>內容</th></tr></thead>
+          <tbody>
+            <tr><td>儲存</td><td>每 GB-月 0.015 美元</td></tr>
+            <tr><td>寫入（Class A 操作）</td><td>每百萬次 4.50 美元：Miss 後寫入 Cache Reserve 時產生</td></tr>
+            <tr><td>讀取（Class B 操作）</td><td>每百萬次 0.36 美元：從 Cache Reserve 取資料時產生</td></tr>
+            <tr><td>存放條件</td><td>內容本身可快取；新鮮度 TTL 至少 <strong>10 小時</strong>；回應必須有 <code>Content-Length</code></td></tr>
+            <tr><td>保存期限</td><td>預設 30 天，每次被存取就重新計算</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Cache Reserve 不是越開越省</span>
+          <p>Cache Reserve 是另外計費的。如果你的內容 TTL 短、更新頻繁，寫入費用（Class A）會很可觀；不開 Tiered Cache 就直接開 Cache Reserve，操作次數也會變多。適合的情境是：內容量大、很少變動、Origin 的出站流量費用貴（例如放在 AWS S3，出站要付費）。開之前先到 <strong>Caching → Cache Reserve</strong> 看預估，並用 Cache Rule 只讓「大檔、長 TTL」的路徑使用它。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 3.6 ===================== -->
+      <section id="s3-6">
+        <h2>3.6　除錯：<code>cf-cache-status</code> 標頭解讀</h2>
+
+        <p>第 1 章提過，經過 Cloudflare 的回應會帶 <code>cf-cache-status</code> 標頭。它是快取除錯的第一個線索。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 3-11　cf-cache-status 的值</caption>
+          <thead><tr><th>值</th><th>意思</th><th>你該做什麼</th></tr></thead>
+          <tbody>
+            <tr><td><code>HIT</code></td><td>直接從 Cloudflare 快取回應</td><td>理想狀態</td></tr>
+            <tr><td><code>MISS</code></td><td>可以快取，但快取裡還沒有，這次回源拿</td><td>再請求一次應變成 HIT；一直 MISS 就檢查 Cache Key 碎片化</td></tr>
+            <tr><td><code>EXPIRED</code></td><td>快取裡有，但已過期，這次回源重抓</td><td>正常；太常出現就考慮拉長 TTL</td></tr>
+            <tr><td><code>REVALIDATED</code></td><td>過期後回源驗證，Origin 回 304 表示沒變，於是用原副本</td><td>正常，代表 ETag / Last-Modified 運作中</td></tr>
+            <tr><td><code>UPDATING</code></td><td>已過期，但先給舊的，同時在背景更新</td><td>正常（stale-while-revalidate）</td></tr>
+            <tr><td><code>STALE</code></td><td>已過期，而且連不上 Origin，只好給舊的</td><td>Origin 可能出問題了，去查</td></tr>
+            <tr><td><code>BYPASS</code></td><td>請求本來可以快取，但 Origin 的回應不允許（<code>no-store</code>、<code>private</code>、<code>Set-Cookie</code>、檔案太大等）</td><td>檢查 Origin 的回應標頭</td></tr>
+            <tr><td><code>DYNAMIC</code></td><td>這個請求根本不在快取範圍內（例如 HTML 沒有 Cache Rule），直接回源，沒查快取</td><td>需要快取的話，加 Cache Rule</td></tr>
+            <tr><td><code>NONE</code> / <code>UNKNOWN</code></td><td>回應在查快取之前就產生了，例如 Worker 產生的回應、WAF 擋下、Redirect Rule</td><td>正常；與快取無關</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout note"><span class="box-title">BYPASS 和 DYNAMIC 差在哪？</span>
+          <p>這是最容易搞混的兩個值。<strong>DYNAMIC</strong> 是「Cloudflare 一開始就沒打算快取」──問題在 Cloudflare 的設定（加 Cache Rule）。<strong>BYPASS</strong> 是「Cloudflare 本來想快取，但 Origin 說不行」──問題在 Origin 的回應標頭（拿掉 <code>Set-Cookie</code>、<code>private</code>）。</p>
+        </div>
+
+        <h3>用 curl 觀察</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> curl -sI https://www.example.com/assets/app.4f3a9c.js | grep -iE <span class="s">"cf-cache-status|age|cache-control|cf-ray"</span>
+cache-control: public, max-age=31536000, immutable
+<span class="hl">cf-cache-status: HIT</span>
+age: 5231
+cf-ray: 8f1a2b3c4d5e6f70-TPE
+
+<span class="c"># 再次請求同一個網址，看狀態有沒有從 MISS 變成 HIT</span>
+<span class="p">$</span> curl -sI https://www.example.com/blog/hello | grep -i cf-cache-status
+cf-cache-status: DYNAMIC        <span class="c"># → HTML 沒有 Cache Rule</span>
+
+<span class="c"># 繞過瀏覽器快取的干擾：curl 本身不快取，比用瀏覽器測更可靠</span></code></pre></div>
+        <ul>
+          <li><code>age</code>：這份副本已經在 Cloudflare 快取裡存了幾秒。</li>
+          <li><code>cf-ray</code> 最後的三個字母是回應的機房代碼（<code>TPE</code> = 台北）。不同機房的快取是分開的，所以台北 HIT 不代表東京也 HIT。</li>
+        </ul>
+
+        <h3>除錯檢查表</h3>
+        <ol class="steps">
+          <li><strong>沒有 <code>cf-cache-status</code> 標頭？</strong>DNS 記錄可能是灰雲（DNS only），流量根本沒經過 Cloudflare。</li>
+          <li><strong>DYNAMIC？</strong>副檔名不在預設清單，且沒有 Cache Rule 涵蓋這個路徑。</li>
+          <li><strong>BYPASS？</strong>看 Origin 回應的 <code>Cache-Control</code> 與 <code>Set-Cookie</code>；也檢查是否有 Cache Rule 設成 Bypass。</li>
+          <li><strong>一直 MISS？</strong>網址上有隨機或追蹤參數造成碎片化；或流量分散在很多機房，每個機房都要先 Miss 一次（開 Tiered Cache）。</li>
+          <li><strong>HIT 了卻是舊內容？</strong>Edge TTL 太長，需要 Purge；或其實是<strong>瀏覽器快取</strong>，用 curl 或無痕視窗確認。</li>
+        </ol>
+
+        <div class="callout tip"><span class="box-title">Dashboard 的 Cache Analytics</span>
+          <p>單次請求用 curl 看；整體趨勢則看 <strong>Caching → Overview</strong>（或 Analytics &amp; Logs）的快取統計，可以依 <code>cf-cache-status</code>、路徑、狀態碼篩選，快速找到「哪些路徑最常回源」。第 13 章會再介紹更完整的可觀測性工具。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>Cloudflare 預設只依<strong>副檔名</strong>快取靜態檔案；HTML、JSON 預設不快取。遇到非 GET、<code>no-store</code>、<code>private</code>、<code>Set-Cookie</code> 都不會存。</li>
+          <li>Edge TTL 可以長（能 Purge），Browser TTL 要謹慎（清不掉）。用 <code>s-maxage</code>、<code>CDN-Cache-Control</code> 或 <code>Cloudflare-CDN-Cache-Control</code> 分開控制。</li>
+          <li>Cache Rules 讓特定路徑可以快取或強制不快取；Cache Key 太細會碎片化，太粗會洩漏內容。進階的 Key 調整多半需要 Enterprise，其他方案可用 Sort query string、Caching Level、Transform Rules 或 Worker。</li>
+          <li>五種 Purge 方式所有方案都能用。靜態檔用 hash 檔名免 Purge；動態內容用 Cache Tag 讓 Purge 跟著資料走；避免 Purge Everything。</li>
+          <li>Smart Tiered Cache 免費且應該開啟；Cache Reserve 另外計費，適合大量、少變動、回源成本高的內容。</li>
+          <li>除錯先看 <code>cf-cache-status</code>：DYNAMIC 改 Cloudflare 設定，BYPASS 改 Origin 標頭。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>用 <code>curl -sI</code> 分別請求你網站的首頁與一個圖片網址，各請求兩次，記錄 <code>cf-cache-status</code> 與 <code>age</code> 的變化，並解釋原因。</li>
+          <li>建立一條 Cache Rule，讓 <code>/blog/</code> 底下的 HTML 進快取（Edge TTL 1 天、Browser TTL 2 分鐘），再用 curl 確認狀態由 <code>DYNAMIC</code> 變成 <code>MISS</code>、<code>HIT</code>。如果出現 <code>BYPASS</code>，找出 Origin 送了什麼標頭。</li>
+          <li>請求 <code>/blog/hello?utm_source=a</code> 和 <code>/blog/hello?utm_source=b</code>，觀察它們是否共用快取。思考：在 Free 方案下你會用哪種方法處理？</li>
+          <li>建立一個只有 Cache Purge 權限的 API Token，修改 <code>scripts/purge.ts</code>，用 Prefix 方式清除 <code>/blog/</code>，並用 curl 確認下一次請求變成 <code>MISS</code>。</li>
+          <li>思考題：你的電商網站有 200 萬張商品圖，Origin 放在需要付出站流量費的雲端儲存。請說明你會怎麼組合 Tiered Cache、Cache Reserve 與 TTL 設定，並估算需要注意的費用項目。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

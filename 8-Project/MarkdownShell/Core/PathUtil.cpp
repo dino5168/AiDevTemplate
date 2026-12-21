@@ -36,7 +36,7 @@ namespace Core
     {
         static const std::set<std::wstring> exts = {
             L".md", L".markdown", L".txt", L".json", L".yaml", L".yml", L".xml", L".ini", L".csv", L".log",
-            L".ps1", L".psm1", L".bat", L".cmd", L".py", L".js", L".ts", L".html", L".css",
+            L".ps1", L".psm1", L".bat", L".cmd", L".py", L".js", L".mjs", L".ts", L".html", L".htm", L".css",
             L".c", L".cpp", L".h", L".hpp", L".cs", L".rs", L".toml", L".gitignore" };
         auto ext = Lower(p.extension().wstring());
         if (ext.empty()) ext = Lower(p.filename().wstring());
@@ -51,9 +51,25 @@ namespace Core
         return exts.contains(Lower(p.extension().wstring()));
     }
 
+    bool IsPdf(fs::path const& p)
+    {
+        return Lower(p.extension().wstring()) == L".pdf";
+    }
+
+    bool IsWebPage(fs::path const& p)
+    {
+        auto ext = Lower(p.extension().wstring());
+        return ext == L".html" || ext == L".htm";
+    }
+
+    bool IsViewOnly(fs::path const& p)
+    {
+        return IsImage(p) || IsPdf(p);
+    }
+
     bool IsOpenable(fs::path const& p)
     {
-        return IsEditableText(p) || IsImage(p);
+        return IsEditableText(p) || IsViewOnly(p);
     }
 
     bool IsHiddenName(std::wstring const& name)

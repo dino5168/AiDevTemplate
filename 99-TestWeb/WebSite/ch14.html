@@ -1,0 +1,1341 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 14 章　實作專案：全端短網址服務｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch14">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第五部　綜合實作</p>
+        <h1>第 14 章　實作專案：全端短網址服務</h1>
+        <p class="chapter-lead">把前面 13 章學到的東西串起來，從零做一個能上線的短網址服務「shorty」：Workers + Hono 寫 API，D1 存資料，KV 當快取，R2 放檔案，Turnstile 擋機器人，最後部署到自訂網域並接上監控。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>能從需求出發，判斷每個功能該交給哪個 Cloudflare 產品（以及<strong>不用</strong>哪個）。</li>
+        <li>設計 D1 資料表與 REST API，並處理短碼碰撞、權杖驗證、錯誤格式這類實務細節。</li>
+        <li>用 Static Assets + Vite 做前端，並了解「靜態檔優先、找不到才進 Worker」這條路由規則。</li>
+        <li>替短網址這種容易被濫用的服務設計防護（Turnstile、Rate Limiting、網址檢查、CSP），並規劃多層快取與失效策略。</li>
+        <li>完成部署、自訂網域、Cron 清理備份、日誌與告警，並估算每月費用。</li>
+      </ul></div>
+
+      <!-- ============================================================ -->
+      <section id="s14-1">
+        <h2>14.1　架構設計</h2>
+
+        <h3>需求：先想清楚要做什麼</h3>
+        <p>短網址服務的功能很單純：把一條很長的網址換成 <code>https://s.example.com/aB3xK9p</code> 這樣的短網址，有人點了就把他導向原本的網址。我們的 shorty 要做到這些事：</p>
+        <div class="table-wrap"><table>
+          <caption>表 14-1　shorty 的功能需求</caption>
+          <thead><tr><th>功能</th><th>說明</th><th>非功能面的要求</th></tr></thead>
+          <tbody>
+            <tr><td>建立短網址</td><td>貼上長網址，取得短網址與 QR Code；可以自訂短碼、設定有效天數</td><td>要擋機器人大量建立</td></tr>
+            <tr><td>轉址</td><td>瀏覽 <code>/短碼</code> 時以 302 導向原網址</td><td><strong>最常發生、一定要快</strong>，全球延遲低</td></tr>
+            <tr><td>統計</td><td>每日點擊數、來源國家</td><td>只有建立者能看</td></tr>
+            <tr><td>刪除</td><td>建立者可以刪除自己的短網址</td><td>刪除後要盡快失效</td></tr>
+            <tr><td>自動清理</td><td>過期的短網址每天清掉，並備份資料</td><td>不需要人工介入</td></tr>
+          </tbody>
+        </table></div>
+        <p>這裡刻意<strong>不做會員系統</strong>。建立短網址時，伺服器會回傳一組「管理權杖（manage token）」，前端把它存在瀏覽器裡，之後要看統計或刪除時帶上這組權杖就好。這跟「寄放行李拿到號碼牌」一樣：不用登記身分，憑號碼牌取件。</p>
+
+        <div class="callout analogy"><span class="box-title">比喻：短網址服務就是郵局的「改寄服務」</span>
+          <p>你搬家時向郵局登記「寄到舊地址的信改送到新地址」。郵差每次看到舊地址，就查一下登記簿再改送。短網址就是「舊地址」，D1 是登記簿，KV 則是郵差口袋裡的小抄：常用的地址記在小抄上，不用每次都回局裡翻登記簿。</p>
+        </div>
+
+        <h3>架構總覽</h3>
+        <p>整個服務只有<strong>一個 Worker 專案</strong>，前端靜態檔和 API 一起部署。各元件的位置如圖 14-1。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 470" role="img" aria-label="shorty 架構圖">
+            <defs>
+              <marker id="ch14-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="860" height="470" rx="12"/>
+
+            <!-- 使用者 -->
+            <rect class="svg-box" x="20" y="180" width="130" height="90" rx="10"/>
+            <text class="svg-title" x="85" y="215" text-anchor="middle">瀏覽器</text>
+            <text class="svg-text-muted" x="85" y="240" text-anchor="middle">建立 / 點擊</text>
+            <text class="svg-text-muted" x="85" y="258" text-anchor="middle">短網址</text>
+
+            <!-- Cloudflare 邊緣 -->
+            <rect class="svg-soft" x="190" y="60" width="370" height="380" rx="12"/>
+            <text class="svg-title" x="375" y="88" text-anchor="middle">Cloudflare 邊緣（s.example.com）</text>
+
+            <rect class="svg-box" x="215" y="110" width="320" height="80" rx="10"/>
+            <text class="svg-text" x="375" y="140" text-anchor="middle">① Static Assets</text>
+            <text class="svg-text-muted" x="375" y="165" text-anchor="middle">index.html、404.html、/assets/*.js、*.css</text>
+
+            <rect class="svg-primary" x="215" y="225" width="320" height="110" rx="10"/>
+            <text class="svg-text-on-primary" x="375" y="258" text-anchor="middle">② Worker：shorty（Hono）</text>
+            <text class="svg-text-on-primary" x="375" y="285" text-anchor="middle">/api/links…　建立、統計、刪除、QR</text>
+            <text class="svg-text-on-primary" x="375" y="310" text-anchor="middle">/:slug　→ 302 轉址</text>
+
+            <rect class="svg-box" x="215" y="360" width="150" height="58" rx="10"/>
+            <text class="svg-text" x="290" y="385" text-anchor="middle">Cron 每日 03:00</text>
+            <text class="svg-text-muted" x="290" y="405" text-anchor="middle">清理 + 備份</text>
+            <rect class="svg-box" x="385" y="360" width="150" height="58" rx="10"/>
+            <text class="svg-text" x="460" y="385" text-anchor="middle">Workers Logs</text>
+            <text class="svg-text-muted" x="460" y="405" text-anchor="middle">observability</text>
+
+            <!-- 綁定 -->
+            <rect class="svg-soft-accent" x="610" y="60" width="230" height="64" rx="10"/>
+            <text class="svg-text" x="725" y="88" text-anchor="middle">Turnstile siteverify</text>
+            <text class="svg-text-muted" x="725" y="108" text-anchor="middle">人機驗證</text>
+
+            <rect class="svg-accent" x="610" y="140" width="230" height="56" rx="10"/>
+            <text class="svg-text-on-accent" x="725" y="165" text-anchor="middle">KV：LINKS</text>
+            <text class="svg-text-on-accent" x="725" y="185" text-anchor="middle">短碼 → 網址 快取</text>
+
+            <rect class="svg-accent" x="610" y="210" width="230" height="56" rx="10"/>
+            <text class="svg-text-on-accent" x="725" y="235" text-anchor="middle">D1：shorty-db</text>
+            <text class="svg-text-on-accent" x="725" y="255" text-anchor="middle">真正的資料來源</text>
+
+            <rect class="svg-accent" x="610" y="280" width="230" height="56" rx="10"/>
+            <text class="svg-text-on-accent" x="725" y="305" text-anchor="middle">R2：shorty-files</text>
+            <text class="svg-text-on-accent" x="725" y="325" text-anchor="middle">QR Code、每日備份</text>
+
+            <rect class="svg-box" x="610" y="350" width="230" height="56" rx="10"/>
+            <text class="svg-text" x="725" y="375" text-anchor="middle">Rate Limiting binding</text>
+            <text class="svg-text-muted" x="725" y="395" text-anchor="middle">CREATE_LIMITER</text>
+
+            <!-- 線 -->
+            <line class="svg-line-primary" x1="150" y1="210" x2="212" y2="155" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line-primary" x1="150" y1="245" x2="212" y2="275" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line svg-dash" x1="375" y1="190" x2="375" y2="222" marker-end="url(#ch14-arrow1)"/>
+            <text class="svg-text-muted" x="385" y="212">找不到檔案才進 Worker</text>
+            <line class="svg-line" x1="535" y1="245" x2="607" y2="95" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line" x1="535" y1="255" x2="607" y2="168" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line" x1="535" y1="270" x2="607" y2="238" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line" x1="535" y1="290" x2="607" y2="308" marker-end="url(#ch14-arrow1)"/>
+            <line class="svg-line" x1="535" y1="310" x2="607" y2="375" marker-end="url(#ch14-arrow1)"/>
+          </svg>
+          <figcaption>圖 14-1　shorty 架構：一個 Worker 專案同時提供靜態前端與 API</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 14-2　每個元件負責什麼、為什麼選它</caption>
+          <thead><tr><th>元件</th><th>在 shorty 的用途</th><th>為什麼是它（回顧章節）</th></tr></thead>
+          <tbody>
+            <tr><td>Workers + Hono</td><td>API 與轉址邏輯</td><td>全球邊緣執行，轉址延遲最低；Hono 讓路由與 middleware 好寫（第 7、8 章）</td></tr>
+            <tr><td>Static Assets</td><td>前端頁面</td><td>靜態檔請求<strong>免費</strong>，不消耗 Worker 請求數（第 8 章）</td></tr>
+            <tr><td>D1</td><td>短網址資料、每日點擊統計</td><td>需要 SQL 查詢（依日期、國家彙總）與唯一約束；強一致（第 9 章）</td></tr>
+            <tr><td>KV</td><td>短碼 → 網址的讀取快取</td><td>讀多寫少、可容忍數十秒的延遲傳播，正是 KV 的強項（第 9 章）</td></tr>
+            <tr><td>R2</td><td>QR Code SVG、每日 JSON 備份</td><td>放「檔案」的地方，沒有流量費（第 9 章）</td></tr>
+            <tr><td>Turnstile</td><td>建立短網址前的人機驗證</td><td>不用讓使用者點紅綠燈，也能擋掉大部分腳本（第 5 章）</td></tr>
+            <tr><td>Rate Limiting binding + WAF 規則</td><td>限制每個 IP 的建立頻率</td><td>兩層防線：WAF 在 Worker 之前擋，binding 在程式裡擋（第 5、8 章）</td></tr>
+            <tr><td>Cron Triggers</td><td>每日清理過期資料、備份</td><td>不需要另外架排程主機（第 8 章）</td></tr>
+            <tr><td>Observability</td><td>日誌、錯誤、告警</td><td>Workers Logs + Notifications（第 13 章）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">沒選的也很重要</span>
+          <p><strong>為什麼不用 Durable Objects 計數？</strong>點擊數不需要即時精準，每日彙總就夠了，D1 的 <code>UPSERT</code> 已經足夠；DO 適合「必須精確、必須排隊」的場景（第 10 章的配額）。<strong>為什麼不用 Queues？</strong>流量小時直接寫 D1 最簡單，流量變大再改成「點擊送進 Queue、批次寫入」，練習題會讓你試試。架構設計的重點不是「用越多產品越厲害」，而是「每個產品都有它在這裡的理由」。</p>
+        </div>
+
+        <h3>兩條主要流程</h3>
+        <p><strong>轉址</strong>是整個系統最熱的路徑，每一毫秒都值得省。流程如圖 14-2：先查 KV，命中就直接回 302；沒命中才查 D1，並把結果寫回 KV。記錄點擊這件事<strong>不能拖慢轉址</strong>，所以丟給 <code>ctx.waitUntil()</code> 在回應送出後才做。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 400" role="img" aria-label="轉址流程循序圖">
+            <defs>
+              <marker id="ch14-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="860" height="400" rx="12"/>
+            <!-- 參與者 -->
+            <rect class="svg-box" x="40" y="20" width="120" height="40" rx="8"/><text class="svg-text" x="100" y="46" text-anchor="middle">瀏覽器</text>
+            <rect class="svg-primary" x="260" y="20" width="120" height="40" rx="8"/><text class="svg-text-on-primary" x="320" y="46" text-anchor="middle">Worker</text>
+            <rect class="svg-accent" x="480" y="20" width="120" height="40" rx="8"/><text class="svg-text-on-accent" x="540" y="46" text-anchor="middle">KV</text>
+            <rect class="svg-accent" x="690" y="20" width="120" height="40" rx="8"/><text class="svg-text-on-accent" x="750" y="46" text-anchor="middle">D1</text>
+            <line class="svg-line svg-dash" x1="100" y1="60" x2="100" y2="385"/>
+            <line class="svg-line svg-dash" x1="320" y1="60" x2="320" y2="385"/>
+            <line class="svg-line svg-dash" x1="540" y1="60" x2="540" y2="385"/>
+            <line class="svg-line svg-dash" x1="750" y1="60" x2="750" y2="385"/>
+
+            <line class="svg-line-primary" x1="100" y1="90" x2="316" y2="90" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text" x="208" y="82" text-anchor="middle">GET /aB3xK9p</text>
+            <line class="svg-line-primary" x1="320" y1="125" x2="536" y2="125" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text" x="428" y="117" text-anchor="middle">get("link:aB3xK9p")</text>
+
+            <rect class="svg-soft" x="120" y="140" width="700" height="40" rx="6"/>
+            <text class="svg-text" x="470" y="165" text-anchor="middle">命中（絕大多數情況）：直接跳到 ④ 回 302，完全不碰 D1</text>
+
+            <line class="svg-line" x1="320" y1="210" x2="746" y2="210" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text" x="533" y="202" text-anchor="middle">② 未命中：SELECT url FROM links WHERE slug = ?</text>
+            <line class="svg-line svg-dash" x1="540" y1="245" x2="324" y2="245" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text" x="430" y="237" text-anchor="middle">③ put（waitUntil）</text>
+
+            <line class="svg-line-primary" x1="320" y1="285" x2="104" y2="285" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text" x="210" y="277" text-anchor="middle">④ 302 Location: 原網址</text>
+
+            <rect class="svg-soft-accent" x="330" y="310" width="490" height="34" rx="6"/>
+            <text class="svg-text" x="575" y="332" text-anchor="middle">⑤ 回應送出後（waitUntil）：UPSERT click_daily</text>
+            <line class="svg-line svg-dash" x1="320" y1="365" x2="746" y2="365" marker-end="url(#ch14-arrow2)"/>
+            <text class="svg-text-muted" x="533" y="385" text-anchor="middle">使用者早就到達目的地了，不必等這一步</text>
+          </svg>
+          <figcaption>圖 14-2　轉址流程：KV 命中時只要一次 KV 讀取，點擊統計在背景寫入</figcaption>
+        </figure>
+
+        <p><strong>建立短網址</strong>則是「慢一點沒關係，但一定要安全」的路徑：Rate Limit → Turnstile 驗證 → 網址檢查 → 寫入 D1 → 預熱 KV → 回傳短網址與管理權杖。細節在 14.2 與 14.4 說明。</p>
+
+        <div class="callout warn"><span class="box-title">301 還是 302？</span>
+          <p><strong>301（永久轉址）</strong>會被瀏覽器長期快取：使用者第二次點同一條短網址時，瀏覽器根本不會問伺服器，直接跳過去。好處是快，壞處有三個：① 點擊統計數不到；② 刪除或停用短網址後，已經快取的瀏覽器還是會繼續轉址；③ 想改目的地也改不了。所以 shorty 一律用 <strong>302（暫時轉址）</strong>，並加上 <code>Cache-Control: no-store</code>。第 6 章表 6-2 有各轉址狀態碼的完整比較。</p>
+        </div>
+
+        <h3>建立專案與目錄結構</h3>
+        <p>用 C3 建立 Hello World 範本的 TypeScript Worker，再加上需要的套件。前端用 Vite 搭配 <code>@cloudflare/vite-plugin</code>（第 8 章介紹過），這樣前端也能用 TypeScript 寫，開發時一個指令就能同時跑前端與 Worker。</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm create cloudflare@latest shorty   <span class="c"># 選 Hello World example → Worker only → TypeScript</span>
+<span class="p">$</span> cd shorty
+<span class="p">$</span> npm i hono zod @hono/zod-validator uqr
+<span class="p">$</span> npm i -D vite @cloudflare/vite-plugin</code></pre></div>
+        <p><code>uqr</code> 是一個沒有相依套件的 QR Code 產生器，可以直接輸出 SVG 字串，在 Workers 上能直接用。</p>
+
+        <div class="code"><div class="code-title">目錄結構</div><pre><code>shorty/
+├── index.html              <span class="c"># 前端入口（Vite 會處理）</span>
+├── public/
+│   ├── 404.html            <span class="c"># 找不到短網址時顯示的頁面</span>
+│   └── _headers            <span class="c"># 靜態檔的安全標頭與快取標頭</span>
+├── src/
+│   ├── index.ts            <span class="c"># Worker 入口：組裝 Hono app、匯出 fetch / scheduled</span>
+│   ├── types.ts            <span class="c"># 共用型別與 HttpError</span>
+│   ├── routes/
+│   │   ├── links.ts        <span class="c"># /api/links：建立、統計、刪除、QR</span>
+│   │   └── redirect.ts     <span class="c"># /:slug 轉址</span>
+│   ├── lib/
+│   │   ├── slug.ts         <span class="c"># 短碼產生與檢查</span>
+│   │   ├── token.ts        <span class="c"># 管理權杖與雜湊</span>
+│   │   ├── url.ts          <span class="c"># 目標網址檢查</span>
+│   │   ├── turnstile.ts    <span class="c"># Turnstile 驗證（沿用第 5 章）</span>
+│   │   └── link-cache.ts   <span class="c"># KV + D1 查詢</span>
+│   ├── middleware/
+│   │   └── logger.ts       <span class="c"># 沿用第 13 章的 requestLogger / logEvent</span>
+│   ├── cron.ts             <span class="c"># 每日清理與備份</span>
+│   └── client/
+│       ├── main.ts         <span class="c"># 前端程式</span>
+│       └── style.css
+├── migrations/
+│   └── 0001_init.sql
+├── test/
+│   └── links.spec.ts
+├── vite.config.ts
+└── wrangler.jsonc</code></pre></div>
+
+        <h3>wrangler.jsonc</h3>
+        <p>先把所有 Binding 列出來。<code>database_id</code> 與 KV 的 <code>id</code> 在 14.5 建立資源後才會拿到，先留著佔位字。</p>
+        <div class="code"><div class="code-title">wrangler.jsonc</div><pre><code>{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shorty",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  <span class="c">// 前端：使用 Vite 外掛時不用寫 directory，外掛會自動指定建置輸出</span>
+  "assets": {
+    "binding": "ASSETS"
+    <span class="c">// not_found_handling 保持預設（none）：找不到檔案就交給 Worker 處理短碼</span>
+  },
+
+  <span class="c">// 自訂網域（14.5 說明）</span>
+  "routes": [{ "pattern": "s.example.com", "custom_domain": true }],
+
+  "d1_databases": [
+    { "binding": "DB", "database_name": "shorty-db", "database_id": "&lt;14.5 建立後填入&gt;" }
+  ],
+  "kv_namespaces": [
+    { "binding": "LINKS", "id": "&lt;14.5 建立後填入&gt;" }
+  ],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "shorty-files" }
+  ],
+  "ratelimits": [
+    { "name": "CREATE_LIMITER", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } }
+  ],
+  "triggers": { "crons": ["0 19 * * *"] },   <span class="c">// UTC 19:00 = 台灣 03:00</span>
+
+  "vars": { "PUBLIC_HOST": "s.example.com" },
+  "secrets": { "required": ["TURNSTILE_SECRET"] },
+
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：短碼和靜態檔搶同一個網址空間</span>
+          <p>短網址放在根目錄（<code>/aB3xK9p</code>），前端檔案也在根目錄（<code>/index.html</code>、<code>/assets/…</code>）。Static Assets 的規則是<strong>先找有沒有對應的檔案，找不到才交給 Worker</strong>。所以：</p>
+          <ul>
+            <li>不能把 <code>not_found_handling</code> 設成 <code>"single-page-application"</code>。SPA 模式下，找不到的瀏覽請求會直接回 <code>index.html</code>，Worker 根本不會被叫到，所有短網址都會變成首頁。</li>
+            <li>必須禁止使用者自訂跟檔案或路徑同名的短碼，例如 <code>assets</code>、<code>api</code>、<code>404</code>（14.2 的保留字清單）。</li>
+          </ul>
+        </div>
+
+        <div class="code"><div class="code-title">vite.config.ts</div><pre><code><span class="k">import</span> { defineConfig } <span class="k">from</span> <span class="s">"vite"</span>;
+<span class="k">import</span> { cloudflare } <span class="k">from</span> <span class="s">"@cloudflare/vite-plugin"</span>;
+
+<span class="k">export default</span> <span class="f">defineConfig</span>({
+  plugins: [<span class="f">cloudflare</span>()],
+});</code></pre></div>
+
+        <div class="code"><div class="code-title">package.json（scripts 部分）</div><pre><code>"scripts": {
+  "dev": "vite dev",
+  "build": "vite build",
+  "deploy": "vite build &amp;&amp; wrangler deploy",
+  "types": "wrangler types",
+  "test": "vitest"
+}</code></pre></div>
+      </section>
+
+      <!-- ============================================================ -->
+      <section id="s14-2">
+        <h2>14.2　資料模型與 API 設計</h2>
+
+        <h3>資料表</h3>
+        <p>只需要兩張表：<code>links</code> 存短網址本身，<code>click_daily</code> 存「每個短碼、每天、每個國家」的點擊數。統計採<strong>預先彙總</strong>：不記錄每一次點擊的明細，只把同一天、同一國家的點擊數加一。這樣資料量小，查統計時也只要掃很少的列（D1 依 <code>rows_read</code> 計費，第 9 章）。</p>
+
+        <div class="code"><div class="code-title">migrations/0001_init.sql</div><pre><code><span class="c">-- 短網址主表</span>
+<span class="k">CREATE TABLE</span> links (
+  slug        <span class="t">TEXT</span> <span class="k">PRIMARY KEY</span>,         <span class="c">-- 短碼，例如 aB3xK9p</span>
+  url         <span class="t">TEXT</span> <span class="k">NOT NULL</span>,            <span class="c">-- 目標網址（已正規化）</span>
+  token_hash  <span class="t">TEXT</span> <span class="k">NOT NULL</span>,            <span class="c">-- 管理權杖的 SHA-256，不存明文</span>
+  created_at  <span class="t">INTEGER</span> <span class="k">NOT NULL</span>,         <span class="c">-- Unix 毫秒</span>
+  expires_at  <span class="t">INTEGER</span>,                  <span class="c">-- NULL 表示永不過期</span>
+  disabled    <span class="t">INTEGER</span> <span class="k">NOT NULL DEFAULT</span> 0 <span class="c">-- 1 = 被管理員停用（例如檢舉為釣魚網站）</span>
+);
+<span class="k">CREATE INDEX</span> idx_links_expires <span class="k">ON</span> links(expires_at) <span class="k">WHERE</span> expires_at <span class="k">IS NOT NULL</span>;
+
+<span class="c">-- 每日點擊彙總：一個短碼一天一個國家一列</span>
+<span class="k">CREATE TABLE</span> click_daily (
+  slug    <span class="t">TEXT</span> <span class="k">NOT NULL</span>,
+  day     <span class="t">TEXT</span> <span class="k">NOT NULL</span>,                 <span class="c">-- 'YYYY-MM-DD'（UTC）</span>
+  country <span class="t">TEXT</span> <span class="k">NOT NULL DEFAULT</span> <span class="s">'XX'</span>,
+  count   <span class="t">INTEGER</span> <span class="k">NOT NULL DEFAULT</span> 0,
+  <span class="k">PRIMARY KEY</span> (slug, day, country)
+) <span class="k">WITHOUT ROWID</span>;</code></pre></div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>UPSERT<span class="en">Insert or Update</span></dt>
+          <dd>「有就更新、沒有就新增」。SQLite 寫成 <code>INSERT … ON CONFLICT (…) DO UPDATE SET …</code>。一條 SQL 就能完成「今天第一次被點就建立一列，之後每次加一」。</dd>
+          <dt>WITHOUT ROWID</dt>
+          <dd>SQLite 的一般表格有一個隱藏的 <code>rowid</code>，主鍵另外存一份索引；加上 <code>WITHOUT ROWID</code> 後，資料直接依主鍵排序存放，少了一份索引。因為 D1 會把索引的寫入也算進 <code>rows_written</code>，對這種「主鍵就是查詢條件、每次轉址都要寫」的表格，可以少算一些寫入。</dd>
+          <dt>部分索引<span class="en">Partial Index</span></dt>
+          <dd>帶 <code>WHERE</code> 條件的索引，只替符合條件的列建索引。大多數短網址不會過期，<code>expires_at</code> 是 NULL，就不必放進索引。</dd>
+        </dl></div>
+
+        <div class="callout note"><span class="box-title">為什麼權杖只存雜湊？</span>
+          <p>跟密碼一樣：資料庫萬一外洩（或被不該看的人用 <code>wrangler d1 execute</code> 查到），拿到的只是 SHA-256 雜湊值，無法反推出權杖本身，也就不能拿去刪別人的短網址。權杖是 24 bytes 的隨機值，不像密碼那樣可以用字典猜，所以單次 SHA-256 就夠了，不需要 bcrypt 這類慢速雜湊。</p>
+        </div>
+
+        <h3>API 設計</h3>
+        <div class="table-wrap"><table>
+          <caption>表 14-3　shorty API 一覽</caption>
+          <thead><tr><th>方法與路徑</th><th>用途</th><th>驗證</th><th>成功回應</th></tr></thead>
+          <tbody>
+            <tr><td><code>POST /api/links</code></td><td>建立短網址</td><td>Turnstile + Rate Limit</td><td>201，回傳 slug、shortUrl、qrUrl、manageToken</td></tr>
+            <tr><td><code>GET /api/links/:slug/stats</code></td><td>點擊統計</td><td><code>Authorization: Bearer &lt;manageToken&gt;</code></td><td>200，每日點擊與國家前 10 名</td></tr>
+            <tr><td><code>DELETE /api/links/:slug</code></td><td>刪除短網址</td><td>同上</td><td>204</td></tr>
+            <tr><td><code>GET /api/links/:slug/qr.svg</code></td><td>QR Code 圖</td><td>無</td><td>200，image/svg+xml</td></tr>
+            <tr><td><code>GET /api/health</code></td><td>健康檢查</td><td>無</td><td>200 <code>{"ok":true}</code></td></tr>
+            <tr><td><code>GET /:slug</code></td><td>轉址</td><td>無</td><td>302；不存在回 404、已過期回 410</td></tr>
+          </tbody>
+        </table></div>
+
+        <p>錯誤一律使用同一種格式，前端就只要寫一套處理邏輯：</p>
+        <div class="code"><div class="code-title">錯誤回應範例（HTTP 409）</div><pre><code>{ "error": { "code": "slug_taken", "message": "這個短碼已經有人使用" } }</code></pre></div>
+
+        <h3>共用型別</h3>
+        <p>先執行 <code>npx wrangler types</code> 產生 <code>Env</code> 型別（第 7 章），裡面會包含 <code>DB</code>、<code>LINKS</code>、<code>FILES</code>、<code>CREATE_LIMITER</code>、<code>ASSETS</code>、<code>PUBLIC_HOST</code>，以及 <code>.dev.vars</code> 裡的 <code>TURNSTILE_SECRET</code>。</p>
+        <div class="code"><div class="code-title">src/types.ts</div><pre><code><span class="k">export type</span> <span class="t">AppEnv</span> = { Bindings: <span class="t">Env</span> };
+
+<span class="k">export type</span> <span class="t">LinkRow</span> = {
+  slug: <span class="t">string</span>;
+  url: <span class="t">string</span>;
+  token_hash: <span class="t">string</span>;
+  created_at: <span class="t">number</span>;
+  expires_at: <span class="t">number</span> | <span class="k">null</span>;
+  disabled: <span class="t">number</span>;
+};
+
+<span class="c">/** 可預期的錯誤：由 app.onError 轉成統一的 JSON 格式 */</span>
+<span class="k">export class</span> <span class="t">HttpError</span> <span class="k">extends</span> <span class="t">Error</span> {
+  <span class="f">constructor</span>(
+    <span class="k">readonly</span> status: <span class="t">400</span> | <span class="t">403</span> | <span class="t">404</span> | <span class="t">409</span> | <span class="t">410</span> | <span class="t">429</span> | <span class="t">500</span>,
+    <span class="k">readonly</span> code: <span class="t">string</span>,
+    message: <span class="t">string</span>,
+  ) {
+    <span class="k">super</span>(message);
+  }
+}</code></pre></div>
+
+        <h3>短碼與權杖</h3>
+        <p>短碼長度 7、字元集 56 個（去掉容易看錯的 <code>0 O o 1 l I</code>），組合數約 56<sup>7</sup> ≈ 1.7 兆，就算有一百萬條短網址，隨機撞到的機率也只有約百萬分之一。真的撞到了，靠資料庫的 <code>PRIMARY KEY</code> 擋下來，再換一個重試即可。</p>
+        <div class="code"><div class="code-title">src/lib/slug.ts</div><pre><code><span class="c">// 去掉 0 O o 1 l I，避免使用者手抄時看錯；共 56 個字元</span>
+<span class="k">const</span> ALPHABET = <span class="s">"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"</span>;
+
+<span class="k">export const</span> SLUG_RE = <span class="s">/^[A-Za-z0-9_-]{3,32}$/</span>;
+
+<span class="c">// 不能當短碼的字：會跟路徑或靜態檔撞名</span>
+<span class="k">export const</span> RESERVED = <span class="k">new</span> <span class="t">Set</span>([<span class="s">"api"</span>, <span class="s">"assets"</span>, <span class="s">"admin"</span>, <span class="s">"404"</span>, <span class="s">"index"</span>, <span class="s">"cdn-cgi"</span>, <span class="s">"stats"</span>]);
+
+<span class="k">export function</span> <span class="f">randomSlug</span>(length = 7): <span class="t">string</span> {
+  <span class="k">let</span> out = <span class="s">""</span>;
+  <span class="k">while</span> (out.length &lt; length) {
+    <span class="k">for</span> (<span class="k">const</span> b <span class="k">of</span> crypto.<span class="f">getRandomValues</span>(<span class="k">new</span> <span class="t">Uint8Array</span>(length * 2))) {
+      <span class="c">// 224 = 56 × 4；丟掉 224 以上的值，避免取餘數造成某些字元出現機率偏高</span>
+      <span class="k">if</span> (b &lt; 224 &amp;&amp; out.length &lt; length) out += ALPHABET[b % 56];
+    }
+  }
+  <span class="k">return</span> out;
+}</code></pre></div>
+
+        <div class="code"><div class="code-title">src/lib/token.ts</div><pre><code><span class="k">const</span> enc = <span class="k">new</span> <span class="t">TextEncoder</span>();
+
+<span class="c">/** 產生 24 bytes 的隨機權杖，轉成網址安全的 Base64 */</span>
+<span class="k">export function</span> <span class="f">newToken</span>(): <span class="t">string</span> {
+  <span class="k">const</span> bytes = crypto.<span class="f">getRandomValues</span>(<span class="k">new</span> <span class="t">Uint8Array</span>(24));
+  <span class="k">return</span> <span class="f">btoa</span>(<span class="t">String</span>.<span class="f">fromCharCode</span>(...bytes))
+    .<span class="f">replace</span>(<span class="s">/\+/g</span>, <span class="s">"-"</span>).<span class="f">replace</span>(<span class="s">/\//g</span>, <span class="s">"_"</span>).<span class="f">replace</span>(<span class="s">/=+$/</span>, <span class="s">""</span>);
+}
+
+<span class="k">export async function</span> <span class="f">sha256</span>(text: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">string</span>&gt; {
+  <span class="k">const</span> buf = <span class="k">await</span> crypto.subtle.<span class="f">digest</span>(<span class="s">"SHA-256"</span>, enc.<span class="f">encode</span>(text));
+  <span class="k">return</span> [...<span class="k">new</span> <span class="t">Uint8Array</span>(buf)].<span class="f">map</span>((b) =&gt; b.<span class="f">toString</span>(16).<span class="f">padStart</span>(2, <span class="s">"0"</span>)).<span class="f">join</span>(<span class="s">""</span>);
+}
+
+<span class="c">/** 用固定時間比較，避免從回應時間差猜出雜湊內容 */</span>
+<span class="k">export async function</span> <span class="f">verifyToken</span>(token: <span class="t">string</span>, hash: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">boolean</span>&gt; {
+  <span class="k">const</span> a = enc.<span class="f">encode</span>(<span class="k">await</span> <span class="f">sha256</span>(token));
+  <span class="k">const</span> b = enc.<span class="f">encode</span>(hash);
+  <span class="k">return</span> a.byteLength === b.byteLength &amp;&amp; crypto.subtle.<span class="f">timingSafeEqual</span>(a, b);
+}</code></pre></div>
+        <p><code>crypto.subtle.timingSafeEqual</code> 是 Workers 提供的非標準擴充，兩邊長度必須一樣，所以先比長度。</p>
+
+        <h3>查詢短網址：KV 快取 + D1</h3>
+        <p>這是 <span class="term" title="先查快取，沒有才查資料庫，再把結果放回快取。由應用程式自己管理快取。">Cache-Aside（旁路快取）</span>模式：KV 裡沒有才查 D1，查完寫回 KV。注意連「不存在」也要快取（<span class="term" title="把「查無資料」這個結果也存進快取，避免同一個不存在的 Key 一直打到資料庫。">負向快取</span>），否則有人拿亂碼短碼不停掃描，每一次都會打到 D1。快取策略的取捨在 14.4 詳細說明。</p>
+        <div class="code"><div class="code-title">src/lib/link-cache.ts</div><pre><code><span class="k">export type</span> <span class="t">CachedLink</span> = { url: <span class="t">string</span>; expiresAt: <span class="t">number</span> | <span class="k">null</span> };
+<span class="k">type</span> <span class="t">KvValue</span> = <span class="t">CachedLink</span> | { missing: <span class="k">true</span> };
+
+<span class="k">export const</span> kvKey = (slug: <span class="t">string</span>) =&gt; <span class="s">`link:${slug}`</span>;
+<span class="k">const</span> POSITIVE_TTL = 86_400; <span class="c">// 存在的短網址：KV 保存 1 天</span>
+<span class="k">const</span> NEGATIVE_TTL = 60;     <span class="c">// 不存在：只存 60 秒（KV expirationTtl 最小值）</span>
+
+<span class="k">export async function</span> <span class="f">lookupLink</span>(
+  env: <span class="t">Env</span>, ctx: <span class="t">ExecutionContext</span>, slug: <span class="t">string</span>,
+): <span class="t">Promise</span>&lt;<span class="t">CachedLink</span> | <span class="k">null</span>&gt; {
+  <span class="c">// cacheTtl：讓這個機房在本地快取 60 秒（最小 30，預設 60）</span>
+  <span class="k">const</span> cached = <span class="k">await</span> env.LINKS.<span class="f">get</span>&lt;<span class="t">KvValue</span>&gt;(<span class="f">kvKey</span>(slug), { type: <span class="s">"json"</span>, cacheTtl: 60 });
+  <span class="k">if</span> (cached) <span class="k">return</span> <span class="s">"missing"</span> <span class="k">in</span> cached ? <span class="k">null</span> : cached;
+
+  <span class="k">const</span> row = <span class="k">await</span> env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT url, expires_at FROM links WHERE slug = ? AND disabled = 0"</span>)
+    .<span class="f">bind</span>(slug)
+    .<span class="f">first</span>&lt;{ url: <span class="t">string</span>; expires_at: <span class="t">number</span> | <span class="k">null</span> }&gt;();
+
+  <span class="k">const</span> link: <span class="t">CachedLink</span> | <span class="k">null</span> = row ? { url: row.url, expiresAt: row.expires_at } : <span class="k">null</span>;
+  <span class="k">const</span> value: <span class="t">KvValue</span> = link ?? { missing: <span class="k">true</span> };
+
+  <span class="c">// 寫回 KV 不必等；失敗（例如 Free 方案每日寫入額度用完）也不影響這次轉址</span>
+  ctx.<span class="f">waitUntil</span>(
+    env.LINKS.<span class="f">put</span>(<span class="f">kvKey</span>(slug), <span class="t">JSON</span>.<span class="f">stringify</span>(value), {
+      expirationTtl: link ? POSITIVE_TTL : NEGATIVE_TTL,
+    }).<span class="f">catch</span>((err) =&gt; console.<span class="f">warn</span>(<span class="s">"kv put failed"</span>, <span class="t">String</span>(err))),
+  );
+  <span class="k">return</span> link;
+}
+
+<span class="k">export async function</span> <span class="f">recordClick</span>(env: <span class="t">Env</span>, slug: <span class="t">string</span>, country = <span class="s">"XX"</span>): <span class="t">Promise</span>&lt;<span class="t">void</span>&gt; {
+  <span class="k">const</span> day = <span class="k">new</span> <span class="t">Date</span>().<span class="f">toISOString</span>().<span class="f">slice</span>(0, 10); <span class="c">// UTC 日期</span>
+  <span class="k">await</span> env.DB.<span class="f">prepare</span>(
+    <span class="s">`INSERT INTO click_daily (slug, day, country, count) VALUES (?, ?, ?, 1)
+     ON CONFLICT (slug, day, country) DO UPDATE SET count = count + 1`</span>,
+  ).<span class="f">bind</span>(slug, day, country).<span class="f">run</span>();
+}</code></pre></div>
+
+        <h3>轉址路由</h3>
+        <div class="code"><div class="code-title">src/routes/redirect.ts</div><pre><code><span class="k">import type</span> { <span class="t">Context</span> } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import type</span> { <span class="t">AppEnv</span> } <span class="k">from</span> <span class="s">"../types"</span>;
+<span class="k">import</span> { SLUG_RE } <span class="k">from</span> <span class="s">"../lib/slug"</span>;
+<span class="k">import</span> { lookupLink, recordClick } <span class="k">from</span> <span class="s">"../lib/link-cache"</span>;
+
+<span class="c">/** 用靜態檔 404.html 當錯誤頁，但保留正確的狀態碼 */</span>
+<span class="k">export async function</span> <span class="f">notFoundPage</span>(c: <span class="t">Context</span>&lt;<span class="t">AppEnv</span>&gt;, status: <span class="t">404</span> | <span class="t">410</span> = 404) {
+  <span class="c">// 注意是 "/404" 不是 "/404.html"：預設的 html_handling 會把 .html 結尾轉址掉</span>
+  <span class="k">const</span> page = <span class="k">await</span> c.env.ASSETS.<span class="f">fetch</span>(<span class="k">new</span> <span class="t">URL</span>(<span class="s">"/404"</span>, c.req.url));
+  <span class="k">return new</span> <span class="t">Response</span>(page.body, {
+    status,
+    headers: { <span class="s">"Content-Type"</span>: <span class="s">"text/html; charset=utf-8"</span>, <span class="s">"Cache-Control"</span>: <span class="s">"no-store"</span> },
+  });
+}
+
+<span class="k">export async function</span> <span class="f">redirect</span>(c: <span class="t">Context</span>&lt;<span class="t">AppEnv</span>&gt;) {
+  <span class="k">const</span> slug = c.req.<span class="f">param</span>(<span class="s">"slug"</span>) ?? <span class="s">""</span>;
+  <span class="k">if</span> (!SLUG_RE.<span class="f">test</span>(slug)) <span class="k">return</span> <span class="f">notFoundPage</span>(c);
+
+  <span class="k">const</span> link = <span class="k">await</span> <span class="f">lookupLink</span>(c.env, c.executionCtx, slug);
+  <span class="k">if</span> (!link) <span class="k">return</span> <span class="f">notFoundPage</span>(c);
+  <span class="k">if</span> (link.expiresAt !== <span class="k">null</span> &amp;&amp; link.expiresAt &lt; Date.<span class="f">now</span>()) <span class="k">return</span> <span class="f">notFoundPage</span>(c, 410);
+
+  <span class="k">const</span> country = (c.req.raw.cf?.country <span class="k">as</span> <span class="t">string</span> | <span class="t">undefined</span>) ?? <span class="s">"XX"</span>;
+  c.executionCtx.<span class="f">waitUntil</span>(
+    <span class="f">recordClick</span>(c.env, slug, country).<span class="f">catch</span>((err) =&gt; console.<span class="f">error</span>(<span class="s">"click failed"</span>, <span class="t">String</span>(err))),
+  );
+
+  c.<span class="f">header</span>(<span class="s">"Cache-Control"</span>, <span class="s">"no-store"</span>);
+  c.<span class="f">header</span>(<span class="s">"Referrer-Policy"</span>, <span class="s">"no-referrer-when-downgrade"</span>);
+  <span class="k">return</span> c.<span class="f">redirect</span>(link.url, 302);
+}</code></pre></div>
+
+        <h3>建立、統計、刪除</h3>
+        <div class="code"><div class="code-title">src/routes/links.ts（前半：建立）</div><pre><code><span class="k">import</span> { Hono, <span class="k">type</span> <span class="t">Context</span> } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> { zValidator } <span class="k">from</span> <span class="s">"@hono/zod-validator"</span>;
+<span class="k">import</span> { z } <span class="k">from</span> <span class="s">"zod"</span>;
+<span class="k">import</span> { renderSVG } <span class="k">from</span> <span class="s">"uqr"</span>;
+<span class="k">import</span> { HttpError, <span class="k">type</span> <span class="t">AppEnv</span>, <span class="k">type</span> <span class="t">LinkRow</span> } <span class="k">from</span> <span class="s">"../types"</span>;
+<span class="k">import</span> { RESERVED, SLUG_RE, randomSlug } <span class="k">from</span> <span class="s">"../lib/slug"</span>;
+<span class="k">import</span> { newToken, sha256, verifyToken } <span class="k">from</span> <span class="s">"../lib/token"</span>;
+<span class="k">import</span> { normalizeTarget } <span class="k">from</span> <span class="s">"../lib/url"</span>;
+<span class="k">import</span> { verifyTurnstile } <span class="k">from</span> <span class="s">"../lib/turnstile"</span>;
+<span class="k">import</span> { kvKey, lookupLink } <span class="k">from</span> <span class="s">"../lib/link-cache"</span>;
+<span class="k">import</span> { logEvent } <span class="k">from</span> <span class="s">"../middleware/logger"</span>;
+
+<span class="k">export const</span> links = <span class="k">new</span> <span class="t">Hono</span>&lt;<span class="t">AppEnv</span>&gt;();
+
+<span class="k">const</span> createSchema = z.<span class="f">object</span>({
+  url: z.<span class="f">string</span>().<span class="f">min</span>(1).<span class="f">max</span>(2048),
+  slug: z.<span class="f">string</span>().<span class="f">regex</span>(SLUG_RE).<span class="f">optional</span>(),
+  ttlDays: z.<span class="f">number</span>().<span class="f">int</span>().<span class="f">min</span>(1).<span class="f">max</span>(365).<span class="f">optional</span>(),
+  turnstileToken: z.<span class="f">string</span>().<span class="f">min</span>(1),
+});
+
+links.<span class="f">post</span>(<span class="s">"/"</span>, <span class="f">zValidator</span>(<span class="s">"json"</span>, createSchema), <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> ip = c.req.<span class="f">header</span>(<span class="s">"CF-Connecting-IP"</span>) ?? <span class="s">"unknown"</span>;
+
+  <span class="c">// ① 便宜的檢查先做：Rate Limit 不用對外連線</span>
+  <span class="k">const</span> { success } = <span class="k">await</span> c.env.CREATE_LIMITER.<span class="f">limit</span>({ key: ip });
+  <span class="k">if</span> (!success) <span class="k">throw new</span> <span class="t">HttpError</span>(429, <span class="s">"rate_limited"</span>, <span class="s">"建立太頻繁，請一分鐘後再試"</span>);
+
+  <span class="k">const</span> body = c.req.<span class="f">valid</span>(<span class="s">"json"</span>);
+
+  <span class="c">// ② Turnstile（要呼叫 siteverify，比較慢）</span>
+  <span class="k">if</span> (!(<span class="k">await</span> <span class="f">verifyTurnstile</span>(body.turnstileToken, c.env.TURNSTILE_SECRET, ip))) {
+    <span class="f">logEvent</span>(<span class="s">"turnstile_failed"</span>, { ip });
+    <span class="k">throw new</span> <span class="t">HttpError</span>(403, <span class="s">"turnstile_failed"</span>, <span class="s">"人機驗證失敗，請重新整理後再試"</span>);
+  }
+
+  <span class="c">// ③ 網址與短碼檢查</span>
+  <span class="k">const</span> origin = <span class="k">new</span> <span class="t">URL</span>(c.req.url).origin;
+  <span class="k">const</span> url = <span class="f">normalizeTarget</span>(body.url, [c.env.PUBLIC_HOST, <span class="k">new</span> <span class="t">URL</span>(origin).hostname]);
+  <span class="k">if</span> (body.slug &amp;&amp; RESERVED.<span class="f">has</span>(body.slug.<span class="f">toLowerCase</span>())) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(409, <span class="s">"slug_reserved"</span>, <span class="s">"這個短碼是系統保留字"</span>);
+  }
+
+  <span class="c">// ④ 寫入 D1</span>
+  <span class="k">const</span> manageToken = <span class="f">newToken</span>();
+  <span class="k">const</span> now = Date.<span class="f">now</span>();
+  <span class="k">const</span> expiresAt = body.ttlDays ? now + body.ttlDays * 86_400_000 : <span class="k">null</span>;
+  <span class="k">const</span> slug = <span class="k">await</span> <span class="f">insertLink</span>(c.env.DB, {
+    custom: body.slug, url, tokenHash: <span class="k">await</span> <span class="f">sha256</span>(manageToken), now, expiresAt,
+  });
+
+  <span class="c">// ⑤ 預熱 KV：覆蓋可能存在的「不存在」負向快取</span>
+  c.executionCtx.<span class="f">waitUntil</span>(
+    c.env.LINKS.<span class="f">put</span>(<span class="f">kvKey</span>(slug), <span class="t">JSON</span>.<span class="f">stringify</span>({ url, expiresAt }), { expirationTtl: 86_400 }),
+  );
+
+  <span class="f">logEvent</span>(<span class="s">"link_created"</span>, { slug, custom: <span class="t">Boolean</span>(body.slug), targetHost: <span class="k">new</span> <span class="t">URL</span>(url).hostname });
+  <span class="k">return</span> c.<span class="f">json</span>({
+    slug,
+    shortUrl: <span class="s">`${origin}/${slug}`</span>,
+    qrUrl: <span class="s">`${origin}/api/links/${slug}/qr.svg`</span>,
+    manageToken, <span class="c">// 只有這一次會回傳明文，之後伺服器也拿不到</span>
+    expiresAt,
+  }, 201);
+});
+
+<span class="k">async function</span> <span class="f">insertLink</span>(db: <span class="t">D1Database</span>, p: {
+  custom?: <span class="t">string</span>; url: <span class="t">string</span>; tokenHash: <span class="t">string</span>; now: <span class="t">number</span>; expiresAt: <span class="t">number</span> | <span class="k">null</span>;
+}): <span class="t">Promise</span>&lt;<span class="t">string</span>&gt; {
+  <span class="k">for</span> (<span class="k">let</span> attempt = 0; attempt &lt; 3; attempt++) {
+    <span class="k">const</span> slug = p.custom ?? <span class="f">randomSlug</span>();
+    <span class="k">try</span> {
+      <span class="k">await</span> db.<span class="f">prepare</span>(
+        <span class="s">"INSERT INTO links (slug, url, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"</span>,
+      ).<span class="f">bind</span>(slug, p.url, p.tokenHash, p.now, p.expiresAt).<span class="f">run</span>();
+      <span class="k">return</span> slug;
+    } <span class="k">catch</span> (err) {
+      <span class="k">if</span> (!<span class="t">String</span>(err).<span class="f">includes</span>(<span class="s">"UNIQUE constraint failed"</span>)) <span class="k">throw</span> err;
+      <span class="k">if</span> (p.custom) <span class="k">throw new</span> <span class="t">HttpError</span>(409, <span class="s">"slug_taken"</span>, <span class="s">"這個短碼已經有人使用"</span>);
+      <span class="c">// 隨機短碼撞到了：換一個再試</span>
+    }
+  }
+  <span class="k">throw new</span> <span class="t">HttpError</span>(500, <span class="s">"slug_exhausted"</span>, <span class="s">"無法產生短碼，請再試一次"</span>);
+}</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：先查再寫會有競態</span>
+          <p>直覺寫法是「先 <code>SELECT</code> 看短碼有沒有人用，沒有再 <code>INSERT</code>」。但兩個請求可能同時查到「沒人用」，然後都去寫。正確做法是<strong>直接寫，讓資料庫的唯一約束替你擋</strong>，再從錯誤判斷是不是撞名。這個原則適用於所有「檢查後再寫」的情境。</p>
+        </div>
+
+        <p>統計與刪除需要驗證權杖。注意兩個細節：一是「短碼不存在」與「權杖錯誤」回<strong>同一種錯誤</strong>，讓攻擊者無法藉此探測哪些短碼存在；二是兩條查詢用 <code>batch()</code> 一次送出，只需一次往返（第 9 章表 9-4）。</p>
+        <div class="code"><div class="code-title">src/routes/links.ts（後半：統計、刪除、QR）</div><pre><code><span class="k">async function</span> <span class="f">requireOwner</span>(c: <span class="t">Context</span>&lt;<span class="t">AppEnv</span>&gt;): <span class="t">Promise</span>&lt;<span class="t">LinkRow</span>&gt; {
+  <span class="k">const</span> slug = c.req.<span class="f">param</span>(<span class="s">"slug"</span>) ?? <span class="s">""</span>;
+  <span class="k">const</span> auth = c.req.<span class="f">header</span>(<span class="s">"Authorization"</span>) ?? <span class="s">""</span>;
+  <span class="k">const</span> token = auth.<span class="f">startsWith</span>(<span class="s">"Bearer "</span>) ? auth.<span class="f">slice</span>(7) : <span class="s">""</span>;
+  <span class="k">const</span> row = SLUG_RE.<span class="f">test</span>(slug)
+    ? <span class="k">await</span> c.env.DB.<span class="f">prepare</span>(<span class="s">"SELECT * FROM links WHERE slug = ?"</span>).<span class="f">bind</span>(slug).<span class="f">first</span>&lt;<span class="t">LinkRow</span>&gt;()
+    : <span class="k">null</span>;
+  <span class="k">if</span> (!row || !token || !(<span class="k">await</span> <span class="f">verifyToken</span>(token, row.token_hash))) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(404, <span class="s">"not_found"</span>, <span class="s">"找不到短網址，或管理權杖不正確"</span>);
+  }
+  <span class="k">return</span> row;
+}
+
+links.<span class="f">get</span>(<span class="s">"/:slug/stats"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> link = <span class="k">await</span> <span class="f">requireOwner</span>(c);
+  <span class="k">const</span> since = <span class="k">new</span> <span class="t">Date</span>(Date.<span class="f">now</span>() - 29 * 86_400_000).<span class="f">toISOString</span>().<span class="f">slice</span>(0, 10);
+  <span class="k">const</span> [daily, countries] = <span class="k">await</span> c.env.DB.<span class="f">batch</span>([
+    c.env.DB.<span class="f">prepare</span>(
+      <span class="s">"SELECT day, SUM(count) AS clicks FROM click_daily WHERE slug = ? AND day &gt;= ? GROUP BY day ORDER BY day"</span>,
+    ).<span class="f">bind</span>(link.slug, since),
+    c.env.DB.<span class="f">prepare</span>(
+      <span class="s">"SELECT country, SUM(count) AS clicks FROM click_daily WHERE slug = ? GROUP BY country ORDER BY clicks DESC LIMIT 10"</span>,
+    ).<span class="f">bind</span>(link.slug),
+  ]);
+  <span class="k">const</span> dailyRows = daily.results <span class="k">as</span> { day: <span class="t">string</span>; clicks: <span class="t">number</span> }[];
+  <span class="k">return</span> c.<span class="f">json</span>({
+    slug: link.slug,
+    url: link.url,
+    createdAt: link.created_at,
+    expiresAt: link.expires_at,
+    total30d: dailyRows.<span class="f">reduce</span>((sum, r) =&gt; sum + r.clicks, 0),
+    daily: dailyRows,
+    countries: countries.results <span class="k">as</span> { country: <span class="t">string</span>; clicks: <span class="t">number</span> }[],
+  });
+});
+
+links.<span class="f">delete</span>(<span class="s">"/:slug"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> link = <span class="k">await</span> <span class="f">requireOwner</span>(c);
+  <span class="k">await</span> c.env.DB.<span class="f">batch</span>([
+    c.env.DB.<span class="f">prepare</span>(<span class="s">"DELETE FROM click_daily WHERE slug = ?"</span>).<span class="f">bind</span>(link.slug),
+    c.env.DB.<span class="f">prepare</span>(<span class="s">"DELETE FROM links WHERE slug = ?"</span>).<span class="f">bind</span>(link.slug),
+  ]);
+  c.executionCtx.<span class="f">waitUntil</span>(<span class="t">Promise</span>.<span class="f">all</span>([
+    c.env.LINKS.<span class="f">delete</span>(<span class="f">kvKey</span>(link.slug)),
+    c.env.FILES.<span class="f">delete</span>(<span class="s">`qr/${link.slug}.svg`</span>),
+  ]));
+  <span class="f">logEvent</span>(<span class="s">"link_deleted"</span>, { slug: link.slug });
+  <span class="k">return</span> c.<span class="f">body</span>(<span class="k">null</span>, 204);
+});
+
+links.<span class="f">get</span>(<span class="s">"/:slug/qr.svg"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> slug = c.req.<span class="f">param</span>(<span class="s">"slug"</span>);
+  <span class="k">if</span> (!SLUG_RE.<span class="f">test</span>(slug)) <span class="k">throw new</span> <span class="t">HttpError</span>(404, <span class="s">"not_found"</span>, <span class="s">"找不到短網址"</span>);
+
+  <span class="c">// 第一層：這個機房的 Cache API（第 8 章；workers.dev 上不生效）</span>
+  <span class="k">const</span> cache = caches.default;
+  <span class="k">const</span> hit = <span class="k">await</span> cache.<span class="f">match</span>(c.req.raw);
+  <span class="k">if</span> (hit) <span class="k">return</span> hit;
+
+  <span class="c">// 第二層：R2；沒有就產生一份存進去</span>
+  <span class="k">const</span> key = <span class="s">`qr/${slug}.svg`</span>;
+  <span class="k">let</span> svg = <span class="k">await</span> (<span class="k">await</span> c.env.FILES.<span class="f">get</span>(key))?.<span class="f">text</span>();
+  <span class="k">if</span> (!svg) {
+    <span class="k">if</span> (!(<span class="k">await</span> <span class="f">lookupLink</span>(c.env, c.executionCtx, slug))) {
+      <span class="k">throw new</span> <span class="t">HttpError</span>(404, <span class="s">"not_found"</span>, <span class="s">"找不到短網址"</span>);
+    }
+    svg = <span class="f">renderSVG</span>(<span class="s">`${new URL(c.req.url).origin}/${slug}`</span>);
+    <span class="k">await</span> c.env.FILES.<span class="f">put</span>(key, svg, { httpMetadata: { contentType: <span class="s">"image/svg+xml"</span> } });
+  }
+
+  <span class="k">const</span> res = <span class="k">new</span> <span class="t">Response</span>(svg, {
+    headers: { <span class="s">"Content-Type"</span>: <span class="s">"image/svg+xml"</span>, <span class="s">"Cache-Control"</span>: <span class="s">"public, max-age=86400"</span> },
+  });
+  c.executionCtx.<span class="f">waitUntil</span>(cache.<span class="f">put</span>(c.req.raw, res.<span class="f">clone</span>()));
+  <span class="k">return</span> res;
+});</code></pre></div>
+
+        <div class="callout note"><span class="box-title">老實說：QR Code 真的需要 R2 嗎？</span>
+          <p>產生一張 QR SVG 只要不到 1 毫秒 CPU，每次重算其實也行。這裡放 R2 有兩個理由：一是示範 R2 Binding 的讀寫；二是日後若要做「帶 Logo 的 PNG QR Code」，運算量變大，存成檔案就有必要了。實務上，<strong>先量測再決定要不要快取</strong>，不要把所有東西都預設塞進快取。</p>
+        </div>
+
+        <h3>組裝 Worker 入口</h3>
+        <div class="code"><div class="code-title">src/index.ts</div><pre><code><span class="k">import</span> { Hono } <span class="k">from</span> <span class="s">"hono"</span>;
+<span class="k">import</span> { HTTPException } <span class="k">from</span> <span class="s">"hono/http-exception"</span>;
+<span class="k">import</span> { secureHeaders } <span class="k">from</span> <span class="s">"hono/secure-headers"</span>;
+<span class="k">import</span> { HttpError, <span class="k">type</span> <span class="t">AppEnv</span> } <span class="k">from</span> <span class="s">"./types"</span>;
+<span class="k">import</span> { links } <span class="k">from</span> <span class="s">"./routes/links"</span>;
+<span class="k">import</span> { redirect, notFoundPage } <span class="k">from</span> <span class="s">"./routes/redirect"</span>;
+<span class="k">import</span> { requestLogger } <span class="k">from</span> <span class="s">"./middleware/logger"</span>;
+<span class="k">import</span> { scheduled } <span class="k">from</span> <span class="s">"./cron"</span>;
+
+<span class="k">const</span> app = <span class="k">new</span> <span class="t">Hono</span>&lt;<span class="t">AppEnv</span>&gt;();
+
+app.<span class="f">use</span>(<span class="s">"*"</span>, requestLogger);              <span class="c">// 第 13 章：結構化請求日誌</span>
+app.<span class="f">use</span>(<span class="s">"/api/*"</span>, <span class="f">secureHeaders</span>());       <span class="c">// API 回應加上基本安全標頭</span>
+
+app.<span class="f">get</span>(<span class="s">"/api/health"</span>, (c) =&gt; c.<span class="f">json</span>({ ok: <span class="k">true</span> }));
+app.<span class="f">route</span>(<span class="s">"/api/links"</span>, links);
+app.<span class="f">get</span>(<span class="s">"/:slug"</span>, redirect);                 <span class="c">// 一定要放在 /api 路由之後</span>
+
+app.<span class="f">notFound</span>((c) =&gt;
+  c.req.path.<span class="f">startsWith</span>(<span class="s">"/api/"</span>)
+    ? c.<span class="f">json</span>({ error: { code: <span class="s">"not_found"</span>, message: <span class="s">"沒有這個 API"</span> } }, 404)
+    : <span class="f">notFoundPage</span>(c),
+);
+
+app.<span class="f">onError</span>((err, c) =&gt; {
+  <span class="k">if</span> (err <span class="k">instanceof</span> <span class="t">HttpError</span>) {
+    <span class="k">return</span> c.<span class="f">json</span>({ error: { code: err.code, message: err.message } }, err.status);
+  }
+  <span class="k">if</span> (err <span class="k">instanceof</span> <span class="t">HTTPException</span>) <span class="k">return</span> err.<span class="f">getResponse</span>();
+  console.<span class="f">error</span>(<span class="t">JSON</span>.<span class="f">stringify</span>({ event: <span class="s">"unhandled_error"</span>, message: err.message, stack: err.stack }));
+  <span class="k">return</span> c.<span class="f">json</span>({ error: { code: <span class="s">"internal"</span>, message: <span class="s">"伺服器發生錯誤"</span> } }, 500);
+});
+
+<span class="k">export default</span> { fetch: app.fetch, scheduled } <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</code></pre></div>
+
+        <h3>測試</h3>
+        <p>沿用第 8 章的 Vitest 設定。下面測試涵蓋最重要的兩件事：短網址能建立並轉址；沒有權杖不能看統計。本機測試時 Turnstile 使用「永遠通過」的測試金鑰。</p>
+        <div class="code"><div class="code-title">test/links.spec.ts</div><pre><code><span class="k">import</span> { exports } <span class="k">from</span> <span class="s">"cloudflare:workers"</span>;
+<span class="k">import</span> { describe, it, expect } <span class="k">from</span> <span class="s">"vitest"</span>;
+
+<span class="k">const</span> worker = exports.default;
+
+<span class="f">describe</span>(<span class="s">"shorty"</span>, () =&gt; {
+  <span class="f">it</span>(<span class="s">"建立後可以轉址，且統計需要權杖"</span>, <span class="k">async</span> () =&gt; {
+    <span class="k">const</span> res = <span class="k">await</span> worker.<span class="f">fetch</span>(<span class="s">"https://s.test/api/links"</span>, {
+      method: <span class="s">"POST"</span>,
+      headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+      body: <span class="t">JSON</span>.<span class="f">stringify</span>({ url: <span class="s">"https://developers.cloudflare.com/"</span>, turnstileToken: <span class="s">"XXXX.DUMMY.TOKEN.XXXX"</span> }),
+    });
+    <span class="f">expect</span>(res.status).<span class="f">toBe</span>(201);
+    <span class="k">const</span> { slug, manageToken } = <span class="k">await</span> res.<span class="f">json</span>&lt;{ slug: <span class="t">string</span>; manageToken: <span class="t">string</span> }&gt;();
+
+    <span class="k">const</span> go = <span class="k">await</span> worker.<span class="f">fetch</span>(<span class="s">`https://s.test/${slug}`</span>, { redirect: <span class="s">"manual"</span> });
+    <span class="f">expect</span>(go.status).<span class="f">toBe</span>(302);
+    <span class="f">expect</span>(go.headers.<span class="f">get</span>(<span class="s">"Location"</span>)).<span class="f">toBe</span>(<span class="s">"https://developers.cloudflare.com/"</span>);
+
+    <span class="k">const</span> noAuth = <span class="k">await</span> worker.<span class="f">fetch</span>(<span class="s">`https://s.test/api/links/${slug}/stats`</span>);
+    <span class="f">expect</span>(noAuth.status).<span class="f">toBe</span>(404);
+
+    <span class="k">const</span> ok = <span class="k">await</span> worker.<span class="f">fetch</span>(<span class="s">`https://s.test/api/links/${slug}/stats`</span>, {
+      headers: { Authorization: <span class="s">`Bearer ${manageToken}`</span> },
+    });
+    <span class="f">expect</span>(ok.status).<span class="f">toBe</span>(200);
+  });
+
+  <span class="f">it</span>(<span class="s">"拒絕 javascript: 網址"</span>, <span class="k">async</span> () =&gt; {
+    <span class="k">const</span> res = <span class="k">await</span> worker.<span class="f">fetch</span>(<span class="s">"https://s.test/api/links"</span>, {
+      method: <span class="s">"POST"</span>,
+      headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+      body: <span class="t">JSON</span>.<span class="f">stringify</span>({ url: <span class="s">"javascript:alert(1)"</span>, turnstileToken: <span class="s">"x"</span> }),
+    });
+    <span class="f">expect</span>(res.status).<span class="f">toBe</span>(400);
+  });
+});</code></pre></div>
+        <p>測試前要先套用 D1 Migration（第 8 章介紹過在測試設定中 <code>applyD1Migrations</code> 的做法），否則會出現 <code>no such table: links</code>。</p>
+      </section>
+
+      <!-- ============================================================ -->
+      <section id="s14-3">
+        <h2>14.3　前端（Static Assets）</h2>
+
+        <p>前端只有一頁：上半部是建立表單，下半部是「我的短網址」清單（可看統計、刪除）。不需要 React 這類框架，用原生 DOM API 加 TypeScript 就夠了。Vite 負責把 <code>src/client/main.ts</code> 編譯成 <code>/assets/main-xxxx.js</code>，檔名帶有內容雜湊，方便設定長期快取（14.4）。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 330" role="img" aria-label="前端頁面線框圖">
+            <rect class="svg-bg" x="0" y="0" width="860" height="330" rx="12"/>
+            <rect class="svg-box" x="180" y="20" width="500" height="290" rx="10"/>
+            <text class="svg-title" x="210" y="55">shorty　把長網址變短</text>
+            <rect class="svg-soft" x="210" y="70" width="330" height="36" rx="6"/>
+            <text class="svg-text-muted" x="222" y="93">https://很長很長的網址…</text>
+            <rect class="svg-primary" x="550" y="70" width="100" height="36" rx="6"/>
+            <text class="svg-text-on-primary" x="600" y="93" text-anchor="middle">產生</text>
+            <text class="svg-text-muted" x="210" y="130">▸ 進階：自訂短碼、有效天數</text>
+            <rect class="svg-soft-accent" x="210" y="140" width="190" height="40" rx="6"/>
+            <text class="svg-text" x="222" y="165">Turnstile 驗證區塊</text>
+            <rect class="svg-soft" x="210" y="195" width="440" height="50" rx="6"/>
+            <text class="svg-text" x="222" y="225">s.example.com/aB3xK9p　［複製］</text>
+            <rect class="svg-box" x="590" y="200" width="40" height="40" rx="4"/>
+            <text class="svg-text-muted" x="610" y="225" text-anchor="middle">QR</text>
+            <text class="svg-title" x="210" y="272">我的短網址</text>
+            <text class="svg-text-muted" x="210" y="296">aB3xK9p → developers.cloudflare.com　［統計］［刪除］</text>
+          </svg>
+          <figcaption>圖 14-3　前端畫面配置：建立表單、結果、我的短網址清單</figcaption>
+        </figure>
+
+        <h3>HTML</h3>
+        <div class="code"><div class="code-title">index.html</div><pre><code>&lt;!doctype html&gt;
+&lt;html lang="zh-Hant"&gt;
+&lt;head&gt;
+  &lt;meta charset="UTF-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+  &lt;title&gt;shorty：短網址服務&lt;/title&gt;
+  &lt;link rel="stylesheet" href="/src/client/style.css"&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;main&gt;
+    &lt;h1&gt;shorty　把長網址變短&lt;/h1&gt;
+
+    &lt;form id="create-form"&gt;
+      &lt;input name="url" type="url" required maxlength="2048" placeholder="https://..."&gt;
+      &lt;details&gt;
+        &lt;summary&gt;進階設定&lt;/summary&gt;
+        &lt;label&gt;自訂短碼 &lt;input name="slug" pattern="[A-Za-z0-9_\-]{3,32}"&gt;&lt;/label&gt;
+        &lt;label&gt;有效期限
+          &lt;select name="ttlDays"&gt;
+            &lt;option value=""&gt;永久&lt;/option&gt;
+            &lt;option value="7"&gt;7 天&lt;/option&gt;
+            &lt;option value="30"&gt;30 天&lt;/option&gt;
+          &lt;/select&gt;
+        &lt;/label&gt;
+      &lt;/details&gt;
+      &lt;div id="turnstile"&gt;&lt;/div&gt;
+      &lt;button type="submit" disabled&gt;產生短網址&lt;/button&gt;
+      &lt;p id="error" role="alert" hidden&gt;&lt;/p&gt;
+    &lt;/form&gt;
+
+    &lt;section id="result" hidden&gt;
+      &lt;a id="short-url" target="_blank" rel="noopener"&gt;&lt;/a&gt;
+      &lt;button id="copy" type="button"&gt;複製&lt;/button&gt;
+      &lt;img id="qr" alt="短網址 QR Code" width="160" height="160"&gt;
+    &lt;/section&gt;
+
+    &lt;section&gt;
+      &lt;h2&gt;我的短網址&lt;/h2&gt;
+      &lt;p class="hint"&gt;管理權杖只存在這台瀏覽器；清除瀏覽器資料後就無法再管理。&lt;/p&gt;
+      &lt;ul id="my-links"&gt;&lt;/ul&gt;
+    &lt;/section&gt;
+  &lt;/main&gt;
+  &lt;script type="module" src="/src/client/main.ts"&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre></div>
+
+        <h3>前端程式</h3>
+        <p>Turnstile 用<strong>明確渲染（explicit rendering）</strong>：由程式決定何時顯示驗證區塊、拿到 token 後才啟用按鈕，送出後再 <code>reset()</code>，因為<strong>每個 token 只能驗證一次</strong>。Site Key 不是秘密，透過 Vite 的環境變數 <code>VITE_TURNSTILE_SITEKEY</code> 注入（14.5 設定）。</p>
+        <div class="code"><div class="code-title">src/client/main.ts</div><pre><code><span class="c">/// &lt;reference types="vite/client" /&gt;</span>
+
+<span class="k">type</span> <span class="t">TurnstileApi</span> = {
+  <span class="f">render</span>(el: <span class="t">string</span> | <span class="t">HTMLElement</span>, opts: {
+    sitekey: <span class="t">string</span>;
+    callback?: (token: <span class="t">string</span>) =&gt; <span class="t">void</span>;
+    <span class="s">"expired-callback"</span>?: () =&gt; <span class="t">void</span>;
+  }): <span class="t">string</span>;
+  <span class="f">reset</span>(widgetId?: <span class="t">string</span>): <span class="t">void</span>;
+};
+<span class="k">type</span> <span class="t">SavedLink</span> = { slug: <span class="t">string</span>; shortUrl: <span class="t">string</span>; url: <span class="t">string</span>; token: <span class="t">string</span>; createdAt: <span class="t">number</span> };
+
+<span class="k">const</span> SITE_KEY = <span class="k">import</span>.meta.env.VITE_TURNSTILE_SITEKEY <span class="k">as</span> <span class="t">string</span>;
+<span class="k">const</span> STORE = <span class="s">"shorty:links"</span>;
+<span class="k">const</span> $ = &lt;<span class="t">T</span> <span class="k">extends</span> <span class="t">HTMLElement</span>&gt;(sel: <span class="t">string</span>) =&gt; document.<span class="f">querySelector</span>(sel) <span class="k">as</span> <span class="t">T</span>;
+
+<span class="k">const</span> form = $&lt;<span class="t">HTMLFormElement</span>&gt;(<span class="s">"#create-form"</span>);
+<span class="k">const</span> submit = form.<span class="f">querySelector</span>(<span class="s">"button"</span>) <span class="k">as</span> <span class="t">HTMLButtonElement</span>;
+<span class="k">const</span> errorBox = $&lt;<span class="t">HTMLParagraphElement</span>&gt;(<span class="s">"#error"</span>);
+<span class="k">let</span> turnstileToken = <span class="s">""</span>;
+<span class="k">let</span> widgetId = <span class="s">""</span>;
+<span class="k">let</span> ts: <span class="t">TurnstileApi</span>;
+
+<span class="c">// ---------- Turnstile：動態載入，載入完成才渲染 ----------</span>
+<span class="k">function</span> <span class="f">loadTurnstile</span>(): <span class="t">Promise</span>&lt;<span class="t">TurnstileApi</span>&gt; {
+  <span class="k">return new</span> <span class="t">Promise</span>((resolve) =&gt; {
+    <span class="k">const</span> w = window <span class="k">as unknown as</span> <span class="t">Record</span>&lt;<span class="t">string</span>, <span class="t">unknown</span>&gt;;
+    w.onTurnstileLoad = () =&gt; <span class="f">resolve</span>(w.turnstile <span class="k">as</span> <span class="t">TurnstileApi</span>);
+    <span class="k">const</span> s = document.<span class="f">createElement</span>(<span class="s">"script"</span>);
+    s.src = <span class="s">"https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&amp;onload=onTurnstileLoad"</span>;
+    s.async = <span class="k">true</span>;
+    document.head.<span class="f">append</span>(s);
+  });
+}
+
+<span class="c">// 不用頂層 await：部分 Vite 版本的預設建置目標不支援</span>
+<span class="f">loadTurnstile</span>().<span class="f">then</span>((api) =&gt; {
+  ts = api;
+  widgetId = ts.<span class="f">render</span>(<span class="s">"#turnstile"</span>, {
+    sitekey: SITE_KEY,
+    callback: (token) =&gt; { turnstileToken = token; submit.disabled = <span class="k">false</span>; },
+    <span class="s">"expired-callback"</span>: () =&gt; { turnstileToken = <span class="s">""</span>; submit.disabled = <span class="k">true</span>; },
+  });
+});
+
+<span class="c">// ---------- 建立短網址 ----------</span>
+form.<span class="f">addEventListener</span>(<span class="s">"submit"</span>, <span class="k">async</span> (e) =&gt; {
+  e.<span class="f">preventDefault</span>();
+  errorBox.hidden = <span class="k">true</span>;
+  submit.disabled = <span class="k">true</span>;
+  <span class="k">const</span> data = <span class="k">new</span> <span class="t">FormData</span>(form);
+  <span class="k">const</span> payload = {
+    url: <span class="t">String</span>(data.<span class="f">get</span>(<span class="s">"url"</span>)),
+    slug: <span class="t">String</span>(data.<span class="f">get</span>(<span class="s">"slug"</span>) ?? <span class="s">""</span>) || <span class="t">undefined</span>,
+    ttlDays: data.<span class="f">get</span>(<span class="s">"ttlDays"</span>) ? <span class="t">Number</span>(data.<span class="f">get</span>(<span class="s">"ttlDays"</span>)) : <span class="t">undefined</span>,
+    turnstileToken,
+  };
+  <span class="k">try</span> {
+    <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"/api/links"</span>, {
+      method: <span class="s">"POST"</span>,
+      headers: { <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+      body: <span class="t">JSON</span>.<span class="f">stringify</span>(payload),
+    });
+    <span class="k">const</span> body = <span class="k">await</span> res.<span class="f">json</span>();
+    <span class="k">if</span> (!res.ok) <span class="k">throw new</span> <span class="t">Error</span>(body.error?.message ?? <span class="s">`錯誤 ${res.status}`</span>);
+    <span class="f">saveLink</span>({ slug: body.slug, shortUrl: body.shortUrl, url: payload.url, token: body.manageToken, createdAt: Date.<span class="f">now</span>() });
+    <span class="f">showResult</span>(body.shortUrl, body.qrUrl);
+    form.<span class="f">reset</span>();
+  } <span class="k">catch</span> (err) {
+    errorBox.textContent = (err <span class="k">as</span> <span class="t">Error</span>).message;
+    errorBox.hidden = <span class="k">false</span>;
+  } <span class="k">finally</span> {
+    turnstileToken = <span class="s">""</span>;
+    ts.<span class="f">reset</span>(widgetId); <span class="c">// token 用過就失效，必須重新驗證</span>
+  }
+});
+
+<span class="k">function</span> <span class="f">showResult</span>(shortUrl: <span class="t">string</span>, qrUrl: <span class="t">string</span>) {
+  <span class="k">const</span> a = $&lt;<span class="t">HTMLAnchorElement</span>&gt;(<span class="s">"#short-url"</span>);
+  a.href = shortUrl;
+  a.textContent = shortUrl;
+  $&lt;<span class="t">HTMLImageElement</span>&gt;(<span class="s">"#qr"</span>).src = qrUrl;
+  $&lt;<span class="t">HTMLButtonElement</span>&gt;(<span class="s">"#copy"</span>).onclick = () =&gt; navigator.clipboard.<span class="f">writeText</span>(shortUrl);
+  $(<span class="s">"#result"</span>).hidden = <span class="k">false</span>;
+}
+
+<span class="c">// ---------- 我的短網址（localStorage） ----------</span>
+<span class="k">const</span> <span class="f">loadLinks</span> = (): <span class="t">SavedLink</span>[] =&gt; <span class="t">JSON</span>.<span class="f">parse</span>(localStorage.<span class="f">getItem</span>(STORE) ?? <span class="s">"[]"</span>);
+<span class="k">const</span> <span class="f">storeLinks</span> = (list: <span class="t">SavedLink</span>[]) =&gt; localStorage.<span class="f">setItem</span>(STORE, <span class="t">JSON</span>.<span class="f">stringify</span>(list));
+<span class="k">function</span> <span class="f">saveLink</span>(link: <span class="t">SavedLink</span>) { <span class="f">storeLinks</span>([link, ...<span class="f">loadLinks</span>()]); <span class="f">renderList</span>(); }
+
+<span class="k">function</span> <span class="f">renderList</span>() {
+  <span class="k">const</span> ul = $&lt;<span class="t">HTMLUListElement</span>&gt;(<span class="s">"#my-links"</span>);
+  ul.<span class="f">replaceChildren</span>();
+  <span class="k">for</span> (<span class="k">const</span> link <span class="k">of</span> <span class="f">loadLinks</span>()) {
+    <span class="k">const</span> li = document.<span class="f">createElement</span>(<span class="s">"li"</span>);
+    <span class="k">const</span> label = document.<span class="f">createElement</span>(<span class="s">"span"</span>);
+    label.textContent = <span class="s">`${link.slug} → ${link.url}`</span>; <span class="c">// 用 textContent，絕不用 innerHTML</span>
+    <span class="k">const</span> stats = <span class="f">button</span>(<span class="s">"統計"</span>, () =&gt; <span class="f">showStats</span>(link, li));
+    <span class="k">const</span> del = <span class="f">button</span>(<span class="s">"刪除"</span>, () =&gt; <span class="f">removeLink</span>(link));
+    li.<span class="f">append</span>(label, stats, del);
+    ul.<span class="f">append</span>(li);
+  }
+}
+
+<span class="k">function</span> <span class="f">button</span>(text: <span class="t">string</span>, onClick: () =&gt; <span class="t">void</span>) {
+  <span class="k">const</span> b = document.<span class="f">createElement</span>(<span class="s">"button"</span>);
+  b.type = <span class="s">"button"</span>;
+  b.textContent = text;
+  b.<span class="f">addEventListener</span>(<span class="s">"click"</span>, onClick);
+  <span class="k">return</span> b;
+}
+
+<span class="k">const</span> <span class="f">authHeaders</span> = (link: <span class="t">SavedLink</span>) =&gt; ({ Authorization: <span class="s">`Bearer ${link.token}`</span> });
+
+<span class="k">async function</span> <span class="f">showStats</span>(link: <span class="t">SavedLink</span>, li: <span class="t">HTMLLIElement</span>) {
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">`/api/links/${link.slug}/stats`</span>, { headers: <span class="f">authHeaders</span>(link) });
+  <span class="k">if</span> (!res.ok) <span class="k">return</span> <span class="f">alertInline</span>(li, <span class="s">"讀取統計失敗"</span>);
+  <span class="k">const</span> s = <span class="k">await</span> res.<span class="f">json</span>() <span class="k">as</span> { total30d: <span class="t">number</span>; countries: { country: <span class="t">string</span>; clicks: <span class="t">number</span> }[] };
+  <span class="k">const</span> top = s.countries.<span class="f">map</span>((c) =&gt; <span class="s">`${c.country} ${c.clicks}`</span>).<span class="f">join</span>(<span class="s">"、"</span>) || <span class="s">"尚無點擊"</span>;
+  <span class="f">alertInline</span>(li, <span class="s">`近 30 天 ${s.total30d} 次點擊；國家：${top}`</span>);
+}
+
+<span class="k">async function</span> <span class="f">removeLink</span>(link: <span class="t">SavedLink</span>) {
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">`/api/links/${link.slug}`</span>, { method: <span class="s">"DELETE"</span>, headers: <span class="f">authHeaders</span>(link) });
+  <span class="k">if</span> (res.ok || res.status === 404) {
+    <span class="f">storeLinks</span>(<span class="f">loadLinks</span>().<span class="f">filter</span>((l) =&gt; l.slug !== link.slug));
+    <span class="f">renderList</span>();
+  }
+}
+
+<span class="k">function</span> <span class="f">alertInline</span>(li: <span class="t">HTMLLIElement</span>, text: <span class="t">string</span>) {
+  <span class="k">const</span> p = li.<span class="f">querySelector</span>(<span class="s">"small"</span>) ?? li.<span class="f">appendChild</span>(document.<span class="f">createElement</span>(<span class="s">"small"</span>));
+  p.textContent = text;
+}
+
+<span class="f">renderList</span>();</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：使用者輸入的網址就是 XSS 的入口</span>
+          <p>目標網址完全由陌生人填寫。如果用 <code>innerHTML = `&lt;a href="${url}"&gt;`</code> 拼字串，有人填入帶引號或 <code>&lt;script&gt;</code> 的內容，就能在你的網域執行程式，偷走 localStorage 裡的所有管理權杖。原則：<strong>使用者資料只用 <code>textContent</code>、<code>setAttribute</code> 放進 DOM</strong>，再加上 14.4 的 CSP 當第二道防線。</p>
+        </div>
+
+        <h3>404 頁面</h3>
+        <p><code>public/</code> 裡的檔案會原封不動複製到輸出目錄。<code>404.html</code> 用來顯示「短網址不存在或已過期」，Worker 會透過 <code>env.ASSETS</code> 取用它（見 14.2 的 <code>notFoundPage</code>）。</p>
+        <div class="code"><div class="code-title">public/404.html</div><pre><code>&lt;!doctype html&gt;
+&lt;html lang="zh-Hant"&gt;
+&lt;head&gt;&lt;meta charset="UTF-8"&gt;&lt;title&gt;找不到短網址｜shorty&lt;/title&gt;&lt;meta name="robots" content="noindex"&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;h1&gt;這個短網址不存在，或已經過期&lt;/h1&gt;
+  &lt;p&gt;&lt;a href="/"&gt;回到 shorty 建立新的短網址&lt;/a&gt;&lt;/p&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre></div>
+
+        <h3>本機開發</h3>
+        <ol class="steps">
+          <li>建立 <code>.dev.vars</code>，放入 Turnstile 的「永遠通過」測試 Secret：<code>TURNSTILE_SECRET=1x0000000000000000000000000000000AA</code>。</li>
+          <li>建立 <code>.env.development</code>，放入測試 Site Key：<code>VITE_TURNSTILE_SITEKEY=1x00000000000000000000AA</code>。</li>
+          <li>套用本機 Migration：<code>npx wrangler d1 migrations apply shorty-db --local</code>。</li>
+          <li>執行 <code>npm run dev</code>（即 <code>vite dev</code>），打開 <code>http://localhost:5173</code>。前端熱更新與 Worker 都在同一個程序裡跑，D1/KV/R2 使用本機模擬。</li>
+        </ol>
+        <p>測試金鑰的完整清單見第 5 章。記得把 <code>.dev.vars</code> 與 <code>.env.*</code> 加進 <code>.gitignore</code>（Site Key 雖然不是秘密，但正式與測試值混在一起容易出錯）。</p>
+      </section>
+
+      <!-- ============================================================ -->
+      <section id="s14-4">
+        <h2>14.4　安全與快取設定</h2>
+
+        <h3>短網址服務的威脅模型</h3>
+        <p>短網址服務是濫用者的最愛：釣魚網站可以藏在一條看起來無害的短網址後面；垃圾訊息機器人會大量建立短網址。所以先列出「誰會怎麼攻擊」，再一項一項對上防護。</p>
+        <div class="table-wrap"><table>
+          <caption>表 14-4　威脅與對應防護</caption>
+          <thead><tr><th>威脅</th><th>例子</th><th>防護</th><th>位置</th></tr></thead>
+          <tbody>
+            <tr><td>機器人大量建立</td><td>腳本每秒建立上百條垃圾短網址</td><td>Turnstile + Rate Limiting binding + WAF Rate Limiting 規則</td><td>Edge / Worker</td></tr>
+            <tr><td>危險的目標網址</td><td><code>javascript:</code>、<code>data:</code>、帶帳密的網址</td><td>只允許 http/https、拒絕 <code>user:pass@</code></td><td>Worker</td></tr>
+            <tr><td>無限轉址迴圈</td><td>短網址指向自己</td><td>拒絕目標主機是自己的網域</td><td>Worker</td></tr>
+            <tr><td>釣魚、惡意網站</td><td>短網址指向假的銀行登入頁</td><td>停用機制（<code>disabled</code>）、管理後台、檢舉管道</td><td>D1 + 營運流程</td></tr>
+            <tr><td>掃描短碼</td><td>用亂數猜短碼，找出別人的私密連結</td><td>7 碼隨機（1.7 兆組合）、負向快取減少 D1 負擔</td><td>Worker + KV</td></tr>
+            <tr><td>偷管理權杖</td><td>XSS 讀取 localStorage</td><td><code>textContent</code> + CSP</td><td>前端 + _headers</td></tr>
+            <tr><td>猜管理權杖</td><td>暴力嘗試 Bearer token</td><td>192 bits 隨機值、固定時間比較</td><td>Worker</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>網址檢查</h3>
+        <div class="code"><div class="code-title">src/lib/url.ts</div><pre><code><span class="k">import</span> { HttpError } <span class="k">from</span> <span class="s">"../types"</span>;
+
+<span class="k">const</span> LOCAL_HOST = <span class="s">/^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\])$|\.(local|internal)$/i</span>;
+
+<span class="c">/** 檢查並正規化目標網址；不合格就丟 400 */</span>
+<span class="k">export function</span> <span class="f">normalizeTarget</span>(input: <span class="t">string</span>, selfHosts: <span class="t">string</span>[]): <span class="t">string</span> {
+  <span class="k">let</span> u: <span class="t">URL</span>;
+  <span class="k">try</span> {
+    u = <span class="k">new</span> <span class="t">URL</span>(input.<span class="f">trim</span>());
+  } <span class="k">catch</span> {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"invalid_url"</span>, <span class="s">"網址格式不正確"</span>);
+  }
+  <span class="k">if</span> (u.protocol !== <span class="s">"https:"</span> &amp;&amp; u.protocol !== <span class="s">"http:"</span>) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"unsupported_scheme"</span>, <span class="s">"只支援 http:// 或 https:// 網址"</span>);
+  }
+  <span class="k">if</span> (u.username || u.password) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"credentials_in_url"</span>, <span class="s">"網址不能包含帳號密碼"</span>);
+  }
+  <span class="k">if</span> (selfHosts.<span class="f">includes</span>(u.hostname)) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"self_link"</span>, <span class="s">"不能把短網址指向 shorty 自己"</span>);
+  }
+  <span class="k">if</span> (LOCAL_HOST.<span class="f">test</span>(u.hostname)) {
+    <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"local_host"</span>, <span class="s">"不能指向本機或內部網址"</span>);
+  }
+  <span class="k">const</span> normalized = u.<span class="f">toString</span>(); <span class="c">// 主機名轉小寫、Punycode、補斜線</span>
+  <span class="k">if</span> (normalized.length &gt; 2048) <span class="k">throw new</span> <span class="t">HttpError</span>(400, <span class="s">"too_long"</span>, <span class="s">"網址太長"</span>);
+  <span class="k">return</span> normalized;
+}</code></pre></div>
+        <div class="callout note"><span class="box-title">為什麼擋內部網址？</span>
+          <p>轉址是由<strong>使用者的瀏覽器</strong>去連目標網址，不是 Worker 去連，所以這裡沒有伺服器端請求偽造（SSRF）的問題。擋 <code>localhost</code> 主要是防止有人用你的網域當跳板，誘導別人連到他們自己電腦上的服務（例如路由器管理頁）。若要進一步擋惡意網站，可以在建立時呼叫第三方信譽 API（例如 Google Safe Browsing），或把已知惡意網域放進 KV 黑名單。</p>
+        </div>
+
+        <h3>Turnstile 驗證</h3>
+        <p>跟第 5 章的寫法一樣，只多檢查一項：<code>hostname</code> 必須是我們自己的網域，防止別人拿他網站上取得的 token 來用（前提是同一組 Site Key 只在 shorty 使用）。</p>
+        <div class="code"><div class="code-title">src/lib/turnstile.ts</div><pre><code><span class="k">type</span> <span class="t">SiteverifyResult</span> = { success: <span class="t">boolean</span>; hostname?: <span class="t">string</span>; <span class="s">"error-codes"</span>?: <span class="t">string</span>[] };
+
+<span class="k">export async function</span> <span class="f">verifyTurnstile</span>(token: <span class="t">string</span>, secret: <span class="t">string</span>, ip: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">boolean</span>&gt; {
+  <span class="k">const</span> form = <span class="k">new</span> <span class="t">FormData</span>();
+  form.<span class="f">append</span>(<span class="s">"secret"</span>, secret);
+  form.<span class="f">append</span>(<span class="s">"response"</span>, token);
+  form.<span class="f">append</span>(<span class="s">"remoteip"</span>, ip);
+  form.<span class="f">append</span>(<span class="s">"idempotency_key"</span>, crypto.<span class="f">randomUUID</span>());
+
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://challenges.cloudflare.com/turnstile/v0/siteverify"</span>, {
+    method: <span class="s">"POST"</span>,
+    body: form,
+  });
+  <span class="k">const</span> data = <span class="k">await</span> res.<span class="f">json</span>&lt;<span class="t">SiteverifyResult</span>&gt;();
+  <span class="k">if</span> (!data.success) console.<span class="f">warn</span>(<span class="s">"turnstile"</span>, data[<span class="s">"error-codes"</span>]);
+  <span class="c">// 測試金鑰回傳的 hostname 是 "example.com"，所以本機只檢查 success</span>
+  <span class="k">return</span> data.success;
+}</code></pre></div>
+        <p>正式環境若要檢查 hostname，可以多傳一個參數 <code>expectedHost</code>，在 <code>data.hostname !== expectedHost</code> 時回傳 false。</p>
+
+        <h3>兩層 Rate Limiting</h3>
+        <p>程式裡的 <code>CREATE_LIMITER</code>（每 IP 每 60 秒 5 次）只在 Worker 執行後才擋，而且是<strong>每個機房各自計數、最終一致</strong>（第 8 章）。再加一條 WAF Rate Limiting 規則，在 Worker 執行<strong>之前</strong>擋掉大量請求，被擋下的請求不算 Worker 請求費。</p>
+        <ol class="steps">
+          <li>Dashboard 進入 <code>example.com</code> → <strong>Security</strong> → <strong>Security rules</strong> → <strong>Create rule</strong> → <strong>Rate limiting rules</strong>。</li>
+          <li>運算式（第 5 章表 5-3 的欄位）：
+            <div class="code"><div class="code-title">Expression</div><pre><code>(http.host eq "s.example.com" and http.request.uri.path eq "/api/links" and http.request.method eq "POST")</code></pre></div></li>
+          <li>計數特徵選 <strong>IP</strong>；Free 方案的期間與緩解時間只能選 <strong>10 秒</strong>：設定「10 秒內超過 10 次 → Block 10 秒」。</li>
+          <li>動作選 <strong>Block</strong>。Free 方案只能建立 1 條 Rate Limiting 規則，正好用在這裡（第 5 章表 5-7）。</li>
+        </ol>
+
+        <h3>安全標頭與 CSP</h3>
+        <p><code>public/_headers</code> 只對<strong>靜態檔回應</strong>生效；Worker 產生的回應（API、轉址）要在程式裡設定，前面已經用 Hono 的 <code>secureHeaders()</code> 處理 <code>/api/*</code>。</p>
+        <div class="code"><div class="code-title">public/_headers</div><pre><code>/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'; img-src 'self' data:; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable</code></pre></div>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>CSP<span class="en">Content Security Policy</span></dt>
+          <dd>告訴瀏覽器「這個頁面只准從哪些地方載入程式、圖片、iframe」。就算攻擊者成功塞進一段 <code>&lt;script&gt;</code>，只要來源不在白名單，瀏覽器就不執行。Turnstile 需要開放 <code>challenges.cloudflare.com</code> 的 script 與 frame。</dd>
+          <dt>immutable</dt>
+          <dd><code>Cache-Control</code> 的指令，意思是「這個檔案永遠不會變」，瀏覽器連重新驗證都不必做。只能用在檔名帶內容雜湊的檔案（Vite 的 <code>/assets/main-3f9a1c.js</code>）；內容一改，檔名就跟著變。</dd>
+        </dl></div>
+        <div class="callout warn"><span class="box-title">陷阱：開發模式下 CSP 會擋住 Vite</span>
+          <p>Vite 開發伺服器會注入內嵌腳本做熱更新。<code>_headers</code> 只在部署後（和 <code>vite preview</code>）生效，所以開發時不受影響；但如果你改用 <code>&lt;meta http-equiv="Content-Security-Policy"&gt;</code> 寫在 HTML 裡，開發時就會壞掉。部署後務必打開瀏覽器 DevTools 的 Console，確認沒有 CSP 違規訊息。</p>
+        </div>
+
+        <h3>快取策略：三層，各有各的失效方式</h3>
+        <p>快取最難的不是「加上去」，而是「資料變了之後，舊的多久會消失」。表 14-5 列出 shorty 的每一層快取。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 300" role="img" aria-label="shorty 快取層次">
+            <defs>
+              <marker id="ch14-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="860" height="300" rx="12"/>
+            <rect class="svg-box" x="30" y="40" width="170" height="80" rx="10"/>
+            <text class="svg-text" x="115" y="72" text-anchor="middle">瀏覽器快取</text>
+            <text class="svg-text-muted" x="115" y="96" text-anchor="middle">/assets/* 1 年</text>
+            <rect class="svg-soft" x="240" y="40" width="170" height="80" rx="10"/>
+            <text class="svg-text" x="325" y="72" text-anchor="middle">KV 機房快取</text>
+            <text class="svg-text-muted" x="325" y="96" text-anchor="middle">cacheTtl 60 秒</text>
+            <rect class="svg-accent" x="450" y="40" width="170" height="80" rx="10"/>
+            <text class="svg-text-on-accent" x="535" y="72" text-anchor="middle">KV 中央儲存</text>
+            <text class="svg-text-on-accent" x="535" y="96" text-anchor="middle">存在 1 天 / 不存在 60 秒</text>
+            <rect class="svg-primary" x="660" y="40" width="170" height="80" rx="10"/>
+            <text class="svg-text-on-primary" x="745" y="72" text-anchor="middle">D1</text>
+            <text class="svg-text-on-primary" x="745" y="96" text-anchor="middle">唯一真實來源</text>
+            <line class="svg-line" x1="200" y1="80" x2="237" y2="80" marker-end="url(#ch14-arrow3)"/>
+            <line class="svg-line" x1="410" y1="80" x2="447" y2="80" marker-end="url(#ch14-arrow3)"/>
+            <line class="svg-line" x1="620" y1="80" x2="657" y2="80" marker-end="url(#ch14-arrow3)"/>
+            <text class="svg-text-muted" x="430" y="160" text-anchor="middle">← 越左邊越快、越便宜，但也越可能是舊資料</text>
+            <rect class="svg-soft-accent" x="30" y="190" width="800" height="80" rx="10"/>
+            <text class="svg-text" x="430" y="222" text-anchor="middle">刪除短網址時：D1 立即刪除 → KV delete（中央）→ 各機房的 cacheTtl 自然到期</text>
+            <text class="svg-text-muted" x="430" y="248" text-anchor="middle">最壞情況：刪除後約 1～2 分鐘內，部分地區仍可能轉址成功</text>
+          </svg>
+          <figcaption>圖 14-4　短網址查詢的快取層次與刪除時的失效路徑</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 14-5　shorty 的快取設定總表</caption>
+          <thead><tr><th>內容</th><th>快取位置</th><th>時間</th><th>怎麼失效</th></tr></thead>
+          <tbody>
+            <tr><td><code>/assets/*.js</code>、<code>*.css</code></td><td>瀏覽器 + Cloudflare</td><td>1 年（immutable）</td><td>改內容 → 檔名雜湊改變，自動換新</td></tr>
+            <tr><td><code>index.html</code></td><td>Static Assets 預設</td><td>瀏覽器每次重新驗證（ETag）</td><td>部署即更新</td></tr>
+            <tr><td>短碼 → 網址</td><td>KV（中央 + 機房）</td><td>中央 1 天、機房 60 秒</td><td>刪除時 <code>LINKS.delete</code>；機房快取最多再撐 60 秒加傳播時間</td></tr>
+            <tr><td>不存在的短碼</td><td>KV（負向快取）</td><td>60 秒</td><td>建立時用 <code>put</code> 覆蓋</td></tr>
+            <tr><td>QR Code</td><td>Cache API + R2 + 瀏覽器</td><td>1 天</td><td>內容只跟短碼有關，不需要失效</td></tr>
+            <tr><td>302 轉址回應</td><td>不快取</td><td><code>no-store</code></td><td>—（統計與刪除要即時）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：KV 是最終一致的</span>
+          <ul>
+            <li><strong>刪除不會立刻生效</strong>：KV 的寫入與刪除需要約 60 秒傳播到全球，再加上機房的 <code>cacheTtl</code>。對一般刪除來說沒問題；但如果是<strong>緊急下架釣魚網址</strong>，這 1～2 分鐘可能太久。這時可以在 Dashboard 加一條 WAF Custom Rule，直接以 <code>http.request.uri.path eq "/壞短碼"</code> Block，幾秒內全球生效。</li>
+            <li><strong>剛建立的自訂短碼可能短暫 404</strong>：如果有人在建立前就訪問過那個短碼，那個機房會記住「不存在」最多 60 秒。這是負向快取的代價，表 14-5 的設定已把它壓到最小。</li>
+            <li><strong>Free 方案 KV 每日只能寫 1,000 次</strong>：每次快取未命中都會寫 KV（包括負向快取）。被掃描時很快就會用完，之後 <code>put</code> 會失敗，所以程式裡用 <code>.catch()</code> 吞掉錯誤，讓轉址照常運作（只是變成每次查 D1）。</li>
+          </ul>
+        </div>
+
+        <h3>停用惡意短網址（營運操作）</h3>
+        <p>收到檢舉時，管理員要能快速停用。最簡單的做法是用 Wrangler 直接操作：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># 1. 在 D1 標記停用（保留資料作為證據）</span>
+<span class="p">$</span> npx wrangler d1 execute shorty-db --remote --command "UPDATE links SET disabled = 1 WHERE slug = 'aB3xK9p'"
+
+<span class="c"># 2. 清掉 KV 快取（kv 指令預設操作本機，記得加 --remote）</span>
+<span class="p">$</span> npx wrangler kv key delete --binding LINKS "link:aB3xK9p" --remote</code></pre></div>
+        <p>長期來看，應該做一個 <code>/admin</code> 管理頁，並用第 12 章的 Cloudflare Access 保護，只讓管理員登入使用。這是本章的練習題之一。</p>
+      </section>
+
+      <!-- ============================================================ -->
+      <section id="s14-5">
+        <h2>14.5　部署、自訂網域與監控</h2>
+
+        <h3>建立雲端資源</h3>
+        <ol class="steps">
+          <li>登入（若尚未登入）：<code>npx wrangler login</code>。</li>
+          <li>建立三個儲存資源，把輸出的 ID 填回 <code>wrangler.jsonc</code>：
+            <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler d1 create shorty-db
+<span class="p">$</span> npx wrangler kv namespace create LINKS
+<span class="p">$</span> npx wrangler r2 bucket create shorty-files</code></pre></div>
+            新版 Wrangler 在建立時會詢問是否自動寫入設定檔，選 Yes 可以省去手動複製。</li>
+          <li>套用正式環境的 Migration：<code>npx wrangler d1 migrations apply shorty-db --remote</code>。</li>
+          <li>建立 Turnstile Widget：Dashboard → <strong>Turnstile</strong> → <strong>Add widget</strong>，名稱 <code>shorty</code>，Hostname 填 <code>s.example.com</code>，模式選 <strong>Managed</strong>。取得 Site Key 與 Secret Key。</li>
+          <li>設定 Secret：<code>npx wrangler secret put TURNSTILE_SECRET</code>，貼上 Secret Key。</li>
+          <li>建立 <code>.env.production</code>：<code>VITE_TURNSTILE_SITEKEY=&lt;正式 Site Key&gt;</code>。Site Key 會被編譯進前端 JS，本來就是公開的。</li>
+          <li>重新產生型別：<code>npm run types</code>。</li>
+        </ol>
+
+        <h3>部署與自訂網域</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm run deploy
+<span class="c"># = vite build &amp;&amp; wrangler deploy</span>
+<span class="c"># vite build 會在輸出目錄產生前端檔與一份給 Wrangler 用的設定，wrangler deploy 會自動讀取</span></code></pre></div>
+        <p><code>wrangler.jsonc</code> 裡的 <code>"custom_domain": true</code> 會讓 Cloudflare 自動建立 <code>s.example.com</code> 的 DNS 記錄並簽發憑證（第 7 章表 7-4），不必手動到 DNS 頁面設定。前提是 <code>example.com</code> 已經是你帳號裡的 Zone（第 2 章）。</p>
+
+        <div class="callout tip"><span class="box-title">要不要另外買一個短網域？</span>
+          <p>短網址的價值在「短」。<code>s.example.com</code> 適合內部或品牌用途；若要對外推廣，可以透過 Cloudflare Registrar 買一個短網域（例如三、四個字母的網域），加入帳號成為新的 Zone，再把 <code>routes</code> 的 pattern 換成它。要同時支援兩個網域，就在 <code>routes</code> 陣列裡放兩筆，並記得把兩個主機名都加進 Turnstile 的 Hostname 清單與 <code>normalizeTarget</code> 的自我網域檢查。</p>
+        </div>
+
+        <h3>上線後的冒煙測試</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> curl -s https://s.example.com/api/health
+{"ok":true}
+
+<span class="c"># 在網頁上建立一條短網址後，用 -I 看轉址標頭</span>
+<span class="p">$</span> curl -sI https://s.example.com/aB3xK9p
+HTTP/2 302
+location: https://developers.cloudflare.com/
+cache-control: no-store
+
+<span class="p">$</span> curl -sI https://s.example.com/nope-not-exist
+HTTP/2 404
+
+<span class="c"># 靜態檔是否帶長期快取</span>
+<span class="p">$</span> curl -sI https://s.example.com/assets/main-3f9a1c.js | grep -i cache-control
+cache-control: public, max-age=31536000, immutable</code></pre></div>
+
+        <h3>CI/CD</h3>
+        <p>沿用第 8 章的 GitHub Actions（<code>cloudflare/wrangler-action@v3</code>），只需要注意兩點：一是<strong>先套用 Migration 再部署</strong>，否則新程式可能查到還不存在的欄位；二是 Token 權限要包含 D1 Edit（第 13 章表 13-8）。</p>
+        <div class="code"><div class="code-title">.github/workflows/deploy.yml（節錄）</div><pre><code>      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_TURNSTILE_SITEKEY: ${{ vars.TURNSTILE_SITEKEY }}
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply shorty-db --remote
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy</code></pre></div>
+        <div class="callout warn"><span class="box-title">陷阱：Migration 要能「向前相容」</span>
+          <p>Migration 套用後、新版程式上線前，<strong>舊版程式仍在跑</strong>。所以 Migration 只做「加欄位（給預設值）、加表、加索引」這類舊程式不受影響的變更；要刪欄位或改名，分成兩次部署：先上不再使用舊欄位的程式，下一次再刪欄位。</p>
+        </div>
+
+        <h3>Cron：每日清理與備份</h3>
+        <p>每天台灣時間 03:00 做兩件事：刪除過期短網址（連同 KV 快取與點擊資料），以及把 <code>links</code> 表匯出成 JSON 存到 R2。D1 本身有 Time Travel（30 天內可還原到任一時間點，第 9 章），R2 備份則是「可以帶走、可以用其他工具讀」的額外保險。</p>
+        <div class="code"><div class="code-title">src/cron.ts</div><pre><code><span class="k">import</span> { kvKey } <span class="k">from</span> <span class="s">"./lib/link-cache"</span>;
+<span class="k">import</span> { logEvent } <span class="k">from</span> <span class="s">"./middleware/logger"</span>;
+
+<span class="k">export async function</span> <span class="f">scheduled</span>(_ctrl: <span class="t">ScheduledController</span>, env: <span class="t">Env</span>, ctx: <span class="t">ExecutionContext</span>) {
+  <span class="k">const</span> now = Date.<span class="f">now</span>();
+
+  <span class="c">// 1. 清理過期短網址：一次最多 100 筆（D1 單一查詢最多 100 個綁定參數）</span>
+  <span class="k">let</span> removed = 0;
+  <span class="k">for</span> (<span class="k">let</span> round = 0; round &lt; 20; round++) {
+    <span class="k">const</span> { results } = <span class="k">await</span> env.DB
+      .<span class="f">prepare</span>(<span class="s">"SELECT slug FROM links WHERE expires_at IS NOT NULL AND expires_at &lt; ? LIMIT 100"</span>)
+      .<span class="f">bind</span>(now)
+      .<span class="f">all</span>&lt;{ slug: <span class="t">string</span> }&gt;();
+    <span class="k">if</span> (results.length === 0) <span class="k">break</span>;
+
+    <span class="k">const</span> slugs = results.<span class="f">map</span>((r) =&gt; r.slug);
+    <span class="k">const</span> marks = slugs.<span class="f">map</span>(() =&gt; <span class="s">"?"</span>).<span class="f">join</span>(<span class="s">","</span>);
+    <span class="k">await</span> env.DB.<span class="f">batch</span>([
+      env.DB.<span class="f">prepare</span>(<span class="s">`DELETE FROM click_daily WHERE slug IN (${marks})`</span>).<span class="f">bind</span>(...slugs),
+      env.DB.<span class="f">prepare</span>(<span class="s">`DELETE FROM links WHERE slug IN (${marks})`</span>).<span class="f">bind</span>(...slugs),
+    ]);
+    ctx.<span class="f">waitUntil</span>(<span class="t">Promise</span>.<span class="f">allSettled</span>(slugs.<span class="f">flatMap</span>((s) =&gt; [
+      env.LINKS.<span class="f">delete</span>(<span class="f">kvKey</span>(s)),
+      env.FILES.<span class="f">delete</span>(<span class="s">`qr/${s}.svg`</span>),
+    ])));
+    removed += slugs.length;
+  }
+
+  <span class="c">// 2. 備份到 R2（資料量大時應改成分頁匯出或用 wrangler d1 export）</span>
+  <span class="k">const</span> { results: all } = <span class="k">await</span> env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT slug, url, created_at, expires_at, disabled FROM links"</span>)
+    .<span class="f">all</span>();
+  <span class="k">const</span> day = <span class="k">new</span> <span class="t">Date</span>(now).<span class="f">toISOString</span>().<span class="f">slice</span>(0, 10);
+  <span class="k">await</span> env.FILES.<span class="f">put</span>(<span class="s">`backups/links-${day}.json`</span>, <span class="t">JSON</span>.<span class="f">stringify</span>(all), {
+    httpMetadata: { contentType: <span class="s">"application/json"</span> },
+  });
+
+  <span class="f">logEvent</span>(<span class="s">"cron_done"</span>, { removed, backedUp: all.length });
+}</code></pre></div>
+        <p>備份檔會越來越多，在 R2 bucket 設定 Lifecycle 規則，讓 <code>backups/</code> 前綴的物件 90 天後自動刪除（第 9 章）：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler r2 bucket lifecycle add shorty-files expire-backups backups/ --expire-days 90</code></pre></div>
+
+        <h3>監控</h3>
+        <p>監控設定直接沿用第 13 章：<code>observability.enabled</code> 開啟 Workers Logs，<code>requestLogger</code> 記錄每個請求，<code>logEvent</code> 記錄業務事件。shorty 需要關注的事件如下：</p>
+        <div class="table-wrap"><table>
+          <caption>表 14-6　shorty 的關鍵指標與看法</caption>
+          <thead><tr><th>想知道什麼</th><th>在哪裡看</th><th>怎麼查</th></tr></thead>
+          <tbody>
+            <tr><td>每天建立多少短網址、熱門目標網域</td><td>Workers Logs Query Builder</td><td>篩選 <code>event = link_created</code>，依 <code>targetHost</code> 分組計數</td></tr>
+            <tr><td>是否被機器人攻擊</td><td>Workers Logs + Security Analytics</td><td><code>event = turnstile_failed</code> 的數量；WAF Rate Limiting 規則的觸發次數</td></tr>
+            <tr><td>轉址延遲</td><td>Worker Metrics</td><td>Wall time P50/P99；P99 變高通常代表 KV 命中率下降</td></tr>
+            <tr><td>錯誤</td><td>Worker Metrics → Errors；Logs 篩選 <code>event = unhandled_error</code></td><td>搭配 Notifications 告警</td></tr>
+            <tr><td>Cron 有沒有跑</td><td>Worker 的 Cron Events 頁籤；Logs 篩選 <code>event = cron_done</code></td><td>沒有出現就要查</td></tr>
+            <tr><td>D1 負載</td><td>D1 → shorty-db → Metrics</td><td>rows read/written、查詢延遲</td></tr>
+          </tbody>
+        </table></div>
+
+        <p>在 <strong>Notifications</strong>（第 13 章表 13-4）建立兩個告警：Workers 錯誤率異常，以及帳號用量接近方案額度。流量變大後，轉址請求的日誌量會成為主要成本，可以把 <code>head_sampling_rate</code> 調成 <code>0.1</code>（只記錄 10% 的請求），但 <code>link_created</code> 這類重要事件可能被一起抽掉。更好的做法是：轉址只記錄錯誤，建立等少量事件全部記錄，或把點擊統計改用 Workers Analytics Engine（第 13 章簡介）。</p>
+
+        <h3>費用試算</h3>
+        <p>假設每月 300 萬次轉址、3 萬次建立、前端頁面 10 萬次瀏覽，使用 Workers Paid 方案（第 1 章表 1-4）：</p>
+        <div class="table-wrap"><table>
+          <caption>表 14-7　每月費用試算（Workers Paid）</caption>
+          <thead><tr><th>項目</th><th>用量估計</th><th>方案內含</th><th>額外費用</th></tr></thead>
+          <tbody>
+            <tr><td>Worker 請求</td><td>約 303 萬（靜態檔請求免費、不計入）</td><td>1,000 萬</td><td>$0</td></tr>
+            <tr><td>CPU time</td><td>每次約 1～3 ms，合計約 600 萬 ms</td><td>3,000 萬 ms</td><td>$0</td></tr>
+            <tr><td>KV 讀取</td><td>約 300 萬</td><td>1,000 萬</td><td>$0</td></tr>
+            <tr><td>KV 寫入</td><td>建立 3 萬 + 快取補寫數萬</td><td>100 萬</td><td>$0</td></tr>
+            <tr><td>D1 寫入列數</td><td>點擊 UPSERT 約 300 萬 + 建立</td><td>5,000 萬</td><td>$0</td></tr>
+            <tr><td>D1 讀取列數</td><td>快取未命中 + 統計查詢，遠低於上限</td><td>250 億</td><td>$0</td></tr>
+            <tr><td>R2</td><td>QR 與備份，遠低於 10 GB</td><td>10 GB 儲存（R2 免費額度）</td><td>$0</td></tr>
+            <tr><td>Observability</td><td>每次約 1 KB，約 3 GB</td><td>50 GB 寫入（2026-12-01 起計價，表 13-2）</td><td>$0</td></tr>
+            <tr><td><strong>合計</strong></td><td colspan="2"></td><td><strong>約 $5／月（Workers Paid 月費）</strong></td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout note"><span class="box-title">Free 方案撐得住嗎？</span>
+          <p>Free 方案的限制是<strong>每日</strong>：Workers 10 萬請求、D1 10 萬列寫入、KV 10 萬讀取與 1,000 寫入。每次轉址都會寫一次 D1，所以大約每天幾萬次轉址就會碰到上限。個人或團隊內部使用綽綽有餘；要公開推廣，就升級 Paid，或把點擊統計改成批次寫入（練習 2）。</p>
+        </div>
+
+        <h3>上線檢查清單</h3>
+        <ol class="steps">
+          <li>正式環境的 Turnstile Site Key / Secret 已設定，且<strong>不是測試金鑰</strong>（測試金鑰會讓所有人通過）。</li>
+          <li><code>npx wrangler d1 migrations list shorty-db --remote</code> 沒有未套用的 Migration。</li>
+          <li>WAF Rate Limiting 規則已啟用；用 curl 連續 POST 確認會被擋（回 429 或 Block 頁）。</li>
+          <li>瀏覽器 DevTools Console 沒有 CSP 錯誤；Turnstile 正常顯示。</li>
+          <li>302、404、410 三種狀態碼都測過。</li>
+          <li>Notifications 已建立；手動觸發一次 Cron，確認 R2 出現備份檔、Logs 有 <code>cron_done</code>。</li>
+          <li>若要用 Terraform 管理 DNS、WAF 規則與 Turnstile Widget，可把它們加進第 13 章的 <code>infra/</code>；Worker 本身仍用 Wrangler 部署（表 13-9 的分工）。</li>
+        </ol>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>架構設計從需求出發：轉址是熱路徑（KV 快取、<code>waitUntil</code> 背景寫統計），建立是安全路徑（Rate Limit → Turnstile → 網址檢查 → D1）。每個產品都要有存在的理由。</li>
+          <li>D1 是唯一真實來源；統計用 UPSERT 預先彙總，<code>WITHOUT ROWID</code> 減少寫入列數。短碼碰撞與唯一性交給資料庫約束，不要「先查再寫」。</li>
+          <li>不做會員系統，改用一次性回傳的管理權杖，只存 SHA-256 雜湊，並以固定時間比較。</li>
+          <li>Static Assets 先找檔案、找不到才進 Worker；因此不能開 SPA 模式，且要保留與檔案同名的短碼。</li>
+          <li>用 302 + <code>no-store</code>，統計才數得到、刪除才有效；KV 的最終一致代表刪除約 1～2 分鐘後才全球生效，緊急下架改用 WAF 規則。</li>
+          <li>部署用 Vite 外掛 + <code>custom_domain</code>；CI 先跑 Migration 再部署；Cron 清理與備份；Workers Logs + Notifications 監控。中等流量下每月約 5 美元。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li><strong>管理後台</strong>：新增 <code>/admin</code> 頁面與 <code>/api/admin/links/:slug/disable</code> API，用第 12 章的 Access 保護（Worker 內以 <code>jose</code> 驗證 <code>Cf-Access-Jwt-Assertion</code>）。停用時同時更新 D1 並刪除 KV 快取。提示：<code>/admin</code> 也要加進保留字清單。</li>
+          <li><strong>點擊改用 Queue</strong>：把 <code>recordClick</code> 改成 <code>env.CLICK_QUEUE.send({ slug, country, day })</code>，Consumer 每批最多 100 則，先在記憶體中合併相同 <code>(slug, day, country)</code>，再用一次 <code>batch()</code> 寫入 D1（第 10 章）。比較改寫前後 D1 的 rows written。</li>
+          <li><strong>預覽頁</strong>：短網址後面加 <code>+</code>（例如 <code>/aB3xK9p+</code>）時，不轉址，而是顯示「即將前往：……」的預覽頁，讓使用者判斷是否安全。想想看路由與 <code>SLUG_RE</code> 要怎麼調整。</li>
+          <li><strong>修改目的地</strong>：新增 <code>PATCH /api/links/:slug</code>，允許持有權杖的人修改目標網址。寫完後思考：KV 快取要怎麼處理？使用者最晚多久會看到新目的地？</li>
+          <li><strong>壓力觀察</strong>：用 <code>npx autocannon -d 30 https://s.example.com/某短碼</code> 打 30 秒，在 Worker Metrics 觀察 Wall time 與 CPU time，再到 Workers Logs 找出最慢的幾個請求，判斷它們是否為 KV 未命中。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

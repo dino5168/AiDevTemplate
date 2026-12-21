@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 0 章　導讀與學習路線｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch00">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">導讀</p>
+        <h1>第 0 章　導讀與學習路線</h1>
+        <p class="chapter-lead">先弄清楚這份教材怎麼讀、要準備哪些工具，以及只用免費方案能走多遠。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>了解本教材五個部分的安排，依照自己的目的選擇閱讀路線。</li>
+        <li>註冊 Cloudflare 帳號，裝好 Node.js 與 Wrangler CLI，並用 <code>npx wrangler login</code> 完成登入。</li>
+        <li>知道免費方案每項服務的大致額度，判斷練習時會不會被收費。</li>
+      </ul></div>
+
+      <!-- ===================== 0.1 ===================== -->
+      <section id="s0-1">
+        <h2>0.1　本教材怎麼讀</h2>
+
+        <p>Cloudflare 的產品很多，官方文件也很大，第一次接觸很容易迷路。這份教材的主線只有一條：</p>
+        <ol>
+          <li>先搞懂<strong>一個 HTTP 請求進到 Cloudflare 之後發生什麼事</strong>（DNS → 快取 → 加密 → 防護 → 規則）。</li>
+          <li>再學<strong>在 Cloudflare 的機房裡直接執行你的程式</strong>（Workers 與各種儲存服務）。</li>
+          <li>最後把前面學的東西<strong>組成一個完整的服務</strong>。</li>
+        </ol>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>把你的網站想成一家餐廳。前兩部在講「門口的接待與保全」：誰可以進來、常點的菜先備好放在櫃台（快取）、可疑的人擋在門外。第三部則是「在每個街口開分店」：不用每道菜都回總店做，分店自己就能處理。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>邊緣<span class="en">Edge</span></dt>
+          <dd>Cloudflare 分散在全世界數百個城市的機房。使用者的請求會先到離他最近的機房，而不是直接連到你的伺服器。</dd>
+          <dt>源站<span class="en">Origin</span></dt>
+          <dd>你自己的伺服器（或雲端主機、S3 之類的儲存空間），也就是網站內容真正的來源。</dd>
+          <dt>CLI<span class="en">Command Line Interface</span></dt>
+          <dd>在終端機輸入指令操作的工具。本教材用的 Wrangler 就是 Cloudflare 的 CLI。</dd>
+        </dl></div>
+
+        <h3>教材架構</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="教材五個部分的學習路線">
+            <defs>
+              <marker id="ch00-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="300" class="svg-bg"/>
+
+            <rect x="20" y="40" width="130" height="90" rx="10" class="svg-soft"/>
+            <text x="85" y="72" text-anchor="middle" class="svg-title">第一部</text>
+            <text x="85" y="96" text-anchor="middle" class="svg-text">基礎觀念</text>
+            <text x="85" y="116" text-anchor="middle" class="svg-text-muted">第 0～2 章</text>
+
+            <rect x="170" y="40" width="130" height="90" rx="10" class="svg-soft"/>
+            <text x="235" y="72" text-anchor="middle" class="svg-title">第二部</text>
+            <text x="235" y="96" text-anchor="middle" class="svg-text">流量加速與防護</text>
+            <text x="235" y="116" text-anchor="middle" class="svg-text-muted">第 3～6 章</text>
+
+            <rect x="320" y="40" width="130" height="90" rx="10" class="svg-primary"/>
+            <text x="385" y="72" text-anchor="middle" class="svg-text-on-primary">第三部</text>
+            <text x="385" y="96" text-anchor="middle" class="svg-text-on-primary">邊緣運算</text>
+            <text x="385" y="116" text-anchor="middle" class="svg-text-on-primary">第 7～11 章</text>
+
+            <rect x="470" y="40" width="130" height="90" rx="10" class="svg-soft"/>
+            <text x="535" y="72" text-anchor="middle" class="svg-title">第四部</text>
+            <text x="535" y="96" text-anchor="middle" class="svg-text">Zero Trust 與維運</text>
+            <text x="535" y="116" text-anchor="middle" class="svg-text-muted">第 12～13 章</text>
+
+            <rect x="620" y="40" width="120" height="90" rx="10" class="svg-accent"/>
+            <text x="680" y="72" text-anchor="middle" class="svg-text-on-accent">第五部</text>
+            <text x="680" y="96" text-anchor="middle" class="svg-text-on-accent">綜合實作</text>
+            <text x="680" y="116" text-anchor="middle" class="svg-text-on-accent">第 14 章</text>
+
+            <line x1="150" y1="85" x2="168" y2="85" class="svg-line" marker-end="url(#ch00-arrow1)"/>
+            <line x1="300" y1="85" x2="318" y2="85" class="svg-line" marker-end="url(#ch00-arrow1)"/>
+            <line x1="450" y1="85" x2="468" y2="85" class="svg-line" marker-end="url(#ch00-arrow1)"/>
+            <line x1="600" y1="85" x2="618" y2="85" class="svg-line" marker-end="url(#ch00-arrow1)"/>
+
+            <!-- 快速路線 -->
+            <path d="M85,130 C85,230 385,230 385,132" class="svg-line-accent svg-dash" fill="none" marker-end="url(#ch00-arrow1)"/>
+            <text x="235" y="250" text-anchor="middle" class="svg-text-muted">只想寫 Workers：讀完第 1 章直接跳第 7 章</text>
+
+            <path d="M385,130 C385,200 680,200 680,132" class="svg-line-primary" fill="none" marker-end="url(#ch00-arrow1)"/>
+            <text x="560" y="222" text-anchor="middle" class="svg-text-muted">第 14 章主要用到第三部</text>
+          </svg>
+          <figcaption>圖 0-1　教材的五個部分與兩條常見閱讀路線</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table><caption>表 0-1　各部分內容</caption><thead><tr><th>部分</th><th>章節</th><th>你會學到</th></tr></thead>
+          <tbody>
+            <tr><td>第一部　基礎觀念</td><td>0～2</td><td>Cloudflare 的整體架構、請求的路徑、DNS 與網域設定</td></tr>
+            <tr><td>第二部　Application Services</td><td>3～6</td><td>快取、HTTPS 憑證、WAF 與防機器人、Rules 規則引擎</td></tr>
+            <tr><td>第三部　Developer Platform</td><td>7～11</td><td>Workers、KV / D1 / R2 等儲存、Durable Objects、Queues、Workflows、AI</td></tr>
+            <tr><td>第四部　Zero Trust 與維運</td><td>12～13</td><td>不用 VPN 保護內部系統、監控與 Terraform 等自動化</td></tr>
+            <tr><td>第五部　綜合實作</td><td>14</td><td>從零做出全端短網址服務 <code>shorty</code></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>依目的選擇路線</h3>
+        <div class="cards">
+          <div class="card"><h4>我要把現有網站放到 Cloudflare 後面</h4><p>依序讀第 1～6 章，再看第 13 章的監控。第三部可以之後再讀。</p></div>
+          <div class="card accent"><h4>我要用 Cloudflare 寫後端 / API</h4><p>第 1 章 → 第 7～11 章 → 第 14 章。第 2 章的 DNS 可以等到要綁自己的網域時再回來看。</p></div>
+          <div class="card"><h4>我要保護公司內部系統</h4><p>第 1、2 章 → 第 12 章。第 5 章的安全防護也值得一讀。</p></div>
+        </div>
+
+        <h3>閱讀慣例</h3>
+        <ul>
+          <li>範例網域一律用 <code>example.com</code>；請換成你自己的網域。</li>
+          <li>程式範例用 <strong>TypeScript</strong>，設定檔用 <code>wrangler.jsonc</code>（JSON 加上可以寫註解），指令一律用 <code>npx wrangler ...</code>。</li>
+          <li>終端機指令前面的 <code>$</code> 代表提示字元，<strong>不用</strong>輸入。</li>
+          <li>每章最後都有「動手練習」。光看不做，很快就會忘。</li>
+        </ul>
+        <p>文中會看到四種提示框：</p>
+        <div class="callout note"><span class="box-title">補充</span><p>延伸知識，跳過也不影響理解主線。</p></div>
+        <div class="callout tip"><span class="box-title">小技巧</span><p>實務上能省時間或省錢的做法。</p></div>
+        <div class="callout warn"><span class="box-title">注意</span><p>常見陷阱。可能讓網站掛掉、資料外洩，或者收到帳單。</p></div>
+        <div class="callout analogy"><span class="box-title">生活比喻</span><p>用日常生活的例子幫助理解抽象觀念。</p></div>
+      </section>
+
+      <!-- ===================== 0.2 ===================== -->
+      <section id="s0-2">
+        <h2>0.2　環境準備：Cloudflare 帳號、Node.js、Wrangler CLI</h2>
+
+        <p>要跟著本教材練習，需要準備三樣東西：</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 220" role="img" aria-label="本機開發環境與 Cloudflare 的關係">
+            <defs>
+              <marker id="ch00-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="220" class="svg-bg"/>
+
+            <rect x="20" y="20" width="400" height="180" rx="12" class="svg-box"/>
+            <text x="40" y="48" class="svg-title">你的電腦</text>
+
+            <rect x="40" y="70" width="160" height="100" rx="8" class="svg-soft"/>
+            <text x="120" y="108" text-anchor="middle" class="svg-text">Node.js / npm</text>
+            <text x="120" y="132" text-anchor="middle" class="svg-text-muted">執行環境</text>
+
+            <rect x="240" y="70" width="160" height="100" rx="8" class="svg-primary"/>
+            <text x="320" y="108" text-anchor="middle" class="svg-text-on-primary">Wrangler CLI</text>
+            <text x="320" y="132" text-anchor="middle" class="svg-text-on-primary">開發 / 部署工具</text>
+
+            <line x1="200" y1="120" x2="238" y2="120" class="svg-line" marker-end="url(#ch00-arrow2)"/>
+
+            <rect x="520" y="20" width="220" height="180" rx="12" class="svg-soft-accent"/>
+            <text x="630" y="48" text-anchor="middle" class="svg-title">Cloudflare 帳號</text>
+            <text x="630" y="100" text-anchor="middle" class="svg-text">Dashboard（網頁）</text>
+            <text x="630" y="130" text-anchor="middle" class="svg-text">API</text>
+            <text x="630" y="160" text-anchor="middle" class="svg-text-muted">全球邊緣網路</text>
+
+            <line x1="400" y1="110" x2="518" y2="110" class="svg-line-primary" marker-end="url(#ch00-arrow2)"/>
+            <text x="460" y="100" text-anchor="middle" class="svg-text-muted">login / deploy</text>
+          </svg>
+          <figcaption>圖 0-2　Wrangler 在本機執行，透過 API 操作你的 Cloudflare 帳號</figcaption>
+        </figure>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Dashboard</dt>
+          <dd>Cloudflare 的網頁管理介面（<code>dash.cloudflare.com</code>），所有設定都可以在這裡用滑鼠完成。</dd>
+          <dt>Wrangler</dt>
+          <dd>Cloudflare 官方的命令列工具，用來建立、在本機測試和部署 Workers，也能管理 KV、D1、R2 等資源。</dd>
+          <dt>Workers</dt>
+          <dd>在 Cloudflare 邊緣機房執行你的 JavaScript / TypeScript 程式的服務。第 7 章會詳細介紹。</dd>
+        </dl></div>
+
+        <h3>步驟一：註冊 Cloudflare 帳號</h3>
+        <ol class="steps">
+          <li>前往 <code>https://dash.cloudflare.com/sign-up</code>，用 Email 與密碼註冊（或用 Google / GitHub 帳號登入）。</li>
+          <li>到信箱收驗證信，點連結完成驗證。<strong>沒有驗證 Email 的話，部分功能（例如部署 Workers）會無法使用。</strong></li>
+          <li>登入後右上角的帳號選單 → <em>Profile</em> → <em>Authentication</em>，<strong>開啟兩步驟驗證（2FA）</strong>。</li>
+          <li>註冊<strong>不需要</strong>信用卡，也<strong>不需要</strong>先有網域。第 7～11 章的 Workers 會用 Cloudflare 免費提供的 <code>*.workers.dev</code> 子網域。</li>
+        </ol>
+
+        <div class="callout warn"><span class="box-title">注意：帳號安全</span>
+          <p>Cloudflare 帳號掌控你的 DNS。一旦被盜，攻擊者可以把你的網域指向任何地方。2FA 一定要開，而且建議用驗證器 App 或硬體金鑰，不要只用簡訊。</p>
+        </div>
+
+        <h3>步驟二：安裝 Node.js</h3>
+        <p>Wrangler 是用 Node.js 寫的。官方支援 Node.js 的 <span class="term" title="Node.js 版本分為 Current（最新）、Active LTS（長期支援中）、Maintenance（只修安全問題）；已經停止維護（EOL）的版本不保證能用。">Current、Active 與 Maintenance</span> 版本，建議直接裝目前的 <strong>LTS</strong> 版本。</p>
+        <p>建議用版本管理工具安裝，以後切換版本比較方便：Windows 用 <code>nvm-windows</code>，macOS / Linux 用 <code>nvm</code> 或 <code>fnm</code>。</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># Windows（nvm-windows）</span>
+<span class="p">$</span> nvm install lts
+<span class="p">$</span> nvm use lts
+
+<span class="c"># macOS / Linux（nvm）</span>
+<span class="p">$</span> nvm install --lts
+
+<span class="c"># 確認版本</span>
+<span class="p">$</span> node -v
+<span class="p">$</span> npm -v</code></pre></div>
+
+        <h3>步驟三：Wrangler——裝在專案裡，不要裝全域</h3>
+        <p>官方建議把 Wrangler <strong>裝在每個專案裡</strong>（devDependency），而不是用 <code>npm i -g</code> 裝在全域。這樣每個專案可以鎖定自己的 Wrangler 版本，團隊成員和 CI 用的版本也會一樣。</p>
+        <p>實際上你很少需要手動安裝：第 7 章會用 <code>npm create cloudflare@latest</code>（簡稱 <span class="term" title="create-cloudflare，Cloudflare 官方的專案產生器，會建立範本並自動安裝 Wrangler。">C3</span>）建立專案，它會自動把 Wrangler 裝好。如果要在既有專案中加入 Wrangler：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="c"># 在專案資料夾內安裝最新版 Wrangler</span>
+<span class="p">$</span> npm i -D wrangler@latest
+
+<span class="c"># 確認版本（npx 會優先使用專案內的 wrangler）</span>
+<span class="p">$</span> npx wrangler --version</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">小技巧</span>
+          <p>就算還沒建立專案，也可以直接執行 <code>npx wrangler ...</code>：npx 會暫時下載最新版來跑。所以下面的登入步驟現在就可以做。</p>
+        </div>
+
+        <h3>步驟四：登入</h3>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler login
+<span class="c"># 瀏覽器會自動開啟 Cloudflare 授權頁面，按「Allow」</span>
+
+<span class="p">$</span> npx wrangler whoami
+<span class="c"># 顯示你的 Email 與帳號清單，代表登入成功</span></code></pre></div>
+        <p><code>wrangler login</code> 用的是 <span class="term" title="一種授權機制：你在瀏覽器同意後，工具會拿到一組有權限、有期限的權杖（token），不需要把密碼交給工具。">OAuth</span>：你在瀏覽器按同意之後，Wrangler 會把權杖存在自己的設定資料夾裡，之後的指令都會用它。</p>
+
+        <div class="callout note"><span class="box-title">補充：在 CI 或伺服器上怎麼辦？</span>
+          <p>CI（例如 GitHub Actions）沒辦法開瀏覽器。這時要到 Dashboard 建立一組 <strong>API Token</strong>，再設定環境變數 <code>CLOUDFLARE_API_TOKEN</code> 與 <code>CLOUDFLARE_ACCOUNT_ID</code>。第 13 章會詳細說明。</p>
+        </div>
+
+        <h3>建議的編輯器設定</h3>
+        <ul>
+          <li><strong>VS Code</strong>（或任何支援 TypeScript 的編輯器）。</li>
+          <li><code>wrangler.jsonc</code> 開頭可以加上 <code>"$schema": "node_modules/wrangler/config-schema.json"</code>，編輯器就會提供自動完成與錯誤提示。C3 建立的專案預設已經加好了。</li>
+        </ul>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>Node.js 版本太舊</strong>：出現語法錯誤或 <code>Unsupported engine</code> 時，先執行 <code>node -v</code> 檢查版本。</li>
+            <li><strong>公司網路擋住登入</strong>：<code>wrangler login</code> 需要連到 localhost 的 callback port（預設 8976）。如果被防火牆或 Proxy 擋住，改用 API Token。</li>
+            <li><strong>帳號有多個 Account</strong>：<code>whoami</code> 會列出多個帳號。部署時 Wrangler 可能會問你要用哪一個，可以在 <code>wrangler.jsonc</code> 設定 <code>account_id</code> 來固定。</li>
+            <li><strong>Windows 路徑含中文或空白</strong>：大多數情況沒問題，但遇到奇怪的建置錯誤時，可以先把專案移到純英文路徑排除這個可能。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 0.3 ===================== -->
+      <section id="s0-3">
+        <h2>0.3　免費方案能做到什麼</h2>
+
+        <p>Cloudflare 的免費方案相當大方：<strong>本教材幾乎所有練習都可以用免費方案完成</strong>。不過要先了解兩件事：</p>
+        <ol>
+          <li>Cloudflare 有<strong>兩種「方案」</strong>，彼此獨立：
+            <ul>
+              <li><strong>網域方案</strong>（Free / Pro / Business / Enterprise）：掛在每個網域（Zone）上，決定 CDN、WAF、Rules 等功能的多寡。</li>
+              <li><strong>Workers 方案</strong>（Workers Free / Workers Paid）：掛在帳號上，決定 Workers、KV、D1、R2 等開發者服務的額度。</li>
+            </ul>
+          </li>
+          <li>免費額度大多是<strong>每天</strong>重置（UTC 00:00，也就是台灣時間早上 8 點），R2 則是<strong>每月</strong>計算。</li>
+        </ol>
+        <p>第 1.5 節會完整介紹方案與計費模型，這裡先列出練習時最常碰到的免費額度。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Zone</dt>
+          <dd>你加到 Cloudflare 的一個網域（例如 <code>example.com</code>），以及它底下的所有設定。網域方案是以 Zone 為單位購買的。</dd>
+          <dt>CPU 時間<span class="en">CPU time</span></dt>
+          <dd>程式真正在「運算」的時間。等待資料庫、等待 <code>fetch()</code> 回應的時間<strong>不算</strong>。所以 10 ms 聽起來很短，對一般 API 其實夠用。</dd>
+        </dl></div>
+
+        <h3>Developer Platform 免費額度</h3>
+        <div class="table-wrap"><table><caption>表 0-2　Workers Free 方案主要額度（2026 年；以官方 Pricing 頁面為準）</caption><thead><tr><th>服務</th><th>Workers Free 額度</th><th>用來做什麼（章節）</th></tr></thead>
+          <tbody>
+            <tr><td>Workers</td><td>每天 100,000 次請求；每次請求 CPU 時間 10 ms</td><td>邊緣程式（第 7、8 章）</td></tr>
+            <tr><td>靜態資源<br><span class="tag">Static Assets</span></td><td>請求<strong>免費且不限次數</strong></td><td>前端網站（第 8 章）</td></tr>
+            <tr><td>KV</td><td>每天讀 100,000 次、寫 1,000 次；儲存 1 GB</td><td>設定、快取資料（第 9 章）</td></tr>
+            <tr><td>D1</td><td>每天讀 500 萬列、寫 10 萬列；總儲存 5 GB</td><td>SQL 資料庫（第 9 章）</td></tr>
+            <tr><td>R2</td><td>每月儲存 10 GB、寫入類操作 100 萬次、讀取類操作 1,000 萬次；<strong>流出流量免費</strong></td><td>檔案儲存（第 9 章）</td></tr>
+            <tr><td>Durable Objects</td><td>每天 100,000 次請求；只能使用 SQLite 儲存後端；總儲存 5 GB</td><td>有狀態服務（第 10 章）</td></tr>
+            <tr><td>Queues</td><td>每天 10,000 次操作；訊息只保留 24 小時</td><td>非同步工作（第 10 章）</td></tr>
+            <tr><td>Workflows</td><td>每天 3,000 個步驟；請求數與 Workers 共用</td><td>長流程（第 10 章）</td></tr>
+            <tr><td>Workers AI</td><td>每天 10,000 Neurons</td><td>AI 推論（第 11 章）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>免費額度就像吃到飽餐廳的「每日限量菜」：每天早上 8 點補貨，當天吃完就沒了，但<strong>不會</strong>自動幫你加點、刷你的卡。Workers Free 超過額度時，請求會直接回錯誤，而不是向你收費。</p>
+        </div>
+
+        <h3>網域方案（Free Plan）包含什麼</h3>
+        <div class="cards">
+          <div class="card"><h4>DNS 與 CDN</h4><p>權威 DNS、全球 CDN、快取、不限流量的 DDoS 防護。</p></div>
+          <div class="card"><h4>SSL/TLS</h4><p>自動簽發 Edge 憑證、免費的 Origin CA 憑證、HTTPS 強制轉址。</p></div>
+          <div class="card"><h4>安全</h4><p>Free Managed Ruleset（基本 WAF）、少量自訂規則與 Rate Limiting、Bot Fight Mode、Turnstile。</p></div>
+          <div class="card"><h4>Rules</h4><p>Redirect、Transform、Cache、Origin 等規則，各有數量上限。</p></div>
+          <div class="card accent"><h4>Zero Trust</h4><p>Access、Gateway、Tunnel 免費版<strong>最多 50 位使用者</strong>。</p></div>
+          <div class="card"><h4>其他</h4><p>Web Analytics、Email Routing、Registrar（以成本價註冊網域，網域本身要付費）。</p></div>
+        </div>
+
+        <h3>什麼時候才需要付費？</h3>
+        <ul>
+          <li><strong>Workers Paid（每月 5 美元起）</strong>：需要更多請求數或 CPU 時間（每次請求預設 30 秒、可調高），或是要用某些僅限付費的功能時。本教材第 14 章的實作用免費方案就夠了。</li>
+          <li><strong>Pro 以上的網域方案</strong>：需要更完整的 WAF 規則、圖片最佳化、更多 Rules 數量等。本教材會在相關章節標註 <span class="tag accent">付費</span>。</li>
+          <li><strong>註冊網域</strong>：第 2 章練習 DNS 需要一個自己的網域。可以用現有網域，或在 Cloudflare Registrar 以成本價購買（便宜的 TLD 一年約 10 美元）。</li>
+        </ul>
+
+        <div class="callout warn"><span class="box-title">注意：避免意外帳單</span>
+          <ul>
+            <li>R2 雖然有免費額度，但<strong>啟用 R2 需要先綁定付款方式</strong>。超過免費額度就會計費，練習時要注意檔案大小與操作次數。</li>
+            <li>升級到 Workers Paid 之後，超過額度的部分會<strong>按用量計費</strong>，不會像免費方案那樣直接擋下。建議到 <em>Manage Account → Billing</em> 設定用量通知。</li>
+            <li>額度與價格會調整，正式採用前請以 <code>developers.cloudflare.com</code> 各產品的 <em>Pricing</em> / <em>Limits</em> 頁面為準。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>本教材的主線：請求怎麼流過 Cloudflare → 在邊緣寫程式 → 整合實作。可以依照目的選擇閱讀路線。</li>
+          <li>開發環境 = Cloudflare 帳號（要驗證 Email、開 2FA）＋ Node.js LTS ＋ 裝在專案內的 Wrangler。用 <code>npx wrangler login</code> 登入，用 <code>whoami</code> 確認。</li>
+          <li>Cloudflare 有「網域方案」和「Workers 方案」兩種，彼此獨立。免費額度大多每天在台灣時間早上 8 點重置。</li>
+          <li>Workers Free 超過額度時會直接擋下請求，不會收費；R2 和付費方案則要注意用量計費。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>註冊 Cloudflare 帳號，完成 Email 驗證並開啟 2FA。</li>
+          <li>執行 <code>node -v</code>，確認 Node.js 是 LTS 版本。</li>
+          <li>執行 <code>npx wrangler login</code>，再用 <code>npx wrangler whoami</code> 確認登入成功，並記下輸出的 Account 名稱。</li>
+          <li>在 Dashboard 左側找到 <em>Workers &amp; Pages</em>，確認你目前是 Workers Free 方案，並找出你的 <code>*.workers.dev</code> 子網域名稱。</li>
+          <li>思考題：如果你的 API 每天約有 30 萬次請求，Workers Free 夠用嗎？超過時會發生什麼事？（提示：參考表 0-2 與「避免意外帳單」。）</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

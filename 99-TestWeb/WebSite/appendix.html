@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>附錄｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="appendix">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">附錄</p>
+        <h1>附錄</h1>
+        <p class="chapter-lead">工作時隨手查：名詞對照、Wrangler 指令、免費額度與限制，還有遇到問題時該去哪裡找答案。</p>
+      </header>
+      <div class="goals"><span class="box-title">怎麼使用這份附錄</span><ul>
+        <li><strong>A 名詞對照表</strong>：忘記某個名詞是什麼意思時查，每個名詞都標出詳細介紹的章節。上方有篩選框，可以直接打中文或英文。</li>
+        <li><strong>B Wrangler 指令速查</strong>：依工作情境（建專案、開發、部署、各種儲存）整理的指令清單。</li>
+        <li><strong>C 免費額度與限制</strong>：把散在各章的額度、限制表集中在一起，評估架構或預估費用時用。</li>
+        <li><strong>D 延伸資源</strong>：官方文件、狀態頁、社群與範本。</li>
+      </ul></div>
+
+      <!-- ============================== A ============================== -->
+      <section id="sA">
+        <h2>A　名詞對照表（中英）</h2>
+        <p>依主題分組。「章」欄位是詳細介紹的位置，點下去可以回到那一章複習。同一個名詞在不同產品裡意思可能不完全一樣（例如「Namespace」在 KV、Durable Objects、Vectorize 都有），表裡會寫清楚是哪一個。</p>
+
+        <p><label for="glossary-filter"><strong>篩選名詞：</strong></label>
+          <input id="glossary-filter" type="search" placeholder="輸入中文或英文，例如 cache、快取、Token" style="width:100%;max-width:420px;padding:6px 10px;font:inherit;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;">
+          <span id="glossary-count" class="tag" style="margin-left:6px"></span></p>
+
+        <div class="glossary">
+        <h3>A.1　網路與平台基礎</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-1　網路與平台基礎</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>邊緣節點</td><td>Edge</td><td>離使用者最近的 Cloudflare 機房，請求先到這裡處理。</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td>源站</td><td>Origin</td><td>你自己的伺服器，Cloudflare 處理不了的請求才會轉過去。</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td>反向代理</td><td>Reverse Proxy</td><td>站在伺服器前面代收請求的中間人；Cloudflare 的核心身分。</td><td><a href="ch01.html">1</a></td></tr>
+            <tr><td>任播</td><td>Anycast</td><td>全世界的機房共用同一組 IP，網路自動把你帶到最近的那一個。</td><td><a href="ch01.html">1</a></td></tr>
+            <tr><td>網路據點</td><td>PoP（Point of Presence）</td><td>Cloudflare 在某個城市的機房；cf-ray 尾碼就是它的代碼。</td><td><a href="ch01.html">1</a></td></tr>
+            <tr><td>網域（區域）</td><td>Zone</td><td>在 Cloudflare 上管理的一個網域，例如 example.com。方案是「每個 Zone」計價。</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td>帳號 / 成員 / 角色</td><td>Account / Member / Role</td><td>帳號是資源的擁有者；成員是能登入操作的人；角色決定成員能做什麼。</td><td><a href="ch01.html">1</a></td></tr>
+            <tr><td>網域註冊商</td><td>Registrar</td><td>你買網域的地方，負責記錄「這個網域的 Nameserver 是誰」。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>名稱伺服器</td><td>Nameserver</td><td>回答「這個網域在哪裡」的權威伺服器；改成 Cloudflare 的就是 Full Setup。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>權威 DNS / 遞迴解析器</td><td>Authoritative DNS / Recursive Resolver</td><td>前者持有答案，後者（例如 1.1.1.1）替使用者到處問並快取答案。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>根網域</td><td>Zone Apex（@）</td><td>沒有子網域的網域本身，例如 example.com。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>代理（橘雲）/ 僅 DNS（灰雲）</td><td>Proxied / DNS only</td><td>橘雲：流量經過 Cloudflare，可用快取與安全功能；灰雲：只回答 IP，不經過 Cloudflare。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>CNAME 扁平化</td><td>CNAME Flattening</td><td>讓根網域也能「指向」另一個主機名稱，Cloudflare 會代為解析成 IP。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>存活時間</td><td>TTL（Time To Live）</td><td>一筆資料可以被快取多久。DNS 與 HTTP 快取都用這個詞。</td><td><a href="ch02.html">2</a>、<a href="ch03.html">3</a></td></tr>
+            <tr><td>DNS 安全擴充</td><td>DNSSEC / DS 記錄</td><td>替 DNS 回應加數位簽章，防止被竄改；DS 記錄要填回註冊商。</td><td><a href="ch02.html">2</a></td></tr>
+            <tr><td>控制台 / 命令列工具</td><td>Dashboard / CLI</td><td>網頁管理介面 / 在終端機下指令的工具（Wrangler 就是 CLI）。</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td>規則引擎階段</td><td>Phase（Ruleset Engine）</td><td>請求處理流程中的一站；各種規則掛在不同 Phase，依固定順序執行。</td><td><a href="ch01.html">1</a>、<a href="ch06.html">6</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.2　快取與規則</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-2　快取與規則</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>內容傳遞網路</td><td>CDN（Content Delivery Network）</td><td>把內容複製到世界各地機房，讓使用者就近拿資料。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>命中 / 未命中 / 回源</td><td>Hit / Miss / Origin fetch</td><td>快取裡有 / 沒有；沒有時就要回 Origin 拿。看 <code>cf-cache-status</code>。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>快取鍵</td><td>Cache Key</td><td>決定「兩個請求算不算同一份快取」的依據，預設是完整網址。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>邊緣 TTL / 瀏覽器 TTL</td><td>Edge TTL / Browser TTL</td><td>內容在 Cloudflare 存多久 / 在使用者瀏覽器存多久，兩者可以分開設。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>重新驗證</td><td>Revalidation</td><td>快取過期時問 Origin「有沒有變？」，沒變就回 304，不必重傳。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>清除快取</td><td>Purge</td><td>主動把快取刪掉，可依 URL、Tag、Hostname、Prefix 或全部。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>快取標籤</td><td>Cache-Tag</td><td>Origin 在回應加上標籤，之後能「一次清除所有帶某標籤的內容」。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>分層快取</td><td>Tiered Cache</td><td>小機房先問大機房，減少回源次數；Smart Tiered Cache 免費。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>快取儲備</td><td>Cache Reserve</td><td>建在 R2 上的持久快取層，讓冷門內容不容易被擠掉。</td><td><a href="ch03.html">3</a></td></tr>
+            <tr><td>旁路快取</td><td>Cache-Aside</td><td>程式先查快取，沒有再查資料庫並寫回快取（shorty 用 KV 這樣做）。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>負向快取</td><td>Negative Caching</td><td>把「找不到」也快取一小段時間，避免同一個不存在的 Key 一直打資料庫。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>不可變</td><td>immutable（Cache-Control）</td><td>告訴瀏覽器「這個檔案永遠不會變」，連重新驗證都不必；適合檔名含雜湊值的資源。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>轉址 / 改寫</td><td>Redirect / Rewrite</td><td>轉址：叫瀏覽器去別的網址（網址列會變）；改寫：在內部偷偷換路徑（網址列不變）。</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>終止動作</td><td>Terminating action</td><td>執行後就不再往下比對的規則動作，例如 Block、Redirect。</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>規則集入口</td><td>Entry point ruleset</td><td>某個 Phase 的「根」規則集；用 API PUT 會整批取代。</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>程式片段</td><td>Snippets</td><td>掛在規則上的一小段 JavaScript，比 Worker 輕量（Pro 以上）。</td><td><a href="ch06.html">6</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.3　TLS 與安全</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-3　TLS 與安全</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>傳輸層安全</td><td>TLS / SSL</td><td>HTTPS 背後的加密協定；SSL 是舊名，習慣上仍混用。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>憑證 / 憑證機構</td><td>Certificate / CA</td><td>證明「我真的是 example.com」的電子文件 / 負責簽發憑證的單位。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>TLS 終止</td><td>TLS Termination</td><td>在 Cloudflare 解密 HTTPS，才能做快取與 WAF；之後再另外加密送到 Origin。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>加密模式</td><td>Off / Flexible / Full / Full (strict)</td><td>Cloudflare 到 Origin 這段要不要加密、要不要驗憑證；建議 Full (strict)。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>源站憑證</td><td>Origin CA certificate</td><td>Cloudflare 免費簽給 Origin 用的憑證，只被 Cloudflare 信任，最長 15 年。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>HTTP 嚴格傳輸安全</td><td>HSTS</td><td>告訴瀏覽器「以後只能用 HTTPS 連我」，開了很難反悔。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>雙向 TLS</td><td>mTLS</td><td>連線雙方都出示憑證；用來確認「打過來的真的是 Cloudflare」或「真的是公司裝置」。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>已驗證的回源</td><td>Authenticated Origin Pulls（AOP）</td><td>Cloudflare 回源時出示用戶端憑證，Origin 只接受帶憑證的連線。</td><td><a href="ch04.html">4</a></td></tr>
+            <tr><td>分散式阻斷服務攻擊</td><td>DDoS</td><td>大量機器同時灌流量讓服務癱瘓；Cloudflare 全方案不限量防護。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>網頁應用程式防火牆</td><td>WAF</td><td>依規則檢查每個 HTTP 請求，擋掉 SQL Injection、XSS 等攻擊。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>誤判</td><td>False Positive</td><td>正常請求被當成攻擊擋掉。上線新規則先用 Log 觀察可以減少誤判。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>挑戰 / 託管挑戰</td><td>Challenge / Managed Challenge</td><td>要求瀏覽器證明自己是真人；Managed Challenge 由 Cloudflare 自動決定難度。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>託管規則集</td><td>Managed Rulesets</td><td>Cloudflare 維護的現成 WAF 規則，例如 Cloudflare Managed、OWASP Core。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>速率限制</td><td>Rate Limiting</td><td>同一來源在一段時間內超過次數就擋；有 WAF 規則版與 Workers binding 版。</td><td><a href="ch05.html">5</a>、<a href="ch08.html">8</a></td></tr>
+            <tr><td>機器人防護</td><td>Bot Fight Mode / Bot Management</td><td>辨識並處理自動化流量；Free 只有開關，Enterprise 有 bot score。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>人機驗證元件</td><td>Turnstile</td><td>取代 CAPTCHA 的免費驗證元件，後端要呼叫 Siteverify 確認。</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>射線 ID</td><td>Ray ID（cf-ray）</td><td>每個請求的唯一編號，用來在 Security Events 或請客服查詢。</td><td><a href="ch01.html">1</a>、<a href="ch05.html">5</a></td></tr>
+            <tr><td>內容安全政策</td><td>CSP（Content-Security-Policy）</td><td>告訴瀏覽器「只能載入哪些來源的腳本、樣式」，降低 XSS 風險。</td><td><a href="ch14.html">14</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.4　Workers 與開發平台</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-4　Workers 與開發平台</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>無伺服器</td><td>Serverless</td><td>不用管機器，只上傳程式；平台依請求量自動擴展、按用量計費。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>V8 隔離環境</td><td>V8 Isolate</td><td>Chrome 的 JS 引擎裡的輕量沙箱；Workers 用它而不是容器，所以幾乎沒有冷啟動。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>冷啟動</td><td>Cold Start</td><td>程式第一次被呼叫時的啟動延遲。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>Workers 執行環境</td><td>workerd / Miniflare</td><td>workerd 是 Workers 的開源執行環境；本機 <code>wrangler dev</code> 用它模擬線上。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>處理函式</td><td>Handler（fetch / scheduled / queue）</td><td>Worker 對外的入口函式，依事件類型不同而不同。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>執行環境物件</td><td>ExecutionContext（ctx）</td><td>提供 <code>waitUntil()</code>（回應後繼續做事）等功能。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>綁定</td><td>Binding</td><td>在設定檔宣告後，程式就能用 <code>env.XXX</code> 存取 KV、D1 等資源，不必管連線與金鑰。</td><td><a href="ch07.html">7</a>、<a href="ch08.html">8</a></td></tr>
+            <tr><td>環境變數 / 機密</td><td>vars / Secrets</td><td>vars 寫在設定檔、公開可見；Secrets 加密保存，用 <code>wrangler secret put</code> 設定。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>相容性日期</td><td>compatibility_date</td><td>鎖定執行環境行為的日期，避免平台更新改變你的程式行為。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>版本 / 部署 / 漸進式部署</td><td>Version / Deployment / Gradual deployment</td><td>每次上傳產生一個版本；部署決定流量分給哪些版本，可以 10%、50% 慢慢放量。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>路由 / 自訂網域</td><td>Route / Custom Domain</td><td>Route 掛在已存在的網域路徑上；Custom Domain 讓 Worker 當整個主機名稱的 Origin。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>CPU 時間 / 實際經過時間</td><td>CPU time / Wall time</td><td>CPU 真的在算的時間（計費、受限）/ 從開始到結束的總時間（等待 I/O 不算 CPU）。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>子請求</td><td>Subrequest</td><td>Worker 裡發出的 fetch 或呼叫其他服務；每次呼叫有數量上限。</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td>服務綁定</td><td>Service Binding（RPC）</td><td>Worker 直接呼叫另一個 Worker，不經過公開網路、不另收請求費。</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>中介軟體</td><td>Middleware</td><td>包在路由外層、每個請求都會經過的函式（Hono 是洋蔥模型）。</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>排程觸發</td><td>Cron Triggers</td><td>依 Cron 運算式定期執行 Worker；時間一律是 UTC。</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>靜態資源</td><td>Static Assets</td><td>跟 Worker 一起部署的前端檔案；靜態檔請求免費。</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>冪等</td><td>Idempotent</td><td>同一件事做一次和做很多次結果一樣；重試、至少一次送達的系統必備。</td><td><a href="ch08.html">8</a>、<a href="ch10.html">10</a></td></tr>
+            <tr><td>智慧放置</td><td>Smart Placement</td><td>讓 Worker 自動移到靠近後端資料庫的機房執行，減少來回延遲。</td><td><a href="ch13.html">13</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.5　儲存與狀態</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-5　儲存與狀態</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>強一致 / 最終一致</td><td>Strong / Eventual consistency</td><td>寫完立刻每個人都讀得到新值 / 過一陣子（KV 約 60 秒）才全球一致。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>鍵值儲存</td><td>Workers KV</td><td>全球分散、讀多寫少的鍵值資料庫；最終一致。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>命名空間（KV）</td><td>Namespace</td><td>KV 裡的一個獨立資料庫，一個 Binding 對應一個。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>SQL 資料庫</td><td>D1</td><td>基於 SQLite 的無伺服器資料庫，依讀寫「列數」計費。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>資料庫遷移</td><td>Migration</td><td>依序執行、可版本控管的 Schema 變更檔（D1 記在 d1_migrations 表）。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>預備敘述</td><td>Prepared Statement</td><td>SQL 與參數分開送，用 <code>bind()</code> 帶值，防止 SQL Injection。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>新增或更新</td><td>UPSERT</td><td><code>INSERT … ON CONFLICT DO UPDATE</code>：有就更新、沒有就新增，一句搞定。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>無 rowid 資料表</td><td>WITHOUT ROWID</td><td>SQLite 直接以主鍵存放的資料表，複合主鍵查詢更省空間與讀取。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>部分索引</td><td>Partial Index</td><td>只替符合 WHERE 條件的列建索引，索引更小、寫入更省。</td><td><a href="ch14.html">14</a></td></tr>
+            <tr><td>物件儲存</td><td>Object Storage（R2）</td><td>用「Bucket + Key」存放檔案；R2 相容 S3 API，出口流量免費。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>出口流量費</td><td>Egress Fee</td><td>資料從雲端傳出去要付的錢；R2 不收。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>預簽網址</td><td>Presigned URL</td><td>帶簽章與期限的網址，讓瀏覽器在限定時間內直接上傳 / 下載 R2 物件。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>分段上傳</td><td>Multipart Upload</td><td>大檔切成多段分別上傳再組合，可平行、可續傳。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>連線池</td><td>Connection Pool（Hyperdrive）</td><td>預先維持好資料庫連線重複使用；Hyperdrive 讓 Worker 快速連既有 PostgreSQL / MySQL。</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>持久物件</td><td>Durable Objects</td><td>有固定身分、單執行緒、自帶 SQLite 的小型「有狀態伺服器」，適合計數、聊天室。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>存根</td><td>Stub</td><td>指向某個 Durable Object 實體的遙控器，透過它呼叫方法。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>輸入 / 輸出閘門</td><td>Input / Output gate</td><td>Durable Objects 自動防止併發交錯、確保寫入完成才送出回應的機制。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>鬧鐘</td><td>Alarm</td><td>讓 Durable Object 在指定時間被喚醒執行；至少執行一次。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>休眠 API</td><td>WebSocket Hibernation</td><td>連線閒置時讓 Durable Object 休眠、不計執行時間，有訊息再喚醒。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>佇列</td><td>Queues（Producer / Consumer）</td><td>把工作先丟進佇列，由 Consumer 批次非同步處理；至少送達一次。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>死信佇列</td><td>DLQ（Dead Letter Queue）</td><td>重試多次仍失敗的訊息被移到這裡，等人工處理。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>工作流程</td><td>Workflows / Step</td><td>可持久執行的多步驟流程；每個 step 結果會保存，失敗只重跑該步。</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>持久執行</td><td>Durable Execution / Replay</td><td>流程中斷後從頭重放程式，但已完成的步驟直接取回結果、不重做。</td><td><a href="ch10.html">10</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.6　AI</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-6　AI</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>大型語言模型</td><td>LLM</td><td>讀大量文字訓練、能理解與產生文字的模型。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>推論</td><td>Inference</td><td>把輸入丟給已訓練好的模型、拿到輸出的過程。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>詞元</td><td>Token</td><td>模型處理文字的最小單位，計價通常以百萬 Token 計。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>神經元（計費單位）</td><td>Neuron</td><td>Workers AI 的計費單位；每天有 10,000 個免費。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>提示詞</td><td>Prompt（system / user）</td><td>給模型的指示；system 定角色規則，user 是使用者輸入。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>幻覺</td><td>Hallucination</td><td>模型一本正經地編造錯誤內容。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>提示詞注入</td><td>Prompt Injection</td><td>使用者或外部文件藏指令，騙模型違反原本規則。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>串流</td><td>Streaming / SSE</td><td>模型邊產生邊回傳，使用者不必等全部完成。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>AI 閘道</td><td>AI Gateway</td><td>放在你和 AI 供應商之間的代理，提供記錄、快取、限流、備援。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>檢索增強生成</td><td>RAG</td><td>先從自己的資料找出相關段落，再交給模型回答，降低幻覺。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>向量嵌入</td><td>Embedding / Dimensions</td><td>把文字轉成一串數字（維度），意思相近的文字向量也相近。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>向量資料庫</td><td>Vector DB（Vectorize）</td><td>存放向量並快速找出「最相近的幾筆」。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>切塊</td><td>Chunking</td><td>把長文件切成適當大小的段落再做 Embedding。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>AI 代理</td><td>AI Agent / Tool Calling</td><td>能自己決定呼叫哪些工具（函式）、多步完成任務的 AI 程式。</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>模型情境協定</td><td>MCP（Model Context Protocol）</td><td>讓 AI 應用用統一方式接上外部工具與資料的協定。</td><td><a href="ch11.html">11</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>A.7　Zero Trust 與維運</h3>
+        <div class="table-wrap"><table>
+          <caption>表 A-7　Zero Trust 與維運</caption>
+          <thead><tr><th>中文</th><th>English</th><th>白話解釋</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>零信任</td><td>Zero Trust / ZTNA</td><td>不因為「在公司網路裡」就信任，每次存取都驗證身分與裝置。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>安全存取服務邊緣</td><td>SASE</td><td>把網路連線與安全功能整合成雲端服務的架構；Cloudflare One 屬於這類。</td><td><a href="ch01.html">1</a>、<a href="ch12.html">12</a></td></tr>
+            <tr><td>身分提供者 / 單一登入</td><td>IdP / SSO</td><td>集中管理帳號的服務（Google、Entra ID 等）/ 登入一次就能用多個系統。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>通道</td><td>Tunnel（cloudflared）</td><td>從內網「往外」連到 Cloudflare 的通道，伺服器不必開任何對外 Port。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>存取控制</td><td>Access（Application / Policy）</td><td>在應用程式前面加上登入關卡，依政策決定誰能進。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>服務權杖</td><td>Service Token</td><td>給程式（非真人）通過 Access 用的 Client ID / Secret。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>JSON Web Token</td><td>JWT（Cf-Access-Jwt-Assertion）</td><td>Access 簽發、證明使用者身分的權杖；Origin 應驗證簽章與 AUD。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>安全網頁閘道</td><td>Gateway（SWG）</td><td>過濾員工對外上網的 DNS / 網路 / HTTP 流量。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>裝置用戶端</td><td>WARP（Cloudflare One Client）</td><td>裝在員工電腦上，把流量送進 Cloudflare 並回報裝置狀態。</td><td><a href="ch12.html">12</a></td></tr>
+            <tr><td>可觀測性</td><td>Observability（Metrics / Logs / Traces）</td><td>從指標、日誌、追蹤三種訊號了解系統在做什麼。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>追蹤片段</td><td>Span</td><td>一次追蹤中的一個步驟，例如一次 D1 查詢或一次 fetch。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>開放遙測</td><td>OpenTelemetry（OTel / OTLP）</td><td>業界通用的遙測資料格式與傳輸協定，可把資料送到其他監控平台。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>取樣</td><td>Head sampling</td><td>請求一開始就決定要不要記錄，用 <code>head_sampling_rate</code> 控制比例與費用。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>日誌推送</td><td>Logpush</td><td>把各種記錄批次推送到 R2、S3 或其他服務長期保存。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>API 權杖</td><td>API Token（User / Account）</td><td>限定權限與範圍的 API 金鑰；比 Global API Key 安全，應優先使用。</td><td><a href="ch01.html">1</a>、<a href="ch13.html">13</a></td></tr>
+            <tr><td>基礎設施即程式碼</td><td>IaC（Terraform）</td><td>用設定檔描述基礎設施，交給工具建立並追蹤變更。</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>狀態檔 / 漂移</td><td>State / Drift</td><td>Terraform 記錄「它管了什麼」的檔案 / 實際設定被別人手動改掉而跟程式碼不一致。</td><td><a href="ch13.html">13</a></td></tr>
+          </tbody>
+        </table></div>
+        </div>
+        <p id="glossary-empty" class="callout note" hidden>沒有符合的名詞。試試看英文原文或較短的關鍵字。</p>
+      </section>
+
+      <!-- ============================== B ============================== -->
+      <section id="sB">
+        <h2>B　Wrangler 常用指令速查</h2>
+        <p>以下指令以 Wrangler v4 為準，一律用 <code>npx wrangler …</code> 執行（使用專案內安裝的版本，團隊成員版本一致）。加上 <code>--help</code> 可以看任何指令的完整參數，例如 <code>npx wrangler d1 --help</code>。</p>
+
+        <div class="callout warn"><span class="box-title">最常踩的坑：本機還是遠端？</span>
+          <p>Wrangler v4 的 <code>kv key …</code>、<code>r2 object …</code>、<code>d1 execute</code>、<code>d1 migrations apply</code> <strong>預設操作本機模擬資料</strong>（<code>.wrangler/state</code>）。要改線上資料，記得加 <code>--remote</code>。反過來說，對線上資料做危險操作之前，先不加 <code>--remote</code> 在本機試一次。</p>
+        </div>
+
+        <h3>B.1　帳號與專案</h3>
+        <div class="table-wrap"><table>
+          <caption>表 B-1　帳號與專案</caption>
+          <thead><tr><th>指令</th><th>用途</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td><code>npm create cloudflare@latest</code></td><td>用 C3 建立新專案（可選範本、框架）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler login</code> / <code>logout</code></td><td>用瀏覽器 OAuth 登入 / 登出</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td><code>npx wrangler whoami</code></td><td>確認目前登入的帳號與權限（CI 裡可檢查 Token 是否有效）</td><td><a href="ch00.html">0</a></td></tr>
+            <tr><td><code>npx wrangler types</code></td><td>依 wrangler.jsonc 產生 <code>Env</code> 型別（改完 Binding 就跑一次）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler delete</code></td><td>刪除 Worker（不會刪除它用到的 KV、D1、R2）</td><td><a href="ch07.html">7</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>B.2　開發、部署與版本</h3>
+        <div class="table-wrap"><table>
+          <caption>表 B-2　開發、部署與版本</caption>
+          <thead><tr><th>指令</th><th>用途</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td><code>npx wrangler dev</code></td><td>本機啟動開發伺服器（預設 http://localhost:8787，所有 Binding 用本機模擬）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler dev --remote</code></td><td>在 Cloudflare 上執行、連線上資源（Vectorize 等沒有本機模擬的服務用）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>curl "http://localhost:8787/cdn-cgi/local/scheduled"</code></td><td><code>wrangler dev</code> 執行中，用這個網址手動觸發 Cron（可加 <code>?cron=…</code>）</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td><code>npx wrangler deploy</code></td><td>建置並部署（上傳新版本並立刻 100% 生效）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler deploy --env staging</code></td><td>部署到指定環境（設定檔中的 <code>env.staging</code>）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler deploy -c wrangler.strip-utm.jsonc</code></td><td>使用另一份設定檔部署</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler deploy --dry-run</code></td><td>只建置、不上傳，檢查打包結果與大小</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler versions upload</code></td><td>只上傳新版本、不切流量（會給預覽網址）</td><td><a href="ch07.html">7</a>、<a href="ch08.html">8</a></td></tr>
+            <tr><td><code>npx wrangler versions deploy</code></td><td>決定各版本的流量比例（漸進式部署）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler versions list</code> / <code>deployments list</code></td><td>列出版本 / 部署紀錄</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler rollback</code></td><td>退回上一個部署（可指定版本 ID）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler tail</code></td><td>即時串流線上日誌；常用 <code>--format pretty</code>、<code>--status error</code>、<code>--search</code></td><td><a href="ch07.html">7</a>、<a href="ch13.html">13</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>B.3　Secrets</h3>
+        <div class="table-wrap"><table>
+          <caption>表 B-3　Secrets</caption>
+          <thead><tr><th>指令</th><th>用途</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td><code>npx wrangler secret put TURNSTILE_SECRET</code></td><td>新增或更新 Secret（互動輸入，不會留在指令歷史）</td><td><a href="ch05.html">5</a>、<a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler secret list</code></td><td>列出 Secret 名稱（看不到值）</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler secret delete NAME</code></td><td>刪除 Secret</td><td><a href="ch07.html">7</a></td></tr>
+            <tr><td><code>npx wrangler secret bulk secrets.json</code></td><td>從 JSON 檔一次設定多個 Secret</td><td><a href="ch07.html">7</a></td></tr>
+          </tbody>
+        </table></div>
+        <p>本機開發的 Secret 放在 <code>.dev.vars</code>（或 <code>.env</code>），記得加進 <code>.gitignore</code>。</p>
+
+        <h3>B.4　KV / D1 / R2</h3>
+        <div class="code"><div class="code-title">終端機：KV（第 9 章）</div><pre><code><span class="p">$</span> npx wrangler kv namespace create SETTINGS          <span class="c"># 建立 Namespace，輸出要貼進設定檔的 id</span>
+<span class="p">$</span> npx wrangler kv namespace list
+<span class="p">$</span> npx wrangler kv key put --binding SETTINGS "flag:beta" "on" --remote
+<span class="p">$</span> npx wrangler kv key get --binding SETTINGS "flag:beta" --remote
+<span class="p">$</span> npx wrangler kv key list --binding SETTINGS --prefix "flag:" --remote
+<span class="p">$</span> npx wrangler kv key delete --binding SETTINGS "flag:beta" --remote</code></pre></div>
+
+        <div class="code"><div class="code-title">終端機：D1（第 9 章）</div><pre><code><span class="p">$</span> npx wrangler d1 create hello-db
+<span class="p">$</span> npx wrangler d1 migrations create hello-db init     <span class="c"># 產生 migrations/0001_init.sql</span>
+<span class="p">$</span> npx wrangler d1 migrations list hello-db --remote   <span class="c"># 看哪些還沒套用</span>
+<span class="p">$</span> npx wrangler d1 migrations apply hello-db --local
+<span class="p">$</span> npx wrangler d1 migrations apply hello-db --remote
+<span class="p">$</span> npx wrangler d1 execute hello-db --remote --command "SELECT COUNT(*) FROM messages"
+<span class="p">$</span> npx wrangler d1 execute hello-db --remote --file ./seed.sql
+<span class="p">$</span> npx wrangler d1 export hello-db --remote --output backup.sql
+<span class="p">$</span> npx wrangler d1 time-travel info hello-db
+<span class="p">$</span> npx wrangler d1 time-travel restore hello-db --timestamp 2026-11-01T00:00:00Z</code></pre></div>
+
+        <div class="code"><div class="code-title">終端機：R2（第 9、13、14 章）</div><pre><code><span class="p">$</span> npx wrangler r2 bucket create hello-uploads
+<span class="p">$</span> npx wrangler r2 bucket list
+<span class="p">$</span> npx wrangler r2 object put hello-uploads/docs/a.pdf --file ./a.pdf --remote
+<span class="p">$</span> npx wrangler r2 object get hello-uploads/docs/a.pdf --file ./a.pdf --remote
+<span class="p">$</span> npx wrangler r2 object delete hello-uploads/docs/a.pdf --remote
+<span class="p">$</span> npx wrangler r2 bucket cors set hello-uploads --file cors.json
+<span class="p">$</span> npx wrangler r2 bucket domain add hello-uploads --domain files.example.com --zone-id &lt;ZONE_ID&gt;
+<span class="p">$</span> npx wrangler r2 bucket lifecycle add shorty-files   <span class="c"># 互動設定：例如 backups/ 30 天後刪除</span></code></pre></div>
+
+        <h3>B.5　Hyperdrive / Queues / Workflows / AI</h3>
+        <div class="code"><div class="code-title">終端機：其他服務（第 9～11 章）</div><pre><code><span class="c"># Hyperdrive</span>
+<span class="p">$</span> npx wrangler hyperdrive create legacy-db --connection-string="postgres://user:pass@db.example.com:5432/app"
+<span class="p">$</span> npx wrangler hyperdrive list
+
+<span class="c"># Queues</span>
+<span class="p">$</span> npx wrangler queues create hello-notify
+<span class="p">$</span> npx wrangler queues create hello-notify-dlq
+<span class="p">$</span> npx wrangler queues list
+
+<span class="c"># Workflows</span>
+<span class="p">$</span> npx wrangler workflows list
+<span class="p">$</span> npx wrangler workflows trigger contact-followup '{"id": 42}'
+<span class="p">$</span> npx wrangler workflows instances list contact-followup
+<span class="p">$</span> npx wrangler workflows instances describe contact-followup contact-42
+
+<span class="c"># Workers AI / Vectorize</span>
+<span class="p">$</span> npx wrangler ai models
+<span class="p">$</span> npx wrangler vectorize create hello-docs --dimensions=1024 --metric=cosine
+<span class="p">$</span> npx wrangler vectorize create-metadata-index hello-docs --property-name=category --type=string
+<span class="p">$</span> npx wrangler vectorize info hello-docs</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">順帶一提：cloudflared 常用指令（第 12 章）</span>
+          <p><code>cloudflared tunnel login</code>（本機管理需要）、<code>cloudflared tunnel create origin-tunnel</code>、<code>cloudflared tunnel route dns origin-tunnel origin.example.com</code>、<code>cloudflared tunnel ingress validate</code>、<code>cloudflared tunnel run origin-tunnel</code>；臨時分享本機服務用 <code>cloudflared tunnel --url http://localhost:3000</code>（Quick Tunnel）。</p>
+        </div>
+      </section>
+
+      <!-- ============================== C ============================== -->
+      <section id="sC">
+        <h2>C　免費額度與限制一覽</h2>
+        <p>這一節把各章的額度表集中在一起，方便評估「免費方案撐不撐得住」與「升級後大概要付多少」。數字為撰寫時（2026 年）的官方資料；<strong>價格與限制會調整，正式規劃前請以 <a href="https://developers.cloudflare.com/workers/platform/pricing/">官方 Pricing</a> 與 <a href="https://developers.cloudflare.com/workers/platform/limits/">Limits</a> 頁面為準</strong>。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 230" role="img" aria-label="Workers Free 每天重置，Workers Paid 每月內含額度後按量計費">
+            <defs>
+              <marker id="appx-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="230" rx="10"/>
+            <!-- Free -->
+            <text class="svg-title" x="30" y="34">Workers Free：每天的額度，UTC 午夜重置</text>
+            <rect class="svg-soft" x="30" y="50" width="100" height="44" rx="6"/>
+            <rect class="svg-soft" x="140" y="50" width="100" height="44" rx="6"/>
+            <rect class="svg-soft" x="250" y="50" width="100" height="44" rx="6"/>
+            <text class="svg-text" x="80" y="77" text-anchor="middle">第 1 天</text>
+            <text class="svg-text" x="190" y="77" text-anchor="middle">第 2 天</text>
+            <text class="svg-text" x="300" y="77" text-anchor="middle">第 3 天…</text>
+            <rect class="svg-accent" x="380" y="50" width="350" height="44" rx="6"/>
+            <text class="svg-text-on-accent" x="555" y="77" text-anchor="middle">用完 → 當天回錯誤（不能付費超額）</text>
+            <line class="svg-line-accent" x1="352" y1="72" x2="376" y2="72" marker-end="url(#appx-arrow1)"/>
+            <!-- Paid -->
+            <text class="svg-title" x="30" y="140">Workers Paid：每月 $5，內含額度用完後按量計費</text>
+            <rect class="svg-primary" x="30" y="156" width="320" height="44" rx="6"/>
+            <text class="svg-text-on-primary" x="190" y="183" text-anchor="middle">每月內含額度（帳號共用）</text>
+            <rect class="svg-soft-accent" x="380" y="156" width="350" height="44" rx="6"/>
+            <text class="svg-text" x="555" y="183" text-anchor="middle">超額部分：依單價計費，不會中斷服務</text>
+            <line class="svg-line-primary" x1="352" y1="178" x2="376" y2="178" marker-end="url(#appx-arrow1)"/>
+          </svg>
+          <figcaption>圖 C-1　Free 與 Paid 的額度運作方式（注意：Workers AI 兩種方案都是每日 10,000 Neurons）</figcaption>
+        </figure>
+
+        <h3>C.1　Developer Platform 各產品額度</h3>
+        <div class="table-wrap"><table>
+          <caption>表 C-1　Workers Free 與 Workers Paid 額度對照（2026）</caption>
+          <thead><tr><th>產品</th><th>Workers Free（每日）</th><th>Workers Paid（每月內含 → 超額）</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>Workers 請求</td><td>10 萬次；每請求 CPU 10 ms</td><td>1,000 萬次 → $0.30／百萬；CPU 3,000 萬 ms → $0.02／百萬 ms</td><td><a href="ch01.html">1</a>、<a href="ch07.html">7</a></td></tr>
+            <tr><td>Static Assets</td><td>靜態檔請求免費、不限次數</td><td>同左（<code>run_worker_first</code> 命中的請求算 Workers 請求）</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>KV</td><td>讀 10 萬；寫／刪／list 各 1,000；儲存 1 GB</td><td>讀 1,000 萬 → $0.50／百萬；寫／刪／list 各 100 萬 → $5.00／百萬；儲存 1 GB → $0.50／GB-月</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>D1</td><td>讀 500 萬列；寫 10 萬列；儲存總共 5 GB</td><td>讀 250 億列 → $0.001／百萬列；寫 5,000 萬列 → $1.00／百萬列；儲存 5 GB → $0.75／GB-月</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>R2（Standard）</td><td colspan="2">兩方案相同，每月：10 GB-月、A 類 100 萬次、B 類 1,000 萬次 → $0.015／GB-月、A 類 $4.50／百萬、B 類 $0.36／百萬；出口流量免費</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>Durable Objects（SQLite）</td><td>請求 10 萬；Duration 13,000 GB-s；讀 500 萬列／寫 10 萬列；儲存 5 GB</td><td>請求 100 萬 → $0.15／百萬；Duration 40 萬 GB-s → $12.50／百萬 GB-s；讀寫列數同 D1；儲存 5 GB-月 → $0.20／GB-月</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>Queues</td><td>1 萬次操作；訊息只保留 24 小時</td><td>100 萬次操作 → $0.40／百萬（每則訊息約 3 次操作）</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>Workflows</td><td>每天 3,000 個步驟；請求數與 Workers 共用；每步 CPU 10 ms</td><td>請求與 CPU 依 Workers 計費；另計狀態儲存</td><td><a href="ch10.html">10</a></td></tr>
+            <tr><td>Workers AI</td><td>10,000 Neurons；用完回錯誤</td><td>每日 10,000 Neurons 免費 → $0.011／千 Neurons</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>Vectorize</td><td>每月查詢 3,000 萬維度；儲存 500 萬維度</td><td>查詢 5,000 萬維度 → $0.01／百萬；儲存 1,000 萬維度 → $0.05／億維度・月</td><td><a href="ch11.html">11</a></td></tr>
+            <tr><td>Hyperdrive</td><td>每天 10 萬次查詢；設定 10 個</td><td>查詢不限；設定 25 個；連線池與快取不另收費</td><td><a href="ch09.html">9</a></td></tr>
+            <tr><td>Observability（2026-12-01 起）</td><td>寫入 0.5 GB；用完當天停止寫入</td><td>寫入 50 GB → $0.25／GB；儲存 10 GB-month → $0.10／GB-month（Logs、Traces 等共用）</td><td><a href="ch13.html">13</a></td></tr>
+            <tr><td>Workers Builds</td><td>每月 3,000 分鐘、同時 1 個建置</td><td>6,000 分鐘、同時 6 個 → $0.005／分鐘；單次上限 20 分鐘</td><td><a href="ch08.html">8</a></td></tr>
+            <tr><td>Cron Triggers</td><td>每帳號 5 個</td><td>每帳號 250 個</td><td><a href="ch08.html">8</a></td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout analogy"><span class="box-title">比喻：吃到飽 vs 手機月租</span>
+          <p>Free 像「每天限量的免費試吃」：今天吃完就沒了，明天再來。Paid 像手機月租 $5：方案內含一大包流量，用超過才依量加價，不會斷線。所以如果你的服務「不能停」，就算流量很小，也值得升級 Paid，避免在某天流量突增時直接回錯誤。</p>
+        </div>
+
+        <h3>C.2　Workers 執行限制</h3>
+        <div class="table-wrap"><table>
+          <caption>表 C-2　Workers 主要執行限制</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>每個 HTTP 請求的 CPU time</td><td>10 ms</td><td>預設 30 秒，<code>limits.cpu_ms</code> 最高 300,000 ms（5 分鐘）</td></tr>
+            <tr><td>Cron / Queue Consumer CPU</td><td>10 ms</td><td>30 秒～15 分鐘（依 Cron 間隔；Queue 可調到 5 分鐘）</td></tr>
+            <tr><td>記憶體（每個 Isolate）</td><td colspan="2">128 MB</td></tr>
+            <tr><td>每次呼叫的子請求</td><td>50</td><td>預設 10,000（可用 <code>limits.subrequests</code> 調整）</td></tr>
+            <tr><td>同時對外連線</td><td colspan="2">6</td></tr>
+            <tr><td>Worker 大小（壓縮後）</td><td colspan="2">64 MiB</td></tr>
+            <tr><td>啟動時間（全域程式碼）</td><td colspan="2">1 秒</td></tr>
+            <tr><td>環境變數</td><td>64 個，每個 5 KB</td><td>128 個，每個 5 KB</td></tr>
+            <tr><td>帳號內 Worker 數</td><td>100</td><td>500</td></tr>
+            <tr><td>Static Assets 檔案數／單檔</td><td>20,000 個／25 MiB</td><td>100,000 個／25 MiB</td></tr>
+            <tr><td>請求 Body 大小</td><td colspan="2">依網域方案：Free / Pro 100 MB、Business 200 MB、Enterprise 更高</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>C.3　儲存服務的硬性限制</h3>
+        <div class="table-wrap"><table>
+          <caption>表 C-3　儲存服務限制（設計資料模型前先看）</caption>
+          <thead><tr><th>服務</th><th>重要限制</th><th>設計上的意義</th></tr></thead>
+          <tbody>
+            <tr><td>KV</td><td>同一 Key 每秒寫 1 次；Key 512 bytes、Value 25 MiB、metadata 1,024 bytes；全球傳播約 60 秒；<code>cacheTtl</code> 最小 30 秒</td><td>不能當計數器或需要立即一致的資料</td></tr>
+            <tr><td>D1</td><td>單一資料庫 Free 500 MB／Paid 10 GB（不可調高）；每次呼叫查詢數 50／1,000；單列 2 MB；bind 參數 100 個；Time Travel 7／30 天</td><td>資料多時要拆成多個小資料庫（例如每租戶一個）</td></tr>
+            <tr><td>R2</td><td>單一物件約 5 TiB；單次上傳 5 GiB（更大要 Multipart，最多 10,000 段）；同一 Key 每秒寫 1 次</td><td>大檔用 Multipart 或 Presigned URL 讓瀏覽器直傳</td></tr>
+            <tr><td>Durable Objects</td><td>每個實體約 1,000 rps（軟性）；每實體儲存 10 GB；單值／單列 2 MB</td><td>熱點要拆分（例如依使用者或房間分實體）</td></tr>
+            <tr><td>Queues</td><td>單則 128 KB；sendBatch 100 則／256 KB；每佇列每秒 5,000 則；重試預設 3 次、最多 100；延遲最多 24 小時</td><td>大資料存 R2，訊息只放 Key</td></tr>
+            <tr><td>Workflows</td><td>步驟數 Free 1,024／Paid 預設 10,000；step 回傳值 1 MiB；同時執行實例 100／50,000；sleep 最長 365 天</td><td>step 只回傳小資料，大資料存 R2 或 D1</td></tr>
+            <tr><td>Vectorize</td><td>最多 1,536 維；每索引 2,000 萬向量；metadata 10 KiB；metadata index 10 個；topK 100（帶值或 metadata 時 50）</td><td>先規劃好要篩選的 metadata 欄位</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>C.4　網域方案（Free）的規則數量</h3>
+        <div class="table-wrap"><table>
+          <caption>表 C-4　各方案規則數量（每個 Zone）</caption>
+          <thead><tr><th>項目</th><th>Free</th><th>Pro</th><th>Business</th><th>Enterprise</th><th>章</th></tr></thead>
+          <tbody>
+            <tr><td>WAF Custom Rules</td><td>5</td><td>20</td><td>100</td><td>1,000</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>Rate Limiting Rules</td><td>1（期間 10 秒）</td><td>2</td><td>5</td><td>100</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>Single Redirects / Transform / Origin / Configuration / Cache Rules</td><td>各 10</td><td>各 25</td><td>各 50</td><td>各 300</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>Snippets</td><td>—</td><td>25</td><td>50</td><td>300</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>Page Rules（舊版）</td><td>3</td><td>20</td><td>50</td><td>125</td><td><a href="ch06.html">6</a></td></tr>
+            <tr><td>Regex（<code>matches</code>）</td><td>否</td><td>否</td><td>是</td><td>是</td><td><a href="ch05.html">5</a></td></tr>
+            <tr><td>Purge（Tag／Hostname／Prefix／全部）</td><td>每分鐘 5 次</td><td>每秒 5 次</td><td>每秒 10 次</td><td>每秒 50 次</td><td><a href="ch03.html">3</a></td></tr>
+          </tbody>
+        </table></div>
+        <p>不分方案都有：不限量 DDoS 防護、Universal SSL、CDN、Smart Tiered Cache、Turnstile、Logpush（部分資料集需付費方案）。Zero Trust 免費版最多 50 位使用者，Tunnel 免費且不算席位（<a href="ch12.html">第 12 章</a>）。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：Free 的「每日」以 UTC 計算</span>
+          <p>Workers Free 的每日額度在 <strong>UTC 00:00（台灣時間早上 8 點）</strong>重置。如果你的服務在台灣晚上是尖峰，額度用完的時間點可能正好落在流量最大的時段。監控請參考 <a href="ch13.html">第 13 章</a> 的 Notifications 設定用量提醒。</p>
+        </div>
+      </section>
+
+      <!-- ============================== D ============================== -->
+      <section id="sD">
+        <h2>D　官方文件與延伸資源</h2>
+        <p>Cloudflare 產品更新很快，遇到和本書不一致的地方，以官方文件為準。官方文件右上角可以切換語言，但英文版最新、最完整。</p>
+
+        <h3>D.1　官方文件入口</h3>
+        <div class="table-wrap"><table>
+          <caption>表 D-1　官方文件（developers.cloudflare.com）</caption>
+          <thead><tr><th>主題</th><th>網址</th><th>本書章節</th></tr></thead>
+          <tbody>
+            <tr><td>文件首頁</td><td><a href="https://developers.cloudflare.com/">developers.cloudflare.com</a></td><td>—</td></tr>
+            <tr><td>產品更新（Changelog）</td><td><a href="https://developers.cloudflare.com/changelog/">/changelog/</a></td><td>—</td></tr>
+            <tr><td>DNS</td><td><a href="https://developers.cloudflare.com/dns/">/dns/</a></td><td>2</td></tr>
+            <tr><td>Cache</td><td><a href="https://developers.cloudflare.com/cache/">/cache/</a></td><td>3</td></tr>
+            <tr><td>SSL/TLS</td><td><a href="https://developers.cloudflare.com/ssl/">/ssl/</a></td><td>4</td></tr>
+            <tr><td>WAF／DDoS／Turnstile</td><td><a href="https://developers.cloudflare.com/waf/">/waf/</a>、<a href="https://developers.cloudflare.com/ddos-protection/">/ddos-protection/</a>、<a href="https://developers.cloudflare.com/turnstile/">/turnstile/</a></td><td>5</td></tr>
+            <tr><td>Rules／Ruleset Engine</td><td><a href="https://developers.cloudflare.com/rules/">/rules/</a>、<a href="https://developers.cloudflare.com/ruleset-engine/">/ruleset-engine/</a></td><td>5、6</td></tr>
+            <tr><td>Workers（含 Limits、Pricing）</td><td><a href="https://developers.cloudflare.com/workers/">/workers/</a></td><td>7、8</td></tr>
+            <tr><td>Wrangler 指令完整清單</td><td><a href="https://developers.cloudflare.com/workers/wrangler/commands/">/workers/wrangler/commands/</a></td><td>附錄 B</td></tr>
+            <tr><td>wrangler.jsonc 設定</td><td><a href="https://developers.cloudflare.com/workers/wrangler/configuration/">/workers/wrangler/configuration/</a></td><td>7</td></tr>
+            <tr><td>KV／D1／R2／Hyperdrive</td><td><a href="https://developers.cloudflare.com/kv/">/kv/</a>、<a href="https://developers.cloudflare.com/d1/">/d1/</a>、<a href="https://developers.cloudflare.com/r2/">/r2/</a>、<a href="https://developers.cloudflare.com/hyperdrive/">/hyperdrive/</a></td><td>9</td></tr>
+            <tr><td>Durable Objects／Queues／Workflows</td><td><a href="https://developers.cloudflare.com/durable-objects/">/durable-objects/</a>、<a href="https://developers.cloudflare.com/queues/">/queues/</a>、<a href="https://developers.cloudflare.com/workflows/">/workflows/</a></td><td>10</td></tr>
+            <tr><td>Workers AI／AI Gateway／Vectorize／Agents</td><td><a href="https://developers.cloudflare.com/workers-ai/">/workers-ai/</a>、<a href="https://developers.cloudflare.com/ai-gateway/">/ai-gateway/</a>、<a href="https://developers.cloudflare.com/vectorize/">/vectorize/</a>、<a href="https://developers.cloudflare.com/agents/">/agents/</a></td><td>11</td></tr>
+            <tr><td>Cloudflare One（Zero Trust）</td><td><a href="https://developers.cloudflare.com/cloudflare-one/">/cloudflare-one/</a></td><td>12</td></tr>
+            <tr><td>Logs／Analytics／Notifications</td><td><a href="https://developers.cloudflare.com/logs/">/logs/</a>、<a href="https://developers.cloudflare.com/analytics/">/analytics/</a>、<a href="https://developers.cloudflare.com/notifications/">/notifications/</a></td><td>13</td></tr>
+            <tr><td>API／Terraform</td><td><a href="https://developers.cloudflare.com/api/">/api/</a>、<a href="https://developers.cloudflare.com/terraform/">/terraform/</a></td><td>13</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>D.2　其他常用資源</h3>
+        <div class="cards">
+          <div class="card"><h4>服務狀態</h4><p><a href="https://www.cloudflarestatus.com/">cloudflarestatus.com</a>：懷疑是 Cloudflare 出問題時先看這裡，可以訂閱通知。</p></div>
+          <div class="card"><h4>方案與價格</h4><p><a href="https://www.cloudflare.com/plans/">cloudflare.com/plans</a>：網域方案比較；開發平台價格看各產品文件的 Pricing 頁。</p></div>
+          <div class="card"><h4>官方部落格</h4><p><a href="https://blog.cloudflare.com/">blog.cloudflare.com</a>：新功能發表與技術深度文章，每年 Birthday Week、Developer Week 會集中發表新功能。</p></div>
+          <div class="card"><h4>社群</h4><p><a href="https://community.cloudflare.com/">Community 論壇</a> 與 <a href="https://discord.cloudflare.com/">Developers Discord</a>：查別人遇過的問題、直接問開發者。</p></div>
+          <div class="card accent"><h4>原始碼與範本</h4><p><a href="https://github.com/cloudflare/workers-sdk">workers-sdk</a>（Wrangler、Miniflare、C3）、<a href="https://github.com/cloudflare/workerd">workerd</a>、<a href="https://github.com/cloudflare/templates">templates</a>（官方範本）。遇到 Wrangler 怪問題可以先搜 Issues。</p></div>
+          <div class="card accent"><h4>框架與工具</h4><p><a href="https://hono.dev/">Hono</a>（第 8 章）、<a href="https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs">Terraform Provider</a>（第 13 章）、npm 套件 <code>cloudflare</code>（官方 TypeScript SDK）。</p></div>
+        </div>
+
+        <div class="callout tip"><span class="box-title">讓 AI 助手讀最新文件</span>
+          <p>官方文件提供給 LLM 使用的彙整檔 <a href="https://developers.cloudflare.com/llms.txt">developers.cloudflare.com/llms.txt</a>，各產品也有自己的 <code>llms-full.txt</code>。用 AI 工具寫 Cloudflare 程式時，把這些檔案交給它，可以減少它用到過時 API 的機會。</p>
+        </div>
+
+        <h3>D.3　接下來可以學什麼</h3>
+        <ul>
+          <li><strong>把 shorty 做完整</strong>：加上使用者帳號（Access 或自己做登入）、自訂短網址網域、點擊地區統計（Workers Analytics Engine）。</li>
+          <li><strong>本書只簡介的產品</strong>：Containers（在 Workers 旁跑容器）、Images（圖片處理）、Stream（影音）、Email Routing／Email Workers、Browser Rendering、Realtime（WebRTC）。</li>
+          <li><strong>企業功能</strong>：Load Balancing、Spectrum（非 HTTP 代理）、API Shield、Magic Transit／Magic WAN，等工作上真的需要時再查官方文件。</li>
+        </ul>
+      </section>
+
+      <div class="summary"><span class="box-title">附錄小結</span>
+        <ul>
+          <li>名詞忘了查 A，指令忘了查 B，評估費用與架構查 C，找最新資料查 D。</li>
+          <li>Wrangler v4 的資料操作指令預設是本機，改線上資料要加 <code>--remote</code>。</li>
+          <li>Free 額度每天（UTC）重置、用完就停；Paid 每月內含、超額計費。正式服務建議用 Paid。</li>
+          <li>價格與限制會變，正式規劃前務必回到官方 Pricing／Limits 頁面確認。</li>
+        </ul>
+      </div>
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>用表 C-1 試算：一個每月 300 萬次請求、平均每次讀 KV 2 次、寫 D1 1 列的服務，放在 Workers Paid 上每月大概多少錢？（提示：大多都在內含額度內，答案接近 $5。）</li>
+          <li>打開 <a href="https://developers.cloudflare.com/changelog/">Changelog</a>，找出最近一個月跟你用到的產品有關的更新，對照本書內容看看有沒有改變。</li>
+          <li>挑表 C-3 中一個限制，想一個「會撞到這個限制」的情境，並寫下你會怎麼改設計。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+<script>
+  (function () {
+    const input = document.getElementById("glossary-filter");
+    const count = document.getElementById("glossary-count");
+    const empty = document.getElementById("glossary-empty");
+    const tables = document.querySelectorAll(".glossary .table-wrap");
+    const update = () => {
+      const q = input.value.trim().toLowerCase();
+      let shown = 0;
+      tables.forEach(wrap => {
+        let visible = 0;
+        wrap.querySelectorAll("tbody tr").forEach(tr => {
+          const hit = !q || tr.textContent.toLowerCase().includes(q);
+          tr.hidden = !hit;
+          if (hit) visible++;
+        });
+        wrap.hidden = visible === 0;
+        const h3 = wrap.previousElementSibling;
+        if (h3 && h3.tagName === "H3") h3.hidden = visible === 0;
+        shown += visible;
+      });
+      count.textContent = `${shown} 個名詞`;
+      empty.hidden = shown !== 0;
+    };
+    input.addEventListener("input", update);
+    update();
+  })();
+</script>
+</body>
+</html>

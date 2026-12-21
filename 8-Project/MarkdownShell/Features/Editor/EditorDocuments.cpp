@@ -84,7 +84,7 @@ namespace Features
 
         auto editor = m_views.editor;
         editor.Text(s.text);
-        bool editable = !m_currentFile.empty() && !IsImage();
+        bool editable = !m_currentFile.empty() && !IsViewOnly();
         editor.IsReadOnly(!editable);
         m_views.saveButton.IsEnabled(editable);
         m_views.title.Text(m_currentFile.empty() ? L"" : m_currentFile.filename().wstring());

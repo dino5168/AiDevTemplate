@@ -34,6 +34,7 @@ namespace Features
         struct Hooks
         {
             std::function<void(std::filesystem::path const&, bool newTab)> openFile;   // newTab：Ctrl+點選或右鍵「在新分頁開啟」
+            std::function<void(std::filesystem::path const&)> openSource;              // 右鍵「以原始碼開啟」（.html）
             std::function<void(std::wstring const&)> status;
             std::function<void(std::filesystem::path const& root, bool changed)> folderOpened;
             std::function<void(bool manual)> filesChanged;   // 樹已依磁碟同步；manual＝使用者按重新整理

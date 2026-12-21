@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 6 章　Rules 規則引擎｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch06">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第二部　Application Services</p>
+        <h1>第 6 章　Rules 規則引擎</h1>
+        <p class="chapter-lead">不寫程式也能在 Edge 上做轉址、改網址、改 Header、換 Origin Port、針對某些路徑開關功能。本章帶你認識整個 Rules 家族、它們的執行順序，以及怎麼從舊的 Page Rules 搬過來。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說出 Rules 家族各成員的用途，並且知道「哪一種需求該用哪一種規則」。</li>
+        <li>理解請求在 Cloudflare 內部經過各個 Phase 的順序，避免「規則明明寫對卻沒生效」。</li>
+        <li>會用 Single Redirects、Bulk Redirects 做 301/302 轉址，分辨「轉址」與「改寫」的差別。</li>
+        <li>會用 Transform Rules 改寫 URL、新增或移除 Request / Response Header。</li>
+        <li>會用 Origin Rules 改回源 Port，用 Configuration Rules 針對特定路徑開關功能。</li>
+        <li>能把舊的 Page Rules 對應到新版 Rules，並了解兩者的比對邏輯差異。</li>
+      </ul></div>
+
+      <!-- ============================== 6.1 ============================== -->
+      <section id="s6-1">
+        <h2>6.1　Rules 家族總覽與執行順序</h2>
+
+        <h3>這是什麼、解決什麼問題</h3>
+        <p>網站上線後，常會遇到這類小需求：</p>
+        <ul>
+          <li>舊網址 <code>/blog/xxx</code> 要轉到新網址 <code>/posts/xxx</code>。</li>
+          <li>想替所有回應加上 <code>Strict-Transport-Security</code> 等安全 Header。</li>
+          <li>後端 API 跑在 8443 Port，但對外只想開 443。</li>
+          <li><code>/admin</code> 底下不要開 Rocket Loader，避免後台的 JavaScript 出問題。</li>
+        </ul>
+        <p>這些需求如果都要改 Origin 程式或寫 Worker，就太麻煩了。Cloudflare 的 <strong>Rules</strong> 讓你在 Dashboard 用「<strong>條件 + 動作</strong>」的方式設定，在 Edge 上直接處理。條件的寫法就是第 5 章學過的 Ruleset Engine 運算式（欄位見表 5-3、運算子見表 5-4），本章不再重講基本語法。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：大樓的收發室</span>
+          <p>把 Cloudflare 想成大樓一樓的收發室，每封信（請求）進來都要經過一排櫃台：第一個櫃台看地址是不是舊的（<strong>轉址</strong>），第二個櫃台把地址改成內部格式（<strong>改寫</strong>），接著保全檢查（<strong>WAF</strong>），再來決定送到哪一層樓、哪個房間（<strong>Origin Rules</strong>），最後在信封上貼標籤（<strong>Header</strong>）。櫃台的<strong>順序是固定的</strong>，你只能決定每個櫃台裡的規則先後。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>規則<span class="en">Rule</span></dt><dd>一條「條件（Expression）＋ 動作（Action）」。條件成立時，就執行動作。</dd>
+          <dt>階段<span class="en">Phase</span></dt><dd>請求處理流程中的一個固定站點。每一種規則產品都屬於某個 Phase，例如 Single Redirects 屬於 <code>http_request_dynamic_redirect</code>。第 1 章已簡單提過。</dd>
+          <dt>入口規則集<span class="en">Entry point ruleset</span></dt><dd>每個 Zone 在每個 Phase 都有一個「入口規則集」，你在 Dashboard 新增的規則都放在這裡。用 API 管理規則時會用到這個名詞。</dd>
+          <dt>轉址<span class="en">Redirect</span></dt><dd>回應 3xx 狀態碼，叫瀏覽器「去另一個網址」。瀏覽器網址列<strong>會變</strong>。</dd>
+          <dt>改寫<span class="en">Rewrite</span></dt><dd>Cloudflare 在轉送給 Origin 前偷偷改掉網址或 Header。瀏覽器網址列<strong>不會變</strong>。</dd>
+          <dt>終止動作<span class="en">Terminating action</span></dt><dd>執行後就不再往下比對的動作，例如 Block、Redirect、Challenge。</dd>
+        </dl></div>
+
+        <h3>Rules 家族成員</h3>
+        <div class="table-wrap"><table>
+          <caption>表 6-1　Rules 家族（Free 方案為主；數量為每個 Zone 可啟用的規則數）</caption>
+          <thead><tr><th>產品</th><th>做什麼</th><th>Free / Pro / Business / Ent</th><th>本書位置</th></tr></thead>
+          <tbody>
+            <tr><td>Single Redirects</td><td>單一規則轉址，可用萬用字元或運算式組出目標網址</td><td>10 / 25 / 50 / 300</td><td>6.2</td></tr>
+            <tr><td>Bulk Redirects</td><td>帳號層級、大量「一對一」靜態轉址清單</td><td>見表 6-3</td><td>6.2</td></tr>
+            <tr><td>URL normalization</td><td>把網址整理成標準格式（例如解碼 <code>%2F</code>、合併 <code>//</code>）</td><td>全方案</td><td>6.1</td></tr>
+            <tr><td>Transform Rules</td><td>改寫 URL 路徑 / Query、新增或移除 Request / Response Header</td><td>10 / 25 / 50 / 300</td><td>6.3</td></tr>
+            <tr><td>Configuration Rules</td><td>針對符合條件的請求，覆寫 Zone 設定（例如關 Rocket Loader）</td><td>10 / 25 / 50 / 300</td><td>6.4</td></tr>
+            <tr><td>Origin Rules</td><td>改變回源的 Port、Host Header、DNS 目標、SNI</td><td>10 / 25 / 50 / 300</td><td>6.4</td></tr>
+            <tr><td>Cache Rules</td><td>快取設定</td><td>10 / 25 / 50 / 300</td><td>第 3 章</td></tr>
+            <tr><td>Compression Rules</td><td>依副檔名、Content-Type 調整壓縮（Gzip / Brotli / Zstd）</td><td>全方案</td><td>6.1</td></tr>
+            <tr><td>Custom Errors</td><td>自訂 Origin 或 Cloudflare 產生的錯誤頁內容</td><td>依方案</td><td>6.1</td></tr>
+            <tr><td>Snippets</td><td>用一小段 JavaScript 處理請求／回應（輕量版 Worker）</td><td>— / 25 / 50 / 300</td><td>6.3</td></tr>
+            <tr><td>Cloud Connector</td><td>把符合條件的流量送到 AWS S3、Google Cloud Storage、Azure Blob 等</td><td>依方案</td><td>6.4</td></tr>
+            <tr><td>Page Rules（舊）</td><td>舊版「網址樣式 + 一堆設定」的萬用規則</td><td>3 / 20 / 50 / 125</td><td>6.5</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout note"><span class="box-title">前提：記錄必須是 Proxied（橘雲）</span>
+          <p>所有 Rules 都在 Cloudflare 的反向代理上執行。DNS 記錄若是 DNS only（灰雲），流量根本不會經過 Cloudflare，規則當然不會生效（第 2 章表 2-3）。</p>
+        </div>
+
+        <h3>執行順序：固定的 Phase 流水線</h3>
+        <p>每個請求會依固定順序經過各個 Phase。下圖只畫出本書會用到的部分（官方完整清單還有 Waiting Room、API Shield 等內部階段）：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 430" role="img" aria-label="請求與回應的 Phase 執行順序">
+            <defs>
+              <marker id="ch06-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="860" height="430" class="svg-bg" rx="10"/>
+            <text x="20" y="30" class="svg-title">請求方向（Request）</text>
+
+            <!-- row 1 -->
+            <rect x="20" y="45" width="150" height="62" rx="8" class="svg-primary"/>
+            <text x="95" y="70" text-anchor="middle" class="svg-text-on-primary">① Single Redirects</text>
+            <text x="95" y="92" text-anchor="middle" class="svg-text-on-primary">dynamic_redirect</text>
+
+            <rect x="190" y="45" width="150" height="62" rx="8" class="svg-box"/>
+            <text x="265" y="70" text-anchor="middle" class="svg-text">② URL 正規化</text>
+            <text x="265" y="92" text-anchor="middle" class="svg-text-muted">sanitize</text>
+
+            <rect x="360" y="45" width="150" height="62" rx="8" class="svg-primary"/>
+            <text x="435" y="70" text-anchor="middle" class="svg-text-on-primary">③ URL Rewrite</text>
+            <text x="435" y="92" text-anchor="middle" class="svg-text-on-primary">transform</text>
+
+            <rect x="530" y="45" width="150" height="62" rx="8" class="svg-primary"/>
+            <text x="605" y="70" text-anchor="middle" class="svg-text-on-primary">④ Configuration</text>
+            <text x="605" y="92" text-anchor="middle" class="svg-text-on-primary">config_settings</text>
+
+            <rect x="700" y="45" width="140" height="62" rx="8" class="svg-primary"/>
+            <text x="770" y="70" text-anchor="middle" class="svg-text-on-primary">⑤ Origin Rules</text>
+            <text x="770" y="92" text-anchor="middle" class="svg-text-on-primary">request_origin</text>
+
+            <line x1="170" y1="76" x2="188" y2="76" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="340" y1="76" x2="358" y2="76" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="510" y1="76" x2="528" y2="76" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="680" y1="76" x2="698" y2="76" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <path d="M770,107 L770,125 L95,125 L95,143" class="svg-line" fill="none" marker-end="url(#ch06-arrow1)"/>
+
+            <!-- row 2 -->
+            <rect x="20" y="145" width="150" height="62" rx="8" class="svg-soft-accent"/>
+            <text x="95" y="170" text-anchor="middle" class="svg-text">⑥ WAF / 限速</text>
+            <text x="95" y="192" text-anchor="middle" class="svg-text-muted">第 5 章</text>
+
+            <rect x="190" y="145" width="150" height="62" rx="8" class="svg-primary"/>
+            <text x="265" y="170" text-anchor="middle" class="svg-text-on-primary">⑦ Bulk Redirects</text>
+            <text x="265" y="192" text-anchor="middle" class="svg-text-on-primary">request_redirect</text>
+
+            <rect x="360" y="145" width="150" height="62" rx="8" class="svg-primary"/>
+            <text x="435" y="170" text-anchor="middle" class="svg-text-on-primary">⑧ Request Header</text>
+            <text x="435" y="192" text-anchor="middle" class="svg-text-on-primary">late_transform</text>
+
+            <rect x="530" y="145" width="150" height="62" rx="8" class="svg-soft"/>
+            <text x="605" y="170" text-anchor="middle" class="svg-text">⑨ Cache Rules</text>
+            <text x="605" y="192" text-anchor="middle" class="svg-text-muted">第 3 章</text>
+
+            <rect x="700" y="145" width="140" height="62" rx="8" class="svg-soft"/>
+            <text x="770" y="170" text-anchor="middle" class="svg-text">⑩ Snippets</text>
+            <text x="770" y="192" text-anchor="middle" class="svg-text-muted">→ Cloud Connector</text>
+
+            <line x1="170" y1="176" x2="188" y2="176" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="340" y1="176" x2="358" y2="176" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="510" y1="176" x2="528" y2="176" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="680" y1="176" x2="698" y2="176" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+
+            <rect x="640" y="245" width="200" height="50" rx="8" class="svg-accent"/>
+            <text x="740" y="275" text-anchor="middle" class="svg-text-on-accent">Workers → 快取 → Origin</text>
+            <line x1="770" y1="207" x2="770" y2="243" class="svg-line-accent" marker-end="url(#ch06-arrow1)"/>
+
+            <text x="20" y="330" class="svg-title">回應方向（Response）</text>
+            <rect x="20" y="345" width="180" height="56" rx="8" class="svg-soft"/>
+            <text x="110" y="378" text-anchor="middle" class="svg-text">Custom Errors</text>
+            <rect x="230" y="345" width="190" height="56" rx="8" class="svg-primary"/>
+            <text x="325" y="378" text-anchor="middle" class="svg-text-on-primary">Response Header</text>
+            <rect x="450" y="345" width="190" height="56" rx="8" class="svg-soft"/>
+            <text x="545" y="378" text-anchor="middle" class="svg-text">Compression Rules</text>
+            <rect x="670" y="345" width="170" height="56" rx="8" class="svg-box"/>
+            <text x="755" y="378" text-anchor="middle" class="svg-text">回給瀏覽器</text>
+            <line x1="200" y1="373" x2="228" y2="373" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="420" y1="373" x2="448" y2="373" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <line x1="640" y1="373" x2="668" y2="373" class="svg-line" marker-end="url(#ch06-arrow1)"/>
+            <path d="M740,295 L740,320 L110,320 L110,343" class="svg-line svg-dash" fill="none" marker-end="url(#ch06-arrow1)"/>
+          </svg>
+          <figcaption>圖 6-1　Rules 各產品的執行順序（深色為本章重點；Managed Transforms 在 ⑧ 與 Response Header 之前執行）</figcaption>
+        </figure>
+
+        <p>從這張圖可以讀出幾個很實用的結論：</p>
+        <ol>
+          <li><strong>Single Redirects 最早執行</strong>，比 WAF 還早。所以轉址規則不會被 WAF 擋到，但也代表「被轉走的請求不會經過 WAF」。</li>
+          <li><strong>Bulk Redirects 在 WAF 之後</strong>。被 WAF 封鎖的請求不會被轉址。兩種轉址同時符合時，Single Redirects 先執行，所以它優先。</li>
+          <li><strong>URL Rewrite 在 WAF 之前</strong>，所以 WAF 看到的是「改寫後」的路徑；但 <strong>Request Header 改寫在 WAF 之後</strong>，WAF 看不到你加上的 Header。</li>
+          <li>同一個 Phase 內，<strong>後面的規則看不到前面規則改過的值</strong>：比對永遠用進入該 Phase 時的原始值。</li>
+        </ol>
+
+        <h3>同一個 Phase 內：疊加，最後一條贏</h3>
+        <p>新版 Rules 是「<strong>可疊加</strong>」的：同一個 Phase 中，多條規則都符合時會<strong>依序全部套用</strong>，設定同一個值時「<strong>最後符合的那一條贏</strong>」。唯一例外是終止動作：Redirect 規則一旦符合就直接回 3xx，後面的轉址規則不再比對（所以轉址規則是「第一條符合的贏」）。</p>
+
+        <div class="callout tip"><span class="box-title">除錯工具：Trace 與 Rules 模擬器</span>
+          <p>規則沒生效時，到 Dashboard 的 <strong>Trace</strong>（帳號首頁 → Trace）輸入網址，它會列出這個請求經過哪些 Phase、命中哪些規則。編輯規則時也可以用頁面上的模擬器測試某個網址會不會符合。比起「改規則 → 清快取 → 開瀏覽器試」快得多。</p>
+        </div>
+
+        <h3>其他家族成員簡介</h3>
+        <div class="cards">
+          <div class="card"><h4>URL normalization</h4><p>把 <code>/a/%2e%2e/b</code>、<code>//a</code> 這類怪網址整理成標準格式，讓 WAF 與其他規則比對時不會被繞過。預設開啟，通常不用動。</p></div>
+          <div class="card"><h4>Compression Rules</h4><p>決定哪些回應要用 Brotli、Gzip 或 Zstandard 壓縮，或對已壓縮的檔案（例如圖片）停用壓縮。</p></div>
+          <div class="card"><h4>Custom Errors</h4><p>把 Cloudflare 的 5xx 錯誤頁、或 Origin 回的錯誤，換成自訂內容（例如品牌化的維護頁）。</p></div>
+          <div class="card accent"><h4>Snippets</h4><p>Pro 以上方案可用的「迷你 Worker」：單檔 JavaScript，最多 5 ms 執行時間、2 MB 記憶體、32 KB 程式碼。Rules 做不到、又不想開 Worker 時使用。</p></div>
+        </div>
+      </section>
+
+      <!-- ============================== 6.2 ============================== -->
+      <section id="s6-2">
+        <h2>6.2　Redirect Rules / Bulk Redirects</h2>
+
+        <h3>觀念：轉址 vs 改寫</h3>
+        <p>先分清楚兩個常被混淆的動作。<strong>轉址</strong>是 Cloudflare 直接回 <code>301</code> 給瀏覽器，請求不會到 Origin；<strong>改寫</strong>是 Cloudflare 偷偷換掉網址再交給 Origin，使用者毫無感覺。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 300" role="img" aria-label="轉址與改寫的差異">
+            <defs>
+              <marker id="ch06-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="860" height="300" class="svg-bg" rx="10"/>
+            <text x="20" y="30" class="svg-title">轉址 Redirect（網址列會變）</text>
+            <rect x="20" y="50" width="140" height="70" rx="8" class="svg-box"/>
+            <text x="90" y="90" text-anchor="middle" class="svg-text">瀏覽器</text>
+            <rect x="360" y="50" width="160" height="70" rx="8" class="svg-primary"/>
+            <text x="440" y="90" text-anchor="middle" class="svg-text-on-primary">Cloudflare</text>
+            <rect x="690" y="50" width="150" height="70" rx="8" class="svg-soft"/>
+            <text x="765" y="90" text-anchor="middle" class="svg-text-muted">Origin（沒被呼叫）</text>
+            <line x1="160" y1="68" x2="358" y2="68" class="svg-line" marker-end="url(#ch06-arrow2)"/>
+            <text x="260" y="62" text-anchor="middle" class="svg-text-muted">① GET /blog/hi</text>
+            <line x1="358" y1="104" x2="162" y2="104" class="svg-line-primary" marker-end="url(#ch06-arrow2)"/>
+            <text x="260" y="124" text-anchor="middle" class="svg-text">② 301 Location: /posts/hi</text>
+            <text x="90" y="145" text-anchor="middle" class="svg-text-muted">③ 瀏覽器再發一次 GET /posts/hi</text>
+
+            <text x="20" y="190" class="svg-title">改寫 Rewrite（網址列不變）</text>
+            <rect x="20" y="210" width="140" height="70" rx="8" class="svg-box"/>
+            <text x="90" y="250" text-anchor="middle" class="svg-text">瀏覽器</text>
+            <rect x="360" y="210" width="160" height="70" rx="8" class="svg-primary"/>
+            <text x="440" y="250" text-anchor="middle" class="svg-text-on-primary">Cloudflare</text>
+            <rect x="690" y="210" width="150" height="70" rx="8" class="svg-accent"/>
+            <text x="765" y="250" text-anchor="middle" class="svg-text-on-accent">Origin</text>
+            <line x1="160" y1="245" x2="358" y2="245" class="svg-line" marker-end="url(#ch06-arrow2)"/>
+            <text x="260" y="238" text-anchor="middle" class="svg-text-muted">GET /blog/hi</text>
+            <line x1="520" y1="245" x2="688" y2="245" class="svg-line-accent" marker-end="url(#ch06-arrow2)"/>
+            <text x="604" y="238" text-anchor="middle" class="svg-text">GET /posts/hi</text>
+          </svg>
+          <figcaption>圖 6-2　轉址多一次來回、網址列改變；改寫對使用者透明</figcaption>
+        </figure>
+
+        <h3>狀態碼怎麼選</h3>
+        <div class="table-wrap"><table>
+          <caption>表 6-2　轉址狀態碼</caption>
+          <thead><tr><th>狀態碼</th><th>意義</th><th>會不會保留 HTTP 方法</th><th>什麼時候用</th></tr></thead>
+          <tbody>
+            <tr><td><code>301</code></td><td>永久搬家</td><td>否（POST 可能變 GET）</td><td>網站改版、換網域；搜尋引擎會把排名轉移到新網址</td></tr>
+            <tr><td><code>302</code></td><td>暫時搬家</td><td>否</td><td>活動頁、維護期間暫時導走</td></tr>
+            <tr><td><code>307</code></td><td>暫時搬家</td><td><strong>是</strong></td><td>API 暫時換位置，POST 仍需是 POST</td></tr>
+            <tr><td><code>308</code></td><td>永久搬家</td><td><strong>是</strong></td><td>API 永久換位置</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：301 會被瀏覽器記住</span>
+          <p>瀏覽器會把 301/308 快取起來，之後連 Cloudflare 都不問就直接跳走。測試期間請先用 <code>302</code>，確認沒問題再改成 <code>301</code>；測試時用 <code>curl -I</code> 或無痕視窗，比較不會被快取騙到。</p>
+        </div>
+
+        <h3>Single Redirects 與 Bulk Redirects 怎麼選</h3>
+        <div class="table-wrap"><table>
+          <caption>表 6-3　Single Redirects vs Bulk Redirects</caption>
+          <thead><tr><th></th><th>Single Redirects</th><th>Bulk Redirects</th></tr></thead>
+          <tbody>
+            <tr><td>範圍</td><td>單一 Zone</td><td>整個帳號，可跨多個網域</td></tr>
+            <tr><td>目標網址</td><td>靜態或動態（萬用字元、運算式）</td><td>只能靜態（清單裡一行一對）</td></tr>
+            <tr><td>執行時機</td><td>最早，WAF 之前</td><td>WAF 之後</td></tr>
+            <tr><td>數量（Free / Pro / Business / Ent）</td><td>規則 10 / 25 / 50 / 300</td><td>規則 15 / 15 / 15 / 50；清單 5 / 5 / 5 / 25；<br>網址總數 1 萬 / 2.5 萬 / 5 萬 / 100 萬</td></tr>
+            <tr><td>適合</td><td>有規律的轉址：<code>/blog/*</code> → <code>/posts/*</code>、裸網域 → www</td><td>舊站幾千個沒規律的網址一對一搬家</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作 1：Single Redirect——舊路徑搬家（萬用字元）</h3>
+        <p>最常見的情境：<code>/blog/任何東西</code> 永久轉到 <code>/posts/同樣的東西</code>。</p>
+        <ol class="steps">
+          <li>Dashboard 進入 <code>example.com</code> → <strong>Rules</strong> → <strong>Overview</strong> → <strong>Create rule</strong> → <strong>Redirect Rule</strong>。</li>
+          <li>名稱填 <code>blog-to-posts</code>，條件選 <strong>Wildcard pattern</strong>。</li>
+          <li><strong>Request URL</strong> 填 <code>https://example.com/blog/*</code>。</li>
+          <li><strong>Target URL</strong> 填 <code>https://example.com/posts/${1}</code>（<code>${1}</code> 代表第 1 個 <code>*</code> 抓到的內容）。</li>
+          <li>Status code 先選 <code>302</code> 測試；勾選 <strong>Preserve query string</strong> 保留 <code>?page=2</code> 這類參數。</li>
+          <li>Deploy，然後用 curl 驗證：</li>
+        </ol>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> curl -sI https://example.com/blog/hello?ref=x | grep -i -E "^(HTTP|location)"
+HTTP/2 302
+location: https://example.com/posts/hello?ref=x</code></pre></div>
+
+        <p>在 Dashboard 用萬用字元建立的規則，背後其實就是運算式。切到「Expression」編輯器會看到類似：</p>
+        <div class="code"><div class="code-title">條件（Expression）</div><pre><code>http.request.full_uri <span class="k">wildcard</span> <span class="s">"https://example.com/blog/*"</span></code></pre></div>
+        <div class="code"><div class="code-title">目標網址（Dynamic expression）</div><pre><code><span class="f">wildcard_replace</span>(
+  http.request.full_uri,
+  <span class="s">"https://example.com/blog/*"</span>,
+  <span class="s">"https://example.com/posts/${1}"</span>
+)</code></pre></div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>萬用字元比對<span class="en">wildcard / strict wildcard</span></dt><dd><code>*</code> 代表「任意長度的任意字元」。<code>wildcard</code> 不分大小寫，<code>strict wildcard</code> 區分大小寫。</dd>
+          <dt>動態目標<span class="en">Dynamic redirect</span></dt><dd>目標網址用運算式「算」出來，可以引用原始請求的路徑、Query、國家等欄位。</dd>
+          <dt><code>wildcard_replace()</code></dt><dd>把來源字串依萬用字元樣式拆開，再用 <code>${1}</code>、<code>${2}</code> 組成新字串。一個運算式只能用一次。</dd>
+          <dt><code>regex_replace()</code></dt><dd>用正規表示式取代，<strong>只取代第一個符合處</strong>。需要 Business 以上方案（Free/Pro 不支援 Regex）。</dd>
+        </dl></div>
+
+        <h3>操作 2：裸網域轉 www（動態運算式）</h3>
+        <p>把 <code>example.com/任何路徑</code> 轉到 <code>www.example.com/同樣路徑</code>。Dashboard 也有現成範本「Redirect from root to WWW」，展開後就是：</p>
+        <div class="code"><div class="code-title">Single Redirect：root → www</div><pre><code><span class="c"># 條件</span>
+(http.host <span class="k">eq</span> <span class="s">"example.com"</span>)
+
+<span class="c"># 目標網址（Dynamic）</span>
+<span class="f">concat</span>(<span class="s">"https://www.example.com"</span>, http.request.uri.path)
+
+<span class="c"># Status 301，勾選 Preserve query string</span></code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：<code>www</code> 也要有 DNS 記錄</span>
+          <p>轉址的「目的地」也必須能被解析。<code>www.example.com</code> 沒有 DNS 記錄的話，使用者會被轉到一個打不開的網址。反過來，「來源」<code>example.com</code> 也必須有一筆 Proxied 記錄，請求才進得了 Cloudflare——就算 Origin 永遠不會被呼叫，也可以指向 <code>192.0.2.1</code> 這類保留位址（第 2 章）。</p>
+        </div>
+
+        <h3>操作 3：Bulk Redirects——舊站大搬家</h3>
+        <p>Bulk Redirects 分成兩個東西：<strong>清單（Bulk Redirect List）</strong>存放「來源 → 目標」的對照表，<strong>規則（Bulk Redirect Rule）</strong>決定何時啟用這份清單。兩者都在帳號層級（<strong>帳號首頁 → Bulk Redirects</strong>），不是在某個 Zone 底下。</p>
+        <ol class="steps">
+          <li>建立清單 <code>old_site</code>，可逐筆輸入，也可上傳 CSV。</li>
+          <li>每一筆設定來源、目標與參數（表 6-4）。來源網址可以省略 <code>https://</code>，省略時 http 與 https 都會符合。</li>
+          <li>建立 Bulk Redirect Rule，選擇剛才的清單並 Deploy。</li>
+        </ol>
+        <div class="code"><div class="code-title">old-site.csv（來源, 目標, 狀態碼）</div><pre><code>old.example.com/about.php,https://www.example.com/about,301
+old.example.com/news/list.php,https://www.example.com/news,301
+old.example.com/shop,https://shop.example.com,301</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 6-4　Bulk Redirect 每一筆的參數</caption>
+          <thead><tr><th>參數</th><th>預設</th><th>作用</th></tr></thead>
+          <tbody>
+            <tr><td>Status code</td><td>301</td><td>301、302、307、308 擇一</td></tr>
+            <tr><td>Preserve query string</td><td>關</td><td>保留原請求的 Query（會丟掉目標網址上原本的 Query）</td></tr>
+            <tr><td>Include subdomains</td><td>關</td><td>來源網域的子網域也一起符合</td></tr>
+            <tr><td>Subpath matching</td><td>關</td><td>來源路徑底下的子路徑也符合，例如 <code>/shop</code> 也比對 <code>/shop/item/1</code></td></tr>
+            <tr><td>Preserve path suffix</td><td>開</td><td>搭配 Subpath matching：把沒比對到的路徑尾巴接到目標後面（<code>/shop/item/1</code> → <code>shop.example.com/item/1</code>）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">要更複雜？用 Snippets 或 Workers</span>
+          <p>依 Cookie、語系、A/B 分組決定轉到哪裡這類邏輯，Rules 寫起來很彆扭。Pro 以上可以用 Snippets；任何方案都可以用 Worker 處理（第 7 章）。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 6.3 ============================== -->
+      <section id="s6-3">
+        <h2>6.3　Transform Rules（改寫 URL、Header）</h2>
+
+        <h3>觀念</h3>
+        <p>Transform Rules 是「不讓使用者知道的修改」，分成四種：</p>
+        <div class="table-wrap"><table>
+          <caption>表 6-5　Transform Rules 的四種類型</caption>
+          <thead><tr><th>類型</th><th>改什麼</th><th>Phase</th><th>常見用途</th></tr></thead>
+          <tbody>
+            <tr><td>URL Rewrite Rules</td><td>請求的路徑（path）與 Query string</td><td><code>http_request_transform</code>（WAF 之前）</td><td>漂亮網址對應到舊程式、SPA 路由</td></tr>
+            <tr><td>Request Header Transform Rules</td><td>送往 Origin 的 Request Header</td><td><code>http_request_late_transform</code>（WAF 之後）</td><td>加上 <code>X-From-CF</code>、移除不該傳到後端的 Header</td></tr>
+            <tr><td>Response Header Transform Rules</td><td>回給瀏覽器的 Response Header</td><td><code>http_response_headers_transform</code></td><td>加安全 Header、移除 <code>Server</code>、<code>X-Powered-By</code></td></tr>
+            <tr><td>Managed Transforms</td><td>一鍵開關的常用 Header 設定</td><td>內部 Phase（早於自訂 Header 規則）</td><td>加訪客國家 Header、加安全 Header</td></tr>
+          </tbody>
+        </table></div>
+        <p>數量限制：Free 10、Pro 25、Business 50、Enterprise 300；<strong>Regex 只有 Business 以上可用</strong>。Free 方案請改用 <code>wildcard_replace()</code>、<code>concat()</code> 等函式。</p>
+
+        <div class="callout warn"><span class="box-title">URL Rewrite 不能改網域</span>
+          <p>URL Rewrite 只能改「路徑」與「Query」，不能把 <code>example.com</code> 改成 <code>api.example.com</code>。要換送達的主機或 Port，請用 6.4 的 Origin Rules。</p>
+        </div>
+
+        <h3>操作 1：URL Rewrite——漂亮網址對應到舊程式</h3>
+        <p>前台要顯示 <code>/products/42</code>，但 Origin 的舊 PHP 只認得 <code>/product.php?id=42</code>。</p>
+        <ol class="steps">
+          <li><strong>Rules</strong> → <strong>Create rule</strong> → <strong>URL Rewrite Rule</strong>。</li>
+          <li>條件：<code>starts_with(http.request.uri.path, "/products/")</code>。</li>
+          <li><strong>Path</strong> 選 Rewrite to → Static：<code>/product.php</code>。</li>
+          <li><strong>Query</strong> 選 Rewrite to → Dynamic：輸入下方運算式。</li>
+        </ol>
+        <div class="code"><div class="code-title">Query 的動態運算式</div><pre><code><span class="f">wildcard_replace</span>(http.request.uri.path, <span class="s">"/products/*"</span>, <span class="s">"id=${1}"</span>)</code></pre></div>
+        <p>結果：瀏覽器看到 <code>/products/42</code>，Origin 收到 <code>/product.php?id=42</code>。</p>
+
+        <h3>操作 2：Response Header——一次補齊安全 Header</h3>
+        <p>每條 Header 規則可以有多個操作：<strong>Set static</strong>（設為固定值，已存在就覆蓋）、<strong>Set dynamic</strong>（用運算式算出值）、<strong>Add</strong>（再多加一個同名 Header，不覆蓋）、<strong>Remove</strong>（移除）。</p>
+        <div class="table-wrap"><table>
+          <caption>表 6-6　範例規則「security-headers」（條件：<code>true</code>，即所有請求）</caption>
+          <thead><tr><th>操作</th><th>Header</th><th>值</th></tr></thead>
+          <tbody>
+            <tr><td>Set static</td><td><code>X-Content-Type-Options</code></td><td><code>nosniff</code></td></tr>
+            <tr><td>Set static</td><td><code>Referrer-Policy</code></td><td><code>strict-origin-when-cross-origin</code></td></tr>
+            <tr><td>Set static</td><td><code>Permissions-Policy</code></td><td><code>camera=(), microphone=(), geolocation=()</code></td></tr>
+            <tr><td>Remove</td><td><code>X-Powered-By</code></td><td>—</td></tr>
+          </tbody>
+        </table></div>
+        <p>HSTS 不必在這裡加：第 4 章的 SSL/TLS → Edge Certificates 已有專門開關（表 4-4）。</p>
+
+        <h3>操作 3：Request Header——告訴 Origin 訪客從哪裡來</h3>
+        <p>先看 <strong>Managed Transforms</strong>（Rules → Settings / Managed Transforms），很多常見需求一鍵就有：</p>
+        <div class="table-wrap"><table>
+          <caption>表 6-7　常用 Managed Transforms</caption>
+          <thead><tr><th>名稱</th><th>方向</th><th>效果</th></tr></thead>
+          <tbody>
+            <tr><td>Add visitor location headers</td><td>Request</td><td>加上 <code>cf-ipcity</code>、<code>cf-ipcountry</code>、<code>cf-iplatitude</code> 等 Header</td></tr>
+            <tr><td>Add “True-Client-IP” header</td><td>Request</td><td>把訪客 IP 放進 <code>True-Client-IP</code>（等同 <code>CF-Connecting-IP</code>，給只認這個名字的舊系統用）</td></tr>
+            <tr><td>Remove visitor IP headers</td><td>Request</td><td>不把訪客 IP 傳給 Origin（隱私需求）</td></tr>
+            <tr><td>Add TLS client auth headers</td><td>Request</td><td>把 mTLS 用戶端憑證驗證結果傳給 Origin（第 4 章）</td></tr>
+            <tr><td>Add security headers</td><td>Response</td><td>加上 <code>X-Content-Type-Options</code>、<code>X-Frame-Options</code> 等常見安全 Header</td></tr>
+            <tr><td>Remove “X-Powered-By” headers</td><td>Response</td><td>移除洩漏後端技術的 Header</td></tr>
+          </tbody>
+        </table></div>
+        <p>自訂 Request Header 的典型例子：加一個只有 Cloudflare 知道的密語，讓 Origin 能粗略判斷「請求是不是真的從 Cloudflare 來」。</p>
+        <div class="code"><div class="code-title">Request Header Transform Rule</div><pre><code><span class="c"># 條件</span>
+(http.host <span class="k">eq</span> <span class="s">"api.example.com"</span>)
+
+<span class="c"># 動作：Set static</span>
+X-Origin-Auth: s3cr3t-value-rotate-me
+
+<span class="c"># 動作：Set dynamic（把國家代碼傳給後端做語系判斷）</span>
+X-Visitor-Country: ip.src.country</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：密語 Header 不等於真正的驗證</span>
+          <p>固定字串的 Header 一旦外洩就失效，而且 Cloudflare 不會替你輪換。它只能當作「額外一層」。真正鎖住 Origin 請用第 4 章的 Authenticated Origin Pulls，或第 12 章的 Tunnel。</p>
+        </div>
+
+        <h3>兌現第 3 章的承諾：移除 <code>utm_*</code> 參數</h3>
+        <p>第 3 章提過，<code>?utm_source=fb</code> 這類追蹤參數會讓 Cache Key 碎片化。用 Transform Rules 處理有兩個限制：<code>regex_replace()</code> 需要 Business 以上，而且<strong>只會取代第一個符合處</strong>，無法一次清掉多個 <code>utm_*</code>。</p>
+        <div class="code"><div class="code-title">URL Rewrite（Business+）：只移除第一個 utm 參數</div><pre><code><span class="c"># 條件</span>
+(http.request.uri.query <span class="k">contains</span> <span class="s">"utm_"</span>)
+
+<span class="c"># Query → Rewrite to → Dynamic</span>
+<span class="f">regex_replace</span>(http.request.uri.query, <span class="s">"(^|&amp;)utm_[^&amp;]*"</span>, <span class="s">""</span>)</code></pre></div>
+        <p>需要完整清乾淨時，用程式處理比較可靠。下面的程式在 Worker 裡可以直接使用（第 7 章會教如何部署）；拿掉型別標註後，也可以貼進 Snippets：</p>
+        <div class="code"><div class="code-title">src/strip-utm.ts</div><pre><code><span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request: <span class="t">Request</span>): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(request.url);
+    <span class="k">const</span> keys = [...url.searchParams.<span class="f">keys</span>()];
+    <span class="k">let</span> changed = <span class="k">false</span>;
+
+    <span class="k">for</span> (<span class="k">const</span> key <span class="k">of</span> keys) {
+      <span class="k">if</span> (key.<span class="f">toLowerCase</span>().<span class="f">startsWith</span>(<span class="s">"utm_"</span>)) {
+        url.searchParams.<span class="f">delete</span>(key);
+        changed = <span class="k">true</span>;
+      }
+    }
+
+    <span class="c">// 沒有 utm 參數就原封不動送出，省下建立新 Request 的成本</span>
+    <span class="k">if</span> (!changed) <span class="k">return</span> <span class="f">fetch</span>(request);
+<span class="hl">    <span class="k">return</span> <span class="f">fetch</span>(<span class="k">new</span> <span class="t">Request</span>(url.<span class="f">toString</span>(), request));</span>
+  },
+};</code></pre></div>
+        <p>這是「改寫」：瀏覽器網址列仍保有 <code>utm_*</code>（Google Analytics 照樣讀得到），只有快取與 Origin 看到乾淨的網址。若只是為了快取命中率，第 3 章 Cache Rules 的 Cache Key 設定（排除特定 Query 參數）也是選項。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：規則看不到前一條規則的修改</span>
+          <p>同一 Phase 內，所有規則都用「進入 Phase 時」的原始值比對。例如規則 A 把 <code>/old</code> 改成 <code>/new</code>，規則 B 的條件寫 <code>path eq "/new"</code>，B 並<strong>不會</strong>因此符合。要串接時，請把邏輯合併成一條規則。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 6.4 ============================== -->
+      <section id="s6-4">
+        <h2>6.4　Origin Rules、Configuration Rules</h2>
+
+        <h3>Origin Rules：改變「送去哪裡、怎麼送」</h3>
+        <p>DNS 記錄決定了一個網域的 Origin。Origin Rules 則可以針對<strong>部分請求</strong>，換掉回源的目標。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 860 270" role="img" aria-label="Origin Rules 依路徑把請求送到不同 Port 與主機">
+            <defs>
+              <marker id="ch06-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="860" height="270" class="svg-bg" rx="10"/>
+            <rect x="20" y="100" width="150" height="70" rx="8" class="svg-box"/>
+            <text x="95" y="130" text-anchor="middle" class="svg-text">瀏覽器</text>
+            <text x="95" y="152" text-anchor="middle" class="svg-text-muted">https:443</text>
+
+            <rect x="250" y="70" width="210" height="130" rx="8" class="svg-primary"/>
+            <text x="355" y="100" text-anchor="middle" class="svg-text-on-primary">Cloudflare</text>
+            <text x="355" y="128" text-anchor="middle" class="svg-text-on-primary">Origin Rules</text>
+            <text x="355" y="156" text-anchor="middle" class="svg-text-on-primary">/api/* → Port 8443</text>
+            <text x="355" y="180" text-anchor="middle" class="svg-text-on-primary">/img/* → 其他主機</text>
+
+            <rect x="580" y="25" width="260" height="60" rx="8" class="svg-soft"/>
+            <text x="710" y="50" text-anchor="middle" class="svg-text">203.0.113.10:443</text>
+            <text x="710" y="72" text-anchor="middle" class="svg-text-muted">預設（DNS 記錄）</text>
+
+            <rect x="580" y="105" width="260" height="60" rx="8" class="svg-accent"/>
+            <text x="710" y="130" text-anchor="middle" class="svg-text-on-accent">203.0.113.10:8443</text>
+            <text x="710" y="152" text-anchor="middle" class="svg-text-on-accent">Destination Port（全方案）</text>
+
+            <rect x="580" y="185" width="260" height="60" rx="8" class="svg-soft-accent"/>
+            <text x="710" y="210" text-anchor="middle" class="svg-text">assets.example.com</text>
+            <text x="710" y="232" text-anchor="middle" class="svg-text-muted">DNS record + Host（Enterprise）</text>
+
+            <line x1="170" y1="135" x2="248" y2="135" class="svg-line" marker-end="url(#ch06-arrow3)"/>
+            <line x1="460" y1="100" x2="578" y2="55" class="svg-line" marker-end="url(#ch06-arrow3)"/>
+            <line x1="460" y1="135" x2="578" y2="135" class="svg-line-accent" marker-end="url(#ch06-arrow3)"/>
+            <line x1="460" y1="170" x2="578" y2="215" class="svg-line svg-dash" marker-end="url(#ch06-arrow3)"/>
+          </svg>
+          <figcaption>圖 6-3　Origin Rules：對外只開 443，對內依路徑送到不同 Port 或主機</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 6-8　Origin Rules 可覆寫的項目</caption>
+          <thead><tr><th>覆寫項目</th><th>作用</th><th>方案</th><th>注意</th></tr></thead>
+          <tbody>
+            <tr><td>Destination Port</td><td>改回源 Port（1～65535）</td><td><span class="tag">全方案</span></td><td>不受第 2 章「Proxied 可用 Port 清單」限制，因為那是對外 Port</td></tr>
+            <tr><td>DNS record</td><td>改送到另一個主機名稱</td><td><span class="tag accent">Enterprise</span></td><td>目標必須是同一個 Cloudflare 帳號下的主機名稱，通常要搭配 Host 覆寫</td></tr>
+            <tr><td>Host header</td><td>改送給 Origin 的 <code>Host</code></td><td><span class="tag accent">Enterprise</span></td><td>會連帶把 SNI 改成同值；不影響 Workers Route 的比對</td></tr>
+            <tr><td>SNI</td><td>改 TLS 握手時的 SNI</td><td><span class="tag accent">Enterprise</span></td><td>只能用固定值，必須是同帳號的主機名稱</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：兌現第 2 章的承諾——API 走 8443</h3>
+        <p>後端 Node 服務聽 <code>8443</code>，但瀏覽器只連 <code>https://example.com/api/...</code>（443）：</p>
+        <ol class="steps">
+          <li><strong>Rules</strong> → <strong>Create rule</strong> → <strong>Origin Rule</strong>，名稱 <code>api-to-8443</code>。</li>
+          <li>條件：<code>starts_with(http.request.uri.path, "/api/")</code>。</li>
+          <li><strong>Destination Port</strong> → Rewrite to → <code>8443</code>，Deploy。</li>
+          <li>Origin 防火牆的 8443 只允許 Cloudflare IP 範圍連入，避免被人繞過 Cloudflare 直接打。</li>
+        </ol>
+
+        <div class="callout warn"><span class="box-title">陷阱：加密模式也要配合</span>
+          <p>如果 SSL/TLS 模式是 Full (strict)（第 4 章），8443 上的服務也必須提供有效憑證（例如 Origin CA 憑證），否則會出現 526。8443 若只跑 HTTP，請用 Configuration Rules 把這個路徑的 SSL 設成 Flexible，而不是降低整個 Zone 的安全等級——但更好的做法是讓 8443 也跑 HTTPS。</p>
+        </div>
+
+        <div class="callout note"><span class="box-title">Cloud Connector：回源到雲端儲存</span>
+          <p>想讓 <code>/assets/*</code> 直接從 AWS S3、Google Cloud Storage 或 Azure Blob 取檔時，Cloud Connector 會幫你處理 Host Header 與簽章等細節。只用 Cloudflare 自家儲存的話，第 9 章的 R2 更直接。</p>
+        </div>
+
+        <h3>Configuration Rules：針對部分請求開關功能</h3>
+        <p>Zone 的各種開關（Rocket Loader、Email Obfuscation……）原本是「全站一體適用」。Configuration Rules 讓你對<strong>符合條件的請求</strong>覆寫設定。數量限制同樣是 10 / 25 / 50 / 300。</p>
+        <div class="table-wrap"><table>
+          <caption>表 6-9　Configuration Rules 常用設定</caption>
+          <thead><tr><th>設定</th><th>說明</th><th>典型用法</th></tr></thead>
+          <tbody>
+            <tr><td>Rocket Loader</td><td>延後載入 JavaScript 以加速首屏</td><td>後台、SPA 常因此壞掉 → 對 <code>/admin</code> 關閉</td></tr>
+            <tr><td>Email Obfuscation</td><td>把頁面上的 Email 改寫成防爬格式</td><td>API 回傳 HTML 片段時關閉，避免內容被改</td></tr>
+            <tr><td>Automatic HTTPS Rewrites</td><td>把頁面裡的 <code>http://</code> 連結改成 <code>https://</code>（第 4 章）</td><td>個別路徑關閉</td></tr>
+            <tr><td>SSL</td><td>覆寫加密模式（第 4 章表 4-1）</td><td>舊子系統暫時用 Full</td></tr>
+            <tr><td>I'm Under Attack</td><td>對符合的請求啟用最嚴格的挑戰模式（第 5 章）</td><td>只對 <code>/login</code> 開啟</td></tr>
+            <tr><td>Browser Integrity Check</td><td>擋掉 Header 可疑的請求</td><td>給 Webhook 端點關閉，避免誤擋</td></tr>
+            <tr><td>Polish</td><td>圖片壓縮（付費方案）</td><td>只對 <code>/images/</code> 開啟</td></tr>
+            <tr><td>Hotlink Protection</td><td>禁止其他網站直接嵌入你的圖片</td><td>只保護特定目錄</td></tr>
+            <tr><td>Disable Zaraz / Disable RUM</td><td>關閉第三方工具載入、真實使用者監測</td><td>API 或後台路徑關閉</td></tr>
+            <tr><td>Request / Response Body Buffering</td><td>控制是否先收完 Body 再轉送</td><td>串流、大檔上傳</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="code"><div class="code-title">範例：Webhook 端點放寬檢查</div><pre><code><span class="c"># 條件</span>
+(http.request.uri.path <span class="k">eq</span> <span class="s">"/webhooks/stripe"</span> <span class="k">and</span> http.request.method <span class="k">eq</span> <span class="s">"POST"</span>)
+
+<span class="c"># 設定</span>
+Browser Integrity Check: Off
+Rocket Loader: Off
+Email Obfuscation: Off</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Configuration Rules 不是 WAF 例外</span>
+          <p>關掉 Browser Integrity Check 不代表 WAF Managed Rules、Bot 偵測也會放行。Webhook 被 WAF 擋時，請用第 5 章的 WAF「Skip」動作建立例外，並盡量用來源 IP（<code>ip.src in $stripe_ips</code>）限縮範圍。</p>
+        </div>
+
+        <h3>進階：用 API 管理規則（Infrastructure as Code）</h3>
+        <p>規則多了以後，在 Dashboard 點來點去容易出錯，也無法 Code Review。所有 Rules 都可以透過 <strong>Rulesets API</strong> 管理：每個 Phase 對應一個「入口規則集」。下面的腳本把 6.2 的 root → www 與 6.4 的 API Port 規則寫成程式碼。</p>
+        <div class="code"><div class="code-title">scripts/apply-rules.ts</div><pre><code><span class="c">// 執行：npx tsx scripts/apply-rules.ts</span>
+<span class="c">// Token 權限：Zone → Single Redirect → Edit、Zone → Origin Rules → Edit（或 Zone → Zone Rulesets → Edit）</span>
+<span class="k">const</span> ZONE_ID = process.env.CF_ZONE_ID!;
+<span class="k">const</span> TOKEN = process.env.CLOUDFLARE_API_TOKEN!;
+<span class="k">const</span> API = <span class="s">`https://api.cloudflare.com/client/v4/zones/</span>${ZONE_ID}<span class="s">/rulesets/phases`</span>;
+
+<span class="k">type</span> <span class="t">Rule</span> = {
+  ref: <span class="t">string</span>;          <span class="c">// 穩定 ID，讓重複執行時能辨認同一條規則</span>
+  description: <span class="t">string</span>;
+  expression: <span class="t">string</span>;
+  action: <span class="t">string</span>;
+  action_parameters: <span class="t">Record</span>&lt;<span class="t">string</span>, <span class="t">unknown</span>&gt;;
+};
+
+<span class="k">async</span> <span class="k">function</span> <span class="f">putPhase</span>(phase: <span class="t">string</span>, rules: <span class="t">Rule</span>[]): <span class="t">Promise</span>&lt;<span class="t">void</span>&gt; {
+<span class="hl">  <span class="c">// 注意：PUT 會「整批取代」這個 Phase 的所有規則</span></span>
+  <span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">`</span>${API}<span class="s">/</span>${phase}<span class="s">/entrypoint`</span>, {
+    method: <span class="s">"PUT"</span>,
+    headers: { Authorization: <span class="s">`Bearer </span>${TOKEN}<span class="s">`</span>, <span class="s">"Content-Type"</span>: <span class="s">"application/json"</span> },
+    body: <span class="t">JSON</span>.<span class="f">stringify</span>({ rules }),
+  });
+  <span class="k">const</span> data = (<span class="k">await</span> res.<span class="f">json</span>()) <span class="k">as</span> { success: <span class="t">boolean</span>; errors: <span class="t">unknown</span>[] };
+  <span class="k">if</span> (!data.success) <span class="k">throw</span> <span class="k">new</span> <span class="t">Error</span>(<span class="s">`</span>${phase}<span class="s">: </span>${<span class="t">JSON</span>.<span class="f">stringify</span>(data.errors)}<span class="s">`</span>);
+  console.<span class="f">log</span>(<span class="s">`✓ </span>${phase}<span class="s">（</span>${rules.length}<span class="s"> 條）`</span>);
+}
+
+<span class="k">await</span> <span class="f">putPhase</span>(<span class="s">"http_request_dynamic_redirect"</span>, [
+  {
+    ref: <span class="s">"root_to_www"</span>,
+    description: <span class="s">"root → www"</span>,
+    expression: <span class="s">'(http.host eq "example.com")'</span>,
+    action: <span class="s">"redirect"</span>,
+    action_parameters: {
+      from_value: {
+        status_code: 301,
+        target_url: { expression: <span class="s">'concat("https://www.example.com", http.request.uri.path)'</span> },
+        preserve_query_string: <span class="k">true</span>,
+      },
+    },
+  },
+]);
+
+<span class="k">await</span> <span class="f">putPhase</span>(<span class="s">"http_request_origin"</span>, [
+  {
+    ref: <span class="s">"api_to_8443"</span>,
+    description: <span class="s">"/api/* → 8443"</span>,
+    expression: <span class="s">'starts_with(http.request.uri.path, "/api/")'</span>,
+    action: <span class="s">"route"</span>,
+    action_parameters: { origin: { port: 8443 } },
+  },
+]);</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 6-10　各產品在 API 中的 Phase 與 action</caption>
+          <thead><tr><th>產品</th><th>Phase</th><th>action</th><th>action_parameters 重點</th></tr></thead>
+          <tbody>
+            <tr><td>Single Redirects</td><td><code>http_request_dynamic_redirect</code></td><td><code>redirect</code></td><td><code>from_value.target_url</code>、<code>status_code</code></td></tr>
+            <tr><td>URL Rewrite</td><td><code>http_request_transform</code></td><td><code>rewrite</code></td><td><code>uri.path</code>、<code>uri.query</code></td></tr>
+            <tr><td>Request Header</td><td><code>http_request_late_transform</code></td><td><code>rewrite</code></td><td><code>headers.{名稱}.operation</code>（set / add / remove）</td></tr>
+            <tr><td>Response Header</td><td><code>http_response_headers_transform</code></td><td><code>rewrite</code></td><td>同上</td></tr>
+            <tr><td>Configuration Rules</td><td><code>http_config_settings</code></td><td><code>set_config</code></td><td>例如 <code>{ "rocket_loader": false }</code></td></tr>
+            <tr><td>Origin Rules</td><td><code>http_request_origin</code></td><td><code>route</code></td><td><code>origin.port</code>、<code>origin.host</code>、<code>host_header</code>、<code>sni.value</code></td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout warn"><span class="box-title">陷阱：PUT entrypoint 會清掉 Dashboard 上手動加的規則</span>
+          <p>一旦決定用程式碼管理某個 Phase，就要「全部」放進程式碼，並告訴團隊不要再到 Dashboard 手動改，否則下次執行腳本時，手動加的規則會被覆蓋。只想追加一條時，改用 <code>POST /zones/{zone_id}/rulesets/{ruleset_id}/rules</code>。正式專案常用 Terraform 的 <code>cloudflare_ruleset</code> 資源達到相同效果。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 6.5 ============================== -->
+      <section id="s6-5">
+        <h2>6.5　從舊版 Page Rules 遷移</h2>
+
+        <h3>為什麼要搬</h3>
+        <p><strong>Page Rules</strong> 是 Cloudflare 早期的萬用規則：一條規則 = 一個網址樣式（例如 <code>example.com/admin/*</code>）+ 一堆設定。它好用但有不少問題：Free 只有 3 條、只能用網址比對（不能看國家、Header、Cookie）、一條規則混了快取、安全、轉址等不同性質的設定。Cloudflare 已把它的功能拆到前面介紹的各個新產品，並宣布會<strong>自動遷移</strong>既有的 Page Rules（官方時程寫「2025 年底或之後」，實施前會事先通知）。新專案請一律使用新版 Rules。</p>
+
+        <h3>關鍵差異：第一條贏 vs 最後一條贏</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 860 270" role="img" aria-label="Page Rules 第一條符合即停止，新版 Rules 疊加且最後一條贏">
+            <defs>
+              <marker id="ch06-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="860" height="270" class="svg-bg" rx="10"/>
+            <text x="215" y="30" text-anchor="middle" class="svg-title">Page Rules：第一條符合就停</text>
+            <text x="645" y="30" text-anchor="middle" class="svg-title">新版 Rules：全部疊加，最後一條贏</text>
+            <line x1="430" y1="15" x2="430" y2="255" class="svg-line svg-dash"/>
+
+            <rect x="40" y="50" width="350" height="50" rx="8" class="svg-primary"/>
+            <text x="215" y="80" text-anchor="middle" class="svg-text-on-primary">#1 /admin/*　Cache Level: Bypass ✓</text>
+            <rect x="40" y="120" width="350" height="50" rx="8" class="svg-soft"/>
+            <text x="215" y="150" text-anchor="middle" class="svg-text-muted">#2 /*　Rocket Loader: Off（不執行）</text>
+            <text x="215" y="210" text-anchor="middle" class="svg-text">請求 /admin/x → 只套用 #1</text>
+            <text x="215" y="235" text-anchor="middle" class="svg-text-muted">順序越前面＝越具體的規則</text>
+
+            <rect x="470" y="50" width="350" height="50" rx="8" class="svg-primary"/>
+            <text x="645" y="80" text-anchor="middle" class="svg-text-on-primary">#1 true　Rocket Loader: On ✓</text>
+            <rect x="470" y="120" width="350" height="50" rx="8" class="svg-accent"/>
+            <text x="645" y="150" text-anchor="middle" class="svg-text-on-accent">#2 /admin/*　Rocket Loader: Off ✓</text>
+            <line x1="645" y1="100" x2="645" y2="118" class="svg-line" marker-end="url(#ch06-arrow4)"/>
+            <text x="645" y="210" text-anchor="middle" class="svg-text">請求 /admin/x → 兩條都套，結果 Off</text>
+            <text x="645" y="235" text-anchor="middle" class="svg-text-muted">順序越後面＝越具體的規則</text>
+          </svg>
+          <figcaption>圖 6-4　搬家時，規則的排列順序要「反過來」思考</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 6-11　Page Rules 與新版 Rules 的差異</caption>
+          <thead><tr><th></th><th>Page Rules</th><th>新版 Rules</th></tr></thead>
+          <tbody>
+            <tr><td>比對方式</td><td>只能用網址樣式（<code>*</code>）</td><td>完整運算式：路徑、Header、國家、Cookie……</td></tr>
+            <tr><td>多條符合時</td><td>只套用第一條</td><td>依序疊加，同一設定由最後一條決定</td></tr>
+            <tr><td>動作的順序</td><td>同一條規則內可自訂</td><td>由 Phase 固定順序決定</td></tr>
+            <tr><td>同時存在時</td><td colspan="2">新版 Rules <strong>優先</strong>；例如 Cache Rules 會蓋過 Page Rules 的同類快取設定</td></tr>
+            <tr><td>Worker 處理的請求</td><td>Page Rules 的動作會被抑制</td><td>新版 Rules 照樣執行</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>設定對照表</h3>
+        <div class="table-wrap"><table>
+          <caption>表 6-12　Page Rules 設定 → 新版產品</caption>
+          <thead><tr><th>Page Rules 設定</th><th>改用</th></tr></thead>
+          <tbody>
+            <tr><td>Forwarding URL、Always Use HTTPS</td><td>Redirect Rules（Single Redirects）</td></tr>
+            <tr><td>Cache Level、Edge Cache TTL、Browser Cache TTL、Cache Key、Cache on/Bypass Cache on Cookie、Cache Deception Armor、Origin Cache Control、Query String Sort、Respect Strong ETags 等</td><td>Cache Rules（第 3 章）</td></tr>
+            <tr><td>Rocket Loader、Polish、Email Obfuscation、Security Level、SSL、Browser Integrity Check、Automatic HTTPS Rewrites、Opportunistic Encryption、Disable Apps、Disable Zaraz</td><td>Configuration Rules</td></tr>
+            <tr><td>Host Header Override、Resolve Override</td><td>Origin Rules</td></tr>
+            <tr><td>IP Geolocation Header、True Client IP Header</td><td>Transform Rules（Managed Transforms）</td></tr>
+            <tr><td>Disable Security、Disable Performance、Web Application Firewall、Disable Railgun、Response Buffering</td><td>已淘汰，不遷移（部分可用 Configuration Rules、WAF 例外取代）</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作：手動遷移一條典型 Page Rule</h3>
+        <p>假設舊規則是：</p>
+        <div class="code"><div class="code-title">舊 Page Rule</div><pre><code>URL：example.com/admin/*
+設定：Cache Level = Bypass、Rocket Loader = Off、Security Level = High</code></pre></div>
+        <p>拆成新版規則：</p>
+        <ol class="steps">
+          <li><strong>Cache Rules</strong>：條件 <code>http.host eq "example.com" and starts_with(http.request.uri.path, "/admin/")</code>，動作 Bypass cache。</li>
+          <li><strong>Configuration Rules</strong>：同樣條件，Rocket Loader 設為 Off。</li>
+          <li>Security Level：新版的安全等級已改由 WAF 與 Bot 設定處理；想讓後台更嚴格，在第 5 章的 WAF Custom Rules 加一條 Managed Challenge，或在 Configuration Rules 對 <code>/admin</code> 開 I'm Under Attack。</li>
+          <li>用 Trace 測 <code>https://example.com/admin/x</code>，確認新規則都命中後，<strong>停用</strong>（先不要刪）舊 Page Rule，觀察一兩天再刪除。</li>
+        </ol>
+
+        <div class="callout tip"><span class="box-title">遷移檢查清單</span>
+          <p>① 匯出或截圖現有 Page Rules 留底；② 依表 6-12 拆分；③ 把「越具體的規則放越後面」；④ 原本的網址樣式 <code>*</code> 在新版要寫成 <code>wildcard</code> 運算子或 <code>starts_with()</code>；⑤ 注意 Page Rules 的網址樣式預設同時比對 http 與 https，新版用 <code>http.host</code> + 路徑比對可避免遺漏；⑥ 停用舊規則觀察後再刪除。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：新舊並存時新版優先</span>
+          <p>只搬了一半時，新版規則會蓋過舊 Page Rule 的同類設定。例如你剛建了一條「全站 Cache Rule」，舊 Page Rule 裡的 <code>/admin/*</code> Bypass 可能就被蓋掉，後台頁面被快取。遷移時請以「一個網址樣式」為單位，一次搬完。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>Rules 是「條件 + 動作」的免寫程式 Edge 設定，記錄必須是 Proxied 才會生效。</li>
+          <li>各產品依固定 Phase 順序執行：Single Redirects 最早（WAF 前），Bulk Redirects 在 WAF 後；URL Rewrite 在 WAF 前，Request Header 改寫在 WAF 後。</li>
+          <li>同一 Phase 內規則會疊加、「最後一條贏」，而且比對用的是原始值；轉址則是第一條符合就停止。</li>
+          <li>轉址（網址列會變）用 Redirect Rules；改寫（使用者無感）用 Transform Rules。有規律用 Single Redirects，大量一對一用 Bulk Redirects。</li>
+          <li>Origin Rules 的 Destination Port 全方案可用；Host / DNS / SNI 覆寫需要 Enterprise。Configuration Rules 讓你對部分路徑開關 Zone 功能。</li>
+          <li>Free/Pro 沒有 Regex，善用 <code>wildcard_replace()</code>、<code>concat()</code>；複雜邏輯交給 Snippets 或 Workers。</li>
+          <li>Page Rules 將被自動遷移；手動搬家時注意「第一條贏 → 最後一條贏」，並用 Trace 驗證。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>建立 Single Redirect：<code>/docs/*</code> 以 302 轉到 <code>/guide/${1}</code> 並保留 Query，用 <code>curl -I</code> 驗證，最後改成 301。</li>
+          <li>建立 Response Header Transform Rule，加入 <code>X-Content-Type-Options: nosniff</code> 並移除 <code>X-Powered-By</code>；用瀏覽器 DevTools 的 Network 分頁確認。</li>
+          <li>開啟 Managed Transform「Add visitor location headers」，在 Origin 印出 <code>cf-ipcountry</code>。</li>
+          <li>寫一條 Configuration Rule：<code>/admin/</code> 底下關閉 Rocket Loader 與 Email Obfuscation，再用 Trace 確認命中。</li>
+          <li>思考題：你寫了 URL Rewrite 把 <code>/old</code> 改成 <code>/new</code>，又寫了 WAF Custom Rule 封鎖 <code>/new</code>。請問瀏覽器請求 <code>/old</code> 會不會被擋？（提示：看圖 6-1 的順序）</li>
+          <li>進階：修改 <code>scripts/apply-rules.ts</code>，加入 <code>http_config_settings</code> Phase 的規則，用 API 完成第 4 題。</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

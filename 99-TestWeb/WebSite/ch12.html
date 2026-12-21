@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 12 章　Zero Trust｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch12">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第四部　Zero Trust 與維運</p>
+        <h1>第 12 章　Zero Trust</h1>
+        <p class="chapter-lead">不開防火牆埠，用 Tunnel 把內部服務接上 Cloudflare，再用 Access 替每個系統加上「先驗證身分才能進來」的門禁。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說得出 Zero Trust 和傳統「城堡護城河」VPN 模型差在哪裡，也看得懂 Cloudflare One 的元件分工。</li>
+        <li>能用 <code>cloudflared</code> 建立 Tunnel，把只聽 <code>localhost</code> 的服務發布成公開網址，並把 Origin 防火牆的入站埠全部關掉。</li>
+        <li>能用 Access 替內部網站加上 SSO 登入，會設定 Policy、Service Token，也會在 Worker 裡驗證 Access JWT。</li>
+        <li>知道 Gateway 和 WARP 用戶端負責什麼，以及什麼時候需要它們。</li>
+      </ul></div>
+
+      <!-- ===================== 12.1 ===================== -->
+      <section id="s12-1">
+        <h2>12.1　Zero Trust 觀念與 Cloudflare One 架構</h2>
+
+        <h3>傳統做法：城堡與護城河</h3>
+        <p>很多公司的內部系統（後台、Grafana、Jenkins、資料庫管理工具）是這樣保護的：系統放在公司內網，外面的人連不進來；員工在家要用，就先連 <span class="term" title="Virtual Private Network，虛擬私人網路。讓遠端電腦像是插在公司內網上一樣。">VPN</span>。這種模型叫「城堡與護城河」：牆外不信任，<strong>牆內全部信任</strong>。</p>
+        <p>問題就出在「牆內全部信任」：</p>
+        <ul>
+          <li>只要一台筆電中毒或一組 VPN 帳密外洩，攻擊者進到內網後就能到處掃描、橫向移動（Lateral Movement）。</li>
+          <li>VPN 通常是「全有或全無」。外包廠商只需要看一個系統，連上 VPN 後卻能碰到整個網段。</li>
+          <li>Origin 要對外開埠，或者要維護 VPN 閘道。這些設備本身就是攻擊目標，VPN 設備的漏洞每年都上新聞。</li>
+        </ul>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>傳統 VPN 像社區大門：刷卡進了大門，每一戶的門都沒鎖。Zero Trust 像飯店：進大廳不用卡，但電梯、每個樓層、每個房間都要刷卡，而且房卡只開你的那一間，到期就失效。</p>
+        </div>
+
+        <h3>Zero Trust 的三個原則</h3>
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>零信任<span class="en">Zero Trust</span></dt>
+          <dd>不因為「你在內網」或「你連上 VPN」就信任你。每一次存取都重新檢查：你是誰、用什麼裝置、這個資源你能不能用。</dd>
+          <dt>ZTNA<span class="en">Zero Trust Network Access</span></dt>
+          <dd>用零信任原則取代 VPN 的「遠端存取內部應用程式」方案。Cloudflare 的 ZTNA 產品就是 Access。</dd>
+          <dt>身分提供者<span class="en">Identity Provider, IdP</span></dt>
+          <dd>負責「證明你是誰」的系統，例如 Google Workspace、Microsoft Entra ID（舊名 Azure AD）、Okta、GitHub。</dd>
+          <dt>SSO<span class="en">Single Sign-On</span></dt>
+          <dd>單一登入：登入一次 IdP，就能使用多個系統，不必每個系統各記一組密碼。</dd>
+          <dt>最小權限<span class="en">Least Privilege</span></dt>
+          <dd>只給完成工作所需的最小存取範圍，例如只開放「這一個應用程式」，而不是「整個網段」。</dd>
+        </dl></div>
+        <ol>
+          <li><strong>明確驗證</strong>：每個請求都要帶身分，並且通過驗證。</li>
+          <li><strong>最小權限</strong>：一個應用程式設一條規則，不開放整個網路。</li>
+          <li><strong>假設已被入侵</strong>：預設內網也不安全，所以要有記錄、有稽核，權限要能隨時撤銷。</li>
+        </ol>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="傳統 VPN 與 Zero Trust 比較">
+            <defs>
+              <marker id="ch12-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="300" class="svg-bg"/>
+            <text x="190" y="30" text-anchor="middle" class="svg-title">傳統：VPN（城堡與護城河）</text>
+            <text x="570" y="30" text-anchor="middle" class="svg-title">Zero Trust：每個應用程式各自把關</text>
+
+            <!-- left -->
+            <rect x="20" y="120" width="70" height="40" rx="6" class="svg-box"/>
+            <text x="55" y="145" text-anchor="middle" class="svg-text">員工</text>
+            <rect x="120" y="60" width="250" height="210" rx="10" class="svg-soft svg-dash"/>
+            <text x="245" y="82" text-anchor="middle" class="svg-text-muted">內網（進來就全部信任）</text>
+            <rect x="130" y="120" width="60" height="40" rx="6" class="svg-accent"/>
+            <text x="160" y="145" text-anchor="middle" class="svg-text-on-accent">VPN</text>
+            <rect x="240" y="100" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="295" y="122" text-anchor="middle" class="svg-text">後台</text>
+            <rect x="240" y="150" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="295" y="172" text-anchor="middle" class="svg-text">資料庫</text>
+            <rect x="240" y="200" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="295" y="222" text-anchor="middle" class="svg-text">其他所有主機</text>
+            <line x1="90" y1="140" x2="128" y2="140" class="svg-line" marker-end="url(#ch12-arrow1)"/>
+            <line x1="190" y1="135" x2="238" y2="117" class="svg-line" marker-end="url(#ch12-arrow1)"/>
+            <line x1="190" y1="140" x2="238" y2="167" class="svg-line" marker-end="url(#ch12-arrow1)"/>
+            <line x1="190" y1="145" x2="238" y2="217" class="svg-line" marker-end="url(#ch12-arrow1)"/>
+
+            <!-- right -->
+            <rect x="400" y="140" width="70" height="40" rx="6" class="svg-box"/>
+            <text x="435" y="165" text-anchor="middle" class="svg-text">員工</text>
+            <rect x="500" y="70" width="100" height="180" rx="8" class="svg-primary"/>
+            <text x="550" y="140" text-anchor="middle" class="svg-text-on-primary">Cloudflare</text>
+            <text x="550" y="160" text-anchor="middle" class="svg-text-on-primary">身分 + 裝置</text>
+            <text x="550" y="178" text-anchor="middle" class="svg-text-on-primary">逐一檢查</text>
+            <line x1="470" y1="160" x2="498" y2="160" class="svg-line" marker-end="url(#ch12-arrow1)"/>
+            <rect x="630" y="80" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="685" y="102" text-anchor="middle" class="svg-text">後台 ✔</text>
+            <rect x="630" y="143" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="685" y="165" text-anchor="middle" class="svg-text">資料庫 ✘</text>
+            <rect x="630" y="206" width="110" height="34" rx="6" class="svg-box"/>
+            <text x="685" y="228" text-anchor="middle" class="svg-text">其他 ✘</text>
+            <line x1="600" y1="110" x2="628" y2="97" class="svg-line-primary" marker-end="url(#ch12-arrow1)"/>
+            <line x1="600" y1="160" x2="628" y2="160" class="svg-line svg-dash"/>
+            <line x1="600" y1="210" x2="628" y2="223" class="svg-line svg-dash"/>
+            <text x="570" y="285" text-anchor="middle" class="svg-text-muted">只開放有權限的那一個應用程式</text>
+          </svg>
+          <figcaption>圖 12-1　VPN 一次開放整個內網；Zero Trust 依「人 × 裝置 × 應用程式」逐一授權</figcaption>
+        </figure>
+
+        <h3>Cloudflare One 是什麼</h3>
+        <p><strong>Cloudflare One</strong> 是 Cloudflare 的 <span class="term" title="Secure Access Service Edge，把網路連線與安全功能整合成雲端服務。第 1 章已簡介。">SASE</span> 平台總稱，舊稱「Cloudflare Zero Trust」，Dashboard 裡兩個名字都會看到。它在 Dashboard 有獨立的入口（Zero Trust / Cloudflare One），第一次進去要設定一個 <strong>Team name</strong>，之後你的登入頁網址就是 <code>&lt;team-name&gt;.cloudflareaccess.com</code>。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 12-1　Cloudflare One 主要元件</caption>
+          <thead><tr><th>元件</th><th>負責什麼</th><th>本章位置</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Cloudflare Tunnel</strong>（<code>cloudflared</code>）</td><td>從內部主動往外連到 Cloudflare，讓內部服務不必開入站埠也能上線</td><td>12.2</td></tr>
+            <tr><td><strong>Access</strong></td><td>在應用程式前面驗證身分，取代 VPN（ZTNA）</td><td>12.3</td></tr>
+            <tr><td><strong>Gateway</strong></td><td>過濾員工「往外」的流量：DNS、網路、HTTP（安全上網閘道，SWG）</td><td>12.4</td></tr>
+            <tr><td><strong>WARP 用戶端</strong>（Cloudflare One Client）</td><td>裝在員工電腦或手機上，把流量送進 Cloudflare，並回報裝置狀態</td><td>12.4</td></tr>
+            <tr><td>CASB / DLP / Browser Isolation / Email Security</td><td>SaaS 設定稽核、敏感資料外洩防護、遠端瀏覽器隔離、郵件防護</td><td>僅列名</td></tr>
+          </tbody>
+        </table></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 260" role="img" aria-label="Cloudflare One 架構">
+            <defs>
+              <marker id="ch12-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="260" class="svg-bg"/>
+            <rect x="20" y="40" width="140" height="50" rx="8" class="svg-box"/>
+            <text x="90" y="62" text-anchor="middle" class="svg-text">員工（瀏覽器）</text>
+            <text x="90" y="80" text-anchor="middle" class="svg-text-muted">無需安裝</text>
+            <rect x="20" y="150" width="140" height="50" rx="8" class="svg-box"/>
+            <text x="90" y="172" text-anchor="middle" class="svg-text">員工（WARP）</text>
+            <text x="90" y="190" text-anchor="middle" class="svg-text-muted">裝置狀態 + 全流量</text>
+
+            <rect x="220" y="25" width="320" height="200" rx="12" class="svg-soft"/>
+            <text x="380" y="48" text-anchor="middle" class="svg-title">Cloudflare 全球網路</text>
+            <rect x="240" y="65" width="130" height="50" rx="8" class="svg-primary"/>
+            <text x="305" y="95" text-anchor="middle" class="svg-text-on-primary">Access</text>
+            <rect x="390" y="65" width="130" height="50" rx="8" class="svg-accent"/>
+            <text x="455" y="95" text-anchor="middle" class="svg-text-on-accent">Gateway</text>
+            <rect x="240" y="145" width="280" height="50" rx="8" class="svg-box"/>
+            <text x="380" y="168" text-anchor="middle" class="svg-text">IdP 整合（Google / Entra ID / Okta / GitHub…）</text>
+            <text x="380" y="186" text-anchor="middle" class="svg-text-muted">身分、群組、裝置狀態</text>
+
+            <rect x="600" y="40" width="140" height="50" rx="8" class="svg-box"/>
+            <text x="670" y="62" text-anchor="middle" class="svg-text">內部服務</text>
+            <text x="670" y="80" text-anchor="middle" class="svg-text-muted">cloudflared</text>
+            <rect x="600" y="150" width="140" height="50" rx="8" class="svg-box"/>
+            <text x="670" y="180" text-anchor="middle" class="svg-text">網際網路 / SaaS</text>
+
+            <line x1="160" y1="65" x2="238" y2="85" class="svg-line" marker-end="url(#ch12-arrow2)"/>
+            <line x1="160" y1="170" x2="388" y2="105" class="svg-line" marker-end="url(#ch12-arrow2)"/>
+            <line x1="672" y1="92" x2="372" y2="92" class="svg-line-primary svg-dash" marker-end="url(#ch12-arrow2)"/>
+            <text x="590" y="125" text-anchor="end" class="svg-text-muted">Tunnel：由內往外連</text>
+            <line x1="520" y1="105" x2="598" y2="170" class="svg-line-accent" marker-end="url(#ch12-arrow2)"/>
+          </svg>
+          <figcaption>圖 12-2　Access 管「進來」（誰能用內部應用程式），Gateway 管「出去」（員工能上哪些網站），Tunnel 是內部服務的連線通道</figcaption>
+        </figure>
+
+        <h3>方案與費用</h3>
+        <div class="table-wrap"><table>
+          <caption>表 12-2　Zero Trust 方案（2026 年）</caption>
+          <thead><tr><th>方案</th><th>價格</th><th>適合</th></tr></thead>
+          <tbody>
+            <tr><td>Free <span class="tag">免費</span></td><td>$0，最多 50 位使用者</td><td>個人、小團隊、PoC。Access、Gateway、Tunnel、WARP 都能用，但記錄保留期較短，也沒有正式客服</td></tr>
+            <tr><td>Pay-as-you-go</td><td>每位使用者每月 $7（年繳）</td><td>超過 50 人的團隊</td></tr>
+            <tr><td>Contract</td><td>洽詢</td><td>企業，需要 CASB、DLP、Browser Isolation 等完整功能與 SLA</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout note"><span class="box-title">Tunnel 本身免費</span>
+          <p>Cloudflare Tunnel 不算使用者數，也不收流量費。只用 Tunnel 發布公開網站完全免費。Access 和 Gateway 才依「使用者席位」計算。啟用 Zero Trust 時，就算選 Free 方案也要綁付款方式，這是正常流程。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱：Zero Trust 不是一個產品</span>
+          <p>不要以為「開了 Access 就是 Zero Trust」。Zero Trust 是一套做法。實務上從最痛的地方開始：先把對外開埠的內部系統改用 Tunnel + Access，再視需要導入 WARP 與 Gateway，最後才淘汰 VPN。</p>
+        </div>
+      </section>
+
+      <!-- ===================== 12.2 ===================== -->
+      <section id="s12-2">
+        <h2>12.2　Cloudflare Tunnel：不開防火牆埠就把內部服務上線</h2>
+
+        <h3>這是什麼、解決什麼問題</h3>
+        <p>第 4 章介紹過鎖住 <span class="term" title="你自己的伺服器，Cloudflare 回源時連過去的地方。">Origin</span> 的方法：防火牆只放行 Cloudflare 的 IP、Authenticated Origin Pulls。這些方法都有一個前提：Origin 要有公開 IP，還要開入站埠（443）。</p>
+        <p><strong>Cloudflare Tunnel</strong> 把方向反過來。你在內部主機上執行一個小程式 <code>cloudflared</code>，它<strong>主動往外</strong>連到附近的 Cloudflare 機房，建立長期連線。之後使用者連到 <code>app.example.com</code>，Cloudflare 就順著這條既有的連線把請求送進來。</p>
+        <ul>
+          <li>Origin <strong>不需要公開 IP</strong>，可以放在 NAT 後面、家用網路或私有子網路裡。</li>
+          <li>防火牆可以<strong>關掉所有入站埠</strong>，只要允許往外連 7844 埠（或 HTTPS 443）。</li>
+          <li>攻擊者繞不過 Cloudflare，因為根本沒有可以直接連的 IP。這是第 4、6 章說的「最徹底的鎖 Origin」。</li>
+        </ul>
+
+        <div class="callout analogy"><span class="box-title">生活比喻</span>
+          <p>一般網站像店面開在大馬路邊，誰都能走到門口。Tunnel 像是店家自己打電話給總機（Cloudflare）、一直不掛斷；客人只能打總機，總機再透過這通電話轉達。店面根本沒有對外的門。</p>
+        </div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>cloudflared</dt>
+          <dd>Cloudflare 提供的開源 Tunnel 連接器（Connector），支援 Linux、Windows、macOS、Docker。一個 Tunnel 可以由多台主機各跑一份 <code>cloudflared</code>，互為備援，這些主機叫 Replica。</dd>
+          <dt>入站 / 出站<span class="en">Inbound / Outbound</span></dt>
+          <dd>入站：外面主動連進來。出站：裡面主動連出去。一般防火牆預設擋入站、允許出站，所以 Tunnel 通常不用改防火牆就能用。</dd>
+          <dt>Ingress 規則<span class="en">Ingress rules</span></dt>
+          <dd>Tunnel 的路由表：哪個主機名稱（與路徑）要轉給內部的哪個服務。由上往下比對，最後一條必須是「其他全部」的預設規則。</dd>
+          <dt>Published application<span class="en">舊稱 Public Hostname</span></dt>
+          <dd>透過 Tunnel 對外發布的一個主機名稱，例如 <code>grafana.example.com</code> → <code>http://localhost:3000</code>。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 240" role="img" aria-label="Cloudflare Tunnel 連線方向">
+            <defs>
+              <marker id="ch12-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="240" class="svg-bg"/>
+            <rect x="20" y="90" width="110" height="50" rx="8" class="svg-box"/>
+            <text x="75" y="112" text-anchor="middle" class="svg-text">使用者</text>
+            <text x="75" y="130" text-anchor="middle" class="svg-text-muted">app.example.com</text>
+
+            <rect x="190" y="60" width="200" height="110" rx="10" class="svg-primary"/>
+            <text x="290" y="100" text-anchor="middle" class="svg-text-on-primary">Cloudflare Edge</text>
+            <text x="290" y="122" text-anchor="middle" class="svg-text-on-primary">WAF / 快取 / Access</text>
+            <text x="290" y="144" text-anchor="middle" class="svg-text-on-primary">→ 查 Ingress 規則</text>
+
+            <rect x="440" y="30" width="300" height="180" rx="12" class="svg-soft svg-dash"/>
+            <text x="590" y="52" text-anchor="middle" class="svg-text-muted">私有網路（無公開 IP、入站全關）</text>
+            <rect x="460" y="90" width="110" height="50" rx="8" class="svg-accent"/>
+            <text x="515" y="120" text-anchor="middle" class="svg-text-on-accent">cloudflared</text>
+            <rect x="610" y="70" width="110" height="36" rx="6" class="svg-box"/>
+            <text x="665" y="93" text-anchor="middle" class="svg-text">localhost:8080</text>
+            <rect x="610" y="124" width="110" height="36" rx="6" class="svg-box"/>
+            <text x="665" y="147" text-anchor="middle" class="svg-text">10.0.0.5:5432</text>
+
+            <line x1="130" y1="115" x2="188" y2="115" class="svg-line" marker-end="url(#ch12-arrow3)"/>
+            <path d="M460,105 C430,105 420,95 392,95" class="svg-line-accent" fill="none" marker-end="url(#ch12-arrow3)"/>
+            <text x="420" y="82" text-anchor="middle" class="svg-text-muted">① 出站連線</text>
+            <path d="M392,135 C420,135 430,125 458,125" class="svg-line-primary svg-dash" fill="none" marker-end="url(#ch12-arrow3)"/>
+            <text x="420" y="160" text-anchor="middle" class="svg-text-muted">② 請求沿原連線送回</text>
+            <line x1="570" y1="108" x2="608" y2="90" class="svg-line" marker-end="url(#ch12-arrow3)"/>
+            <line x1="570" y1="122" x2="608" y2="140" class="svg-line" marker-end="url(#ch12-arrow3)"/>
+          </svg>
+          <figcaption>圖 12-3　cloudflared 先往外連到 Cloudflare（①），之後使用者的請求沿著這條連線送進來（②）</figcaption>
+        </figure>
+
+        <h3>兩種管理方式</h3>
+        <div class="table-wrap"><table>
+          <caption>表 12-3　遠端管理 vs 本機管理 Tunnel</caption>
+          <thead><tr><th></th><th>遠端管理（Remotely-managed）<span class="tag">建議</span></th><th>本機管理（Locally-managed）</th></tr></thead>
+          <tbody>
+            <tr><td>設定存在哪</td><td>Cloudflare（Dashboard / API / Terraform）</td><td>主機上的 <code>config.yml</code></td></tr>
+            <tr><td>主機上需要什麼</td><td>只需要一個 <strong>Tunnel Token</strong></td><td><code>cert.pem</code> + 憑證 JSON + <code>config.yml</code></td></tr>
+            <tr><td>改路由</td><td>在 Dashboard 改，立即生效，不用登入主機</td><td>改檔案後重啟 <code>cloudflared</code></td></tr>
+            <tr><td>適合</td><td>大多數情境、團隊共用</td><td>想把設定放進 Git、離線環境、學習原理</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>操作 A：遠端管理 Tunnel（Dashboard）</h3>
+        <ol class="steps">
+          <li>進入 Zero Trust Dashboard → <strong>Networks → Connectors → Cloudflare Tunnels</strong> → <strong>Create a tunnel</strong>，類型選 <strong>Cloudflared</strong>，取名 <code>office-tunnel</code>。</li>
+          <li>選擇主機作業系統。畫面會產生一行安裝指令，內含 Tunnel Token，例如 <code>sudo cloudflared service install eyJh...</code>。在內部主機執行後，<code>cloudflared</code> 會註冊成系統服務，開機自動啟動。</li>
+          <li>Dashboard 上的 Connector 狀態變成 <strong>Healthy</strong> 後，到 <strong>Published application routes</strong> 新增：Subdomain <code>grafana</code>、Domain <code>example.com</code>、Service <code>http://localhost:3000</code>。</li>
+          <li>Cloudflare 會自動建立一筆 Proxied 的 CNAME：<code>grafana.example.com → &lt;Tunnel-UUID&gt;.cfargotunnel.com</code>。用瀏覽器打開就能看到 Grafana。</li>
+        </ol>
+        <div class="callout warn"><span class="box-title">Tunnel Token 就是鑰匙</span>
+          <p>任何人拿到 Token，都能用自己的機器冒充你的 Connector，接收原本要送給你的流量。Token 要當 Secret 保管，不要寫進 Git 或貼到聊天群組。外洩時到 Dashboard 執行 <strong>Refresh token</strong> 讓舊 Token 失效。</p>
+        </div>
+
+        <h3>操作 B：本機管理 Tunnel（CLI）</h3>
+        <p>以第 4 章的 Origin（只聽 <code>localhost:8080</code> 的 Hono 伺服器）為例：</p>
+        <div class="code"><div class="code-title">終端機（內部主機）</div><pre><code><span class="c"># 1. 登入並授權一個 Zone，會在 ~/.cloudflared/ 產生 cert.pem</span>
+<span class="p">$</span> cloudflared tunnel login
+
+<span class="c"># 2. 建立 Tunnel，輸出 UUID 與憑證檔 ~/.cloudflared/&lt;UUID&gt;.json</span>
+<span class="p">$</span> cloudflared tunnel create origin-tunnel
+
+<span class="c"># 3. 建立 DNS：origin.example.com → &lt;UUID&gt;.cfargotunnel.com（Proxied CNAME）</span>
+<span class="p">$</span> cloudflared tunnel route dns origin-tunnel origin.example.com
+
+<span class="c"># 4. 依 config.yml 執行</span>
+<span class="p">$</span> cloudflared tunnel run origin-tunnel
+
+<span class="c"># 查詢狀態</span>
+<span class="p">$</span> cloudflared tunnel list
+<span class="p">$</span> cloudflared tunnel info origin-tunnel</code></pre></div>
+
+        <div class="code"><div class="code-title">~/.cloudflared/config.yml</div><pre><code>tunnel: 6ff42ae2-765d-4adf-8112-31c55c1551ef
+credentials-file: /home/deploy/.cloudflared/6ff42ae2-765d-4adf-8112-31c55c1551ef.json
+
+ingress:
+  <span class="c"># 由上往下比對，第一條符合的就用</span>
+  - hostname: origin.example.com
+    path: ^/api/
+    service: http://localhost:8443
+  - hostname: origin.example.com
+    service: http://localhost:8080
+  - hostname: grafana.example.com
+    service: http://localhost:3000
+  - hostname: ssh.example.com
+    service: ssh://localhost:22
+<span class="hl">  - service: http_status:404     # 最後一條必須是不帶 hostname 的 catch-all</span></code></pre></div>
+        <p>驗證設定：<code>cloudflared tunnel ingress validate</code>。測試某個網址會走哪條規則：<code>cloudflared tunnel ingress rule https://origin.example.com/api/x</code>。</p>
+
+        <h3>只是想臨時給別人看一下：Quick Tunnel</h3>
+        <div class="code"><div class="code-title">終端機（開發機）</div><pre><code><span class="p">$</span> cloudflared tunnel --url http://localhost:8787
+<span class="c"># 輸出類似 https://random-words-here.trycloudflare.com</span></code></pre></div>
+        <p>不用帳號、不用網域，馬上產生一個隨機的 <code>trycloudflare.com</code> 網址，適合給同事看 Demo，或測試 Webhook 回呼。關掉指令網址就失效。它<strong>只供測試</strong>：有請求數限制、沒有 SLA，也不能搭配 Access。</p>
+
+        <h3>不只 HTTP：SSH、RDP、資料庫、私有網路</h3>
+        <p>第 2 章提過：Proxied 記錄只能走特定的 HTTP(S) Port。非 HTTP 的服務要靠 Tunnel：</p>
+        <div class="table-wrap"><table>
+          <caption>表 12-4　Tunnel 能發布的服務類型</caption>
+          <thead><tr><th>情境</th><th>做法</th><th>使用者端需要</th></tr></thead>
+          <tbody>
+            <tr><td>網站、API</td><td>Published application，<code>http://</code>、<code>https://</code></td><td>瀏覽器</td></tr>
+            <tr><td>SSH / RDP（給瀏覽器用）</td><td>Published application，<code>ssh://</code>、<code>rdp://</code> + Access 的 <strong>Browser rendering</strong></td><td>瀏覽器（網頁版終端機 / 遠端桌面）</td></tr>
+            <tr><td>SSH / 任意 TCP（給 CLI 用）</td><td>Published application，<code>tcp://</code></td><td><code>cloudflared access tcp</code> 在本機開一個 Port 轉送</td></tr>
+            <tr><td>整個私有網段（如 <code>10.0.0.0/24</code>）</td><td>Private network route（<code>cloudflared tunnel route ip add</code>）</td><td>WARP 用戶端（12.4）</td></tr>
+            <tr><td>Worker 連私有資料庫</td><td>Tunnel + Access Service Token，Hyperdrive 透過 Tunnel 連線</td><td>不需要（第 9 章的 Hyperdrive）</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="callout tip"><span class="box-title">接續第 9 章：Hyperdrive 連公司內網的 PostgreSQL</span>
+          <p>資料庫不想開公開 IP 時，在資料庫旁執行 <code>cloudflared</code>，把 <code>db.example.com</code> 以 <code>tcp://localhost:5432</code> 發布，再替這個主機名稱建一個 Access 應用程式，只允許某個 Service Token。建立 Hyperdrive 時填入 <code>--access-client-id</code> 與 <code>--access-client-secret</code>，Worker 就能透過 Tunnel 安全連到私有資料庫。詳細步驟見官方文件「Connect to a private database using Tunnel」。</p>
+        </div>
+
+        <h3>高可用與上線</h3>
+        <ul>
+          <li>每個 <code>cloudflared</code> 會同時連到 <strong>4 條</strong>連線、至少 2 個不同機房，單一機房出問題也不會斷線。</li>
+          <li>要防主機故障，就在第二台主機用同一個 Token 再跑一份（Replica）。Cloudflare 會把流量送到可用的那一份。這是備援，不是負載平衡；要做加權負載平衡，請用 Load Balancing 產品。</li>
+          <li>定期更新 <code>cloudflared</code>。官方只支援最近一年內發布的版本。</li>
+          <li>Tunnel 後面的網站照樣享有 WAF、快取、Rules、Workers，第 3～8 章學的都能用。</li>
+        </ul>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>502 Bad Gateway</strong>：通常是 <code>service</code> 寫錯（Port 錯、<code>http</code>/<code>https</code> 錯）或內部服務沒啟動。用 Docker 時，<code>localhost</code> 指的是 cloudflared 容器自己，要改成服務的容器名稱或 <code>host.docker.internal</code>。</li>
+            <li><strong>內部服務是自簽 HTTPS</strong>：<code>cloudflared</code> 預設會驗證憑證。可以改用 <code>http://</code> 連本機，或設定 <code>originRequest.noTLSVerify: true</code>（只限可信任的內網）。</li>
+            <li><strong>以為 Tunnel 等於有門禁</strong>：Tunnel 只解決「怎麼連進來」，沒有解決「誰能進來」。發布 Grafana、Jenkins 這類後台時，一定要再加 Access（12.3），否則就是把後台公開在網路上。</li>
+            <li><strong>舊的 A 記錄沒刪</strong>：改用 Tunnel 後，要刪除指向舊公開 IP 的 DNS 記錄，並關閉防火牆入站規則，否則攻擊者仍能直接連 IP。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 12.3 ===================== -->
+      <section id="s12-3">
+        <h2>12.3　Access：為內部系統加上 SSO 身分驗證</h2>
+
+        <h3>這是什麼</h3>
+        <p><strong>Access</strong> 是擋在應用程式前面的身分驗證關卡。使用者打開 <code>grafana.example.com</code> 時，Cloudflare 先檢查他有沒有通過 Access；沒有的話就導到登入頁，用公司的 IdP（例如 Google）登入，並且符合你寫的 <strong>Policy</strong>，才會放行到 Origin。</p>
+        <p>重點在於：<strong>應用程式本身完全不用改</strong>。Jenkins、舊版 PHP 後台這類不支援 SSO 的系統，前面加一層 Access 就有了 SSO、MFA 和稽核記錄。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Access 應用程式<span class="en">Access Application</span></dt>
+          <dd>你要保護的目標：一個主機名稱（可加路徑），或一個 Worker、一個私有 IP 範圍、一個 SaaS。</dd>
+          <dt>Policy</dt>
+          <dd>「誰可以進來」的規則，由 Action 和條件（Include / Require / Exclude）組成。一個 Policy 可以讓多個應用程式共用。</dd>
+          <dt>一次性密碼<span class="en">One-time PIN, OTP</span></dt>
+          <dd>Access 內建的登入方式：輸入 Email，收信拿 6 位數驗證碼登入。沒有 IdP 也能馬上使用。</dd>
+          <dt>JWT<span class="en">JSON Web Token</span></dt>
+          <dd>一段經過數位簽章的 JSON，裡面寫著「這是誰、何時過期、給哪個應用程式」。收到的人用公鑰驗證簽章，就能確認內容沒被竄改。</dd>
+          <dt>AUD 標籤<span class="en">Application Audience Tag</span></dt>
+          <dd>每個 Access 應用程式的唯一 ID，會寫在 JWT 的 <code>aud</code> 欄位。用來確認這個 Token 是「給我的」，不是給別的應用程式的。</dd>
+          <dt>Service Token</dt>
+          <dd>給機器用的 Access 憑證，由 Client ID 和 Client Secret 組成。CI、排程腳本、其他伺服器呼叫受保護的 API 時使用，因為它們沒辦法開瀏覽器登入。</dd>
+        </dl></div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 270" role="img" aria-label="Access 登入流程">
+            <defs>
+              <marker id="ch12-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="270" class="svg-bg"/>
+            <rect x="20" y="20" width="100" height="40" rx="6" class="svg-box"/>
+            <text x="70" y="45" text-anchor="middle" class="svg-text">瀏覽器</text>
+            <rect x="230" y="20" width="140" height="40" rx="6" class="svg-primary"/>
+            <text x="300" y="45" text-anchor="middle" class="svg-text-on-primary">Access（Edge）</text>
+            <rect x="450" y="20" width="120" height="40" rx="6" class="svg-accent"/>
+            <text x="510" y="45" text-anchor="middle" class="svg-text-on-accent">IdP（Google）</text>
+            <rect x="630" y="20" width="110" height="40" rx="6" class="svg-box"/>
+            <text x="685" y="45" text-anchor="middle" class="svg-text">Origin</text>
+            <line x1="70" y1="60" x2="70" y2="255" class="svg-line svg-dash"/>
+            <line x1="300" y1="60" x2="300" y2="255" class="svg-line svg-dash"/>
+            <line x1="510" y1="60" x2="510" y2="255" class="svg-line svg-dash"/>
+            <line x1="685" y1="60" x2="685" y2="255" class="svg-line svg-dash"/>
+
+            <line x1="70" y1="85" x2="298" y2="85" class="svg-line" marker-end="url(#ch12-arrow4)"/>
+            <text x="185" y="80" text-anchor="middle" class="svg-text-muted">① GET grafana.example.com（無 Cookie）</text>
+            <line x1="300" y1="110" x2="72" y2="110" class="svg-line" marker-end="url(#ch12-arrow4)"/>
+            <text x="185" y="105" text-anchor="middle" class="svg-text-muted">② 302 → 登入頁</text>
+            <line x1="70" y1="135" x2="508" y2="135" class="svg-line-accent" marker-end="url(#ch12-arrow4)"/>
+            <text x="290" y="130" text-anchor="middle" class="svg-text-muted">③ 用公司帳號登入（含 MFA）</text>
+            <line x1="510" y1="160" x2="302" y2="160" class="svg-line-accent" marker-end="url(#ch12-arrow4)"/>
+            <text x="405" y="155" text-anchor="middle" class="svg-text-muted">④ 回傳身分、群組</text>
+            <text x="300" y="185" text-anchor="middle" class="svg-text">⑤ 比對 Policy ✔</text>
+            <line x1="300" y1="205" x2="72" y2="205" class="svg-line" marker-end="url(#ch12-arrow4)"/>
+            <text x="185" y="200" text-anchor="middle" class="svg-text-muted">⑥ 設定 CF_Authorization Cookie</text>
+            <line x1="300" y1="235" x2="683" y2="235" class="svg-line-primary" marker-end="url(#ch12-arrow4)"/>
+            <text x="490" y="230" text-anchor="middle" class="svg-text-muted">⑦ 轉送請求 + Cf-Access-Jwt-Assertion 標頭</text>
+          </svg>
+          <figcaption>圖 12-4　Access 登入流程。之後的請求帶著 Cookie，在 Session 有效期內不必重新登入</figcaption>
+        </figure>
+
+        <h3>操作：保護 grafana.example.com</h3>
+        <ol class="steps">
+          <li><strong>設定登入方式</strong>：Zero Trust → <strong>Integrations → Identity providers</strong>。預設已有 One-time PIN。要接 Google Workspace、Entra ID、GitHub 時，在這裡新增，並按 <strong>Test</strong> 確認可以登入。</li>
+          <li><strong>建立 Policy</strong>：<strong>Access controls → Policies → Add a policy</strong>，名稱 <code>工程部</code>，Action <code>Allow</code>，Include：<code>Emails ending in @example.com</code>；Require：<code>Login Methods = Google</code>；Session duration 設 <code>8 hours</code>。</li>
+          <li><strong>建立應用程式</strong>：<strong>Access controls → Applications → Add an application → Self-hosted</strong>。名稱 <code>Grafana</code>，Destination 填 <code>grafana.example.com</code>，套用剛才的 Policy。</li>
+          <li>用無痕視窗打開 <code>https://grafana.example.com</code>，應該會先看到 Access 登入頁。登入後，到 <strong>Logs → Access authentication</strong> 可以看到這次登入記錄。</li>
+        </ol>
+
+        <h3>Policy 的邏輯</h3>
+        <div class="table-wrap"><table>
+          <caption>表 12-5　Policy 的 Action 與條件</caption>
+          <thead><tr><th>項目</th><th>意義</th><th>邏輯</th></tr></thead>
+          <tbody>
+            <tr><td>Action：<code>Allow</code></td><td>符合條件就要求登入並放行</td><td rowspan="4">先算 Bypass，再算 Allow / Block；沒有任何一條 Allow 符合就拒絕（預設拒絕）</td></tr>
+            <tr><td>Action：<code>Block</code></td><td>符合就拒絕</td></tr>
+            <tr><td>Action：<code>Bypass</code></td><td>不驗證身分直接放行，也不留登入記錄。只用在健康檢查這類公開路徑</td></tr>
+            <tr><td>Action：<code>Service Auth</code></td><td>只接受 Service Token 或 mTLS 這類非互動式驗證，不會跳登入頁</td></tr>
+            <tr><td>Include</td><td>符合<strong>任一</strong>條件即可</td><td>OR</td></tr>
+            <tr><td>Require</td><td><strong>全部</strong>條件都要符合</td><td>AND</td></tr>
+            <tr><td>Exclude</td><td>符合任一就排除</td><td>NOT</td></tr>
+          </tbody>
+        </table></div>
+        <p>常用條件（Selector）：Emails、Emails ending in、IdP 群組（如 Google Group <code>eng@example.com</code>）、Login Method、Country、IP ranges、Device Posture（需要 WARP，12.4）、Service Token、Any Access Service Token。</p>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：Include / Require / Exclude</span>
+          <p>辦公大樓門禁：「本公司員工<strong>或</strong>今日訪客可以進（Include）；但一定要配戴識別證（Require）；已離職名單除外（Exclude）。」</p>
+        </div>
+
+        <h3>機器對機器：Service Token</h3>
+        <p>CI 要呼叫被 Access 保護的 <code>api-internal.example.com</code> 時，它沒辦法開瀏覽器登入。這時在 <strong>Access controls → Service credentials → Service Tokens</strong> 建立 Token（可設定有效期限），並在應用程式加一條 Action 為 <code>Service Auth</code>、Include 該 Token 的 Policy。呼叫方帶兩個標頭：</p>
+        <div class="code"><div class="code-title">scripts/call-internal.ts</div><pre><code><span class="k">const</span> res = <span class="k">await</span> <span class="f">fetch</span>(<span class="s">"https://api-internal.example.com/jobs"</span>, {
+  headers: {
+    <span class="s">"CF-Access-Client-Id"</span>: process.env.CF_ACCESS_CLIENT_ID!,
+    <span class="s">"CF-Access-Client-Secret"</span>: process.env.CF_ACCESS_CLIENT_SECRET!,
+  },
+});
+<span class="k">if</span> (!res.ok) <span class="k">throw new</span> <span class="t">Error</span>(<span class="s">`HTTP ${res.status}`</span>);</code></pre></div>
+        <p>Client Secret 只會在建立時顯示一次。Token 到期前，Notifications 可以設定提醒（第 13 章）。</p>
+
+        <h3>Origin 端一定要驗證 JWT</h3>
+        <p>Access 放行時，會在請求加上 <code>Cf-Access-Jwt-Assertion</code> 標頭，這是一個 JWT。如果你的 Origin 是用 Tunnel 發布、外面根本連不到，那只信任 Cloudflare 大致沒問題。但只要 Origin 還有其他入口（舊的公開 IP、內網其他機器），<strong>一定要驗證 JWT</strong>，否則別人繞過 Access 直接連就進來了。驗證時要檢查四件事：</p>
+        <ol>
+          <li>簽章：用 <code>https://&lt;team-name&gt;.cloudflareaccess.com/cdn-cgi/access/certs</code> 公布的公鑰驗證（金鑰會定期輪替，不要寫死）。</li>
+          <li><code>iss</code>：必須是你的 Team domain。</li>
+          <li><code>aud</code>：必須是這個應用程式的 AUD 標籤（在應用程式的 <strong>Additional settings</strong> 頁面找）。</li>
+          <li><code>exp</code>：還沒過期。</li>
+        </ol>
+        <p>請讀標頭，不要讀 <code>CF_Authorization</code> Cookie。Cookie 不保證每次都會轉送，標頭才是 Access 一定會加上的。</p>
+
+        <h3>保護 Worker：兩種做法</h3>
+        <div class="table-wrap"><table>
+          <caption>表 12-6　Worker 搭配 Access 的兩種方式</caption>
+          <thead><tr><th></th><th>Worker 層級 Access（<code>ctx.access</code>）</th><th>主機名稱 / 路徑型 Access + 自行驗 JWT</th></tr></thead>
+          <tbody>
+            <tr><td>怎麼開</td><td>Worker → Settings → <strong>Access</strong> → Protect this Worker behind Access</td><td>建立 Self-hosted 應用程式，Destination 填 <code>example.com/admin</code></td></tr>
+            <tr><td>保護範圍</td><td>這個 Worker 的所有入口：Routes、Custom Domains、<code>workers.dev</code>、Preview URL</td><td>只保護指定的網址</td></tr>
+            <tr><td>取得身分</td><td><code>await ctx.access.getIdentity()</code>，不必自己驗 JWT</td><td>用 <code>jose</code> 驗證 <code>Cf-Access-Jwt-Assertion</code></td></tr>
+            <tr><td>限制</td><td>有 <strong>Static Assets</strong> 的 Worker 拿不到 <code>ctx.access</code>（資產仍受保護）；不支援 WebSocket；不會透過 Service Binding / RPC 傳遞</td><td>無上述限制</td></tr>
+            <tr><td>適合</td><td>獨立的內部工具 Worker</td><td>同一個 Worker 只有部分路徑要保護，或有 Static Assets、WebSocket</td></tr>
+          </tbody>
+        </table></div>
+
+        <h4>做法一：內部工具 Worker 用 ctx.access</h4>
+        <p>假設另建一個沒有 Static Assets 的內部管理 Worker <code>hello-admin</code>，啟用 Worker 層級 Access 之後：</p>
+        <div class="code"><div class="code-title">hello-admin/src/index.ts</div><pre><code><span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request, env, ctx) {
+<span class="hl">    <span class="k">if</span> (!ctx.access) {</span>
+      <span class="c">// Access 沒有驗證這個請求（例如本機沒設定 access.dev）</span>
+      <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"Access required"</span>, { status: <span class="s">403</span> });
+    }
+    <span class="k">const</span> identity = <span class="k">await</span> ctx.access.<span class="f">getIdentity</span>();
+    <span class="k">const</span> email = identity?.email ?? <span class="s">"unknown"</span>;
+
+    <span class="k">const</span> { results } = <span class="k">await</span> env.DB
+      .<span class="f">prepare</span>(<span class="s">"SELECT id, name, created_at FROM messages ORDER BY id DESC LIMIT 20"</span>)
+      .<span class="f">all</span>();
+    <span class="k">return</span> Response.<span class="f">json</span>({ operator: email, messages: results });
+  },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</code></pre></div>
+        <p>本機用 <code>wrangler dev</code> 開發時沒有真的 Access，可以在設定檔模擬一個登入身分：</p>
+        <div class="code"><div class="code-title">hello-admin/wrangler.jsonc（節錄）</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"hello-admin"</span>,
+  <span class="s">"main"</span>: <span class="s">"src/index.ts"</span>,
+  <span class="s">"compatibility_date"</span>: <span class="s">"2026-11-01"</span>,
+  <span class="s">"d1_databases"</span>: [{ <span class="s">"binding"</span>: <span class="s">"DB"</span>, <span class="s">"database_name"</span>: <span class="s">"hello-db"</span>, <span class="s">"database_id"</span>: <span class="s">"&lt;同 hello-worker&gt;"</span> }],
+<span class="hl">  <span class="s">"access"</span>: {</span>
+    <span class="s">"dev"</span>: {
+      <span class="s">"aud"</span>: <span class="s">"local-dev"</span>,                         <span class="c">// 必填，否則 wrangler 不會啟動</span>
+      <span class="s">"identity"</span>: { <span class="s">"email"</span>: <span class="s">"admin@example.com"</span> }  <span class="c">// 選填，模擬登入者</span>
+    }
+  }
+}</code></pre></div>
+        <p>拿掉 <code>access.dev</code> 區塊，就能模擬「未通過 Access」的請求，確認 403 分支正常。</p>
+
+        <h4>做法二：hello-worker 的 /admin/* 用 jose 驗證 JWT</h4>
+        <p><code>hello-worker</code> 有 Static Assets（第 8 章），拿不到 <code>ctx.access</code>，所以改用路徑型 Access 應用程式保護 <code>example.com/admin</code>，在 Hono middleware 裡自己驗證 JWT。先安裝套件：<code>npm i jose</code>，再加入兩個 vars：<code>TEAM_DOMAIN</code>（如 <code>https://example-team.cloudflareaccess.com</code>）與 <code>ACCESS_AUD</code>。</p>
+        <div class="code"><div class="code-title">src/middleware/require-access.ts</div><pre><code><span class="k">import</span> { createRemoteJWKSet, jwtVerify, <span class="k">type</span> <span class="t">JWTPayload</span> } <span class="k">from</span> <span class="s">"jose"</span>;
+<span class="k">import</span> { createMiddleware } <span class="k">from</span> <span class="s">"hono/factory"</span>;
+
+<span class="k">type</span> <span class="t">AccessClaims</span> = <span class="t">JWTPayload</span> &amp; { email?: <span class="t">string</span>; common_name?: <span class="t">string</span> };
+
+<span class="c">// JWKS 物件放在模組層級：同一個 Isolate 內會重複使用並快取公鑰</span>
+<span class="k">let</span> jwks: <span class="t">ReturnType</span>&lt;<span class="k">typeof</span> createRemoteJWKSet&gt; | <span class="k">undefined</span>;
+
+<span class="k">export const</span> requireAccess = <span class="f">createMiddleware</span>&lt;{
+  Bindings: <span class="t">Env</span>;
+  Variables: { accessEmail: <span class="t">string</span> };
+}&gt;(<span class="k">async</span> (c, next) =&gt; {
+<span class="hl">  <span class="k">const</span> token = c.req.<span class="f">header</span>(<span class="s">"Cf-Access-Jwt-Assertion"</span>);</span>
+  <span class="k">if</span> (!token) <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"Missing Access token"</span>, <span class="s">403</span>);
+
+  jwks ??= <span class="f">createRemoteJWKSet</span>(<span class="k">new</span> <span class="t">URL</span>(<span class="s">`${c.env.TEAM_DOMAIN}/cdn-cgi/access/certs`</span>));
+  <span class="k">try</span> {
+    <span class="k">const</span> { payload } = <span class="k">await</span> <span class="f">jwtVerify</span>&lt;<span class="t">AccessClaims</span>&gt;(token, jwks, {
+      issuer: c.env.TEAM_DOMAIN,   <span class="c">// 檢查 iss</span>
+      audience: c.env.ACCESS_AUD,  <span class="c">// 檢查 aud（exp 由 jwtVerify 自動檢查）</span>
+    });
+    <span class="c">// 使用者登入有 email；Service Token 則是 common_name（= Client ID）</span>
+    c.<span class="f">set</span>(<span class="s">"accessEmail"</span>, payload.email ?? <span class="s">`service:${payload.common_name}`</span>);
+  } <span class="k">catch</span> {
+    <span class="k">return</span> c.<span class="f">text</span>(<span class="s">"Invalid Access token"</span>, <span class="s">403</span>);
+  }
+  <span class="k">await</span> <span class="f">next</span>();
+});</code></pre></div>
+        <div class="code"><div class="code-title">src/index.ts（節錄）</div><pre><code><span class="k">import</span> { requireAccess } <span class="k">from</span> <span class="s">"./middleware/require-access"</span>;
+
+app.<span class="f">use</span>(<span class="s">"/admin/*"</span>, requireAccess);
+app.<span class="f">get</span>(<span class="s">"/admin/messages"</span>, <span class="k">async</span> (c) =&gt; {
+  <span class="k">const</span> { results } = <span class="k">await</span> c.env.DB
+    .<span class="f">prepare</span>(<span class="s">"SELECT * FROM messages ORDER BY id DESC LIMIT 50"</span>).<span class="f">all</span>();
+  <span class="k">return</span> c.<span class="f">json</span>({ operator: c.<span class="f">get</span>(<span class="s">"accessEmail"</span>), results });
+});</code></pre></div>
+        <p>記得把 <code>"/admin/*"</code> 加進 <code>assets.run_worker_first</code>，否則 <code>/admin</code> 的靜態頁會直接由資產回應，不經過 Worker（保護仍由 Access 在 Edge 完成，但 Worker 裡的驗證邏輯不會執行）。</p>
+
+        <div class="callout tip"><span class="box-title">Access 還能保護什麼</span>
+          <ul>
+            <li><strong>Preview URL 與 workers.dev</strong>：第 7、8 章的預覽網址預設是公開的，用 Worker 層級 Access 一次全部保護。</li>
+            <li><strong>第 11 章的 AI Gateway 後台、Agent 管理頁</strong>：內部 AI 工具只開放給員工。</li>
+            <li><strong>SaaS 應用程式</strong>：Access 也能當 SAML / OIDC 的 IdP 代理，讓 Slack、GitHub Enterprise 的登入也套用相同 Policy（Application 類型選 SaaS）。</li>
+            <li><strong>第 4 章的 Client mTLS</strong>：要讓瀏覽器使用者用憑證登入相當麻煩，改用 Access + IdP 簡單得多。</li>
+          </ul>
+        </div>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>路徑型應用程式只保護那個路徑</strong>：保護 <code>example.com/admin</code>，<code>example.com/api/admin-export</code> 不會被保護。最穩的做法是後台獨立一個子網域。</li>
+            <li><strong>濫用 Bypass</strong>：Bypass 不留身分記錄，也不做任何檢查。開放給所有人的公開路徑，乾脆不要放進應用程式。</li>
+            <li><strong>Include 寫成「Everyone」</strong>：意思是「任何能完成 IdP 登入的人」。接了 GitHub 登入再配 Everyone，等於全世界有 GitHub 帳號的人都能進。</li>
+            <li><strong>CORS 預檢失敗</strong>：前端跨網域呼叫受保護的 API 時，<code>OPTIONS</code> 預檢請求不會帶 Cookie，會被擋。要在應用程式的 CORS 設定開啟「Bypass OPTIONS requests to origin」，或者讓前端與 API 同網域。</li>
+            <li><strong>Session 撤銷</strong>：員工離職時，在 IdP 停用帳號之外，還要到 Zero Trust → <strong>My Team → Users</strong> 撤銷該使用者的 Session，否則 Cookie 在有效期內仍能使用。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================== 12.4 ===================== -->
+      <section id="s12-4">
+        <h2>12.4　Gateway 與 WARP 用戶端（概念）</h2>
+        <p>到目前為止，使用者都是用瀏覽器存取「你發布的網站」，不需要安裝任何東西。但有兩類需求，光靠 Access 做不到：</p>
+        <ol>
+          <li><strong>保護員工上網</strong>：擋掉釣魚網站、惡意軟體下載，限制員工把公司資料上傳到個人雲端硬碟。</li>
+          <li><strong>存取非 HTTP 的私有資源</strong>：員工要直接用 <code>psql 10.0.0.5</code>、SSH 進內網機器，就像以前連 VPN 一樣。</li>
+        </ol>
+        <p>這兩件事都需要員工裝置上的流量先送進 Cloudflare，這就是 <strong>WARP 用戶端</strong>（新版名稱為 Cloudflare One Client）的工作。流量進來之後，由 <strong>Gateway</strong> 依 Policy 過濾。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>安全網頁閘道<span class="en">Secure Web Gateway, SWG</span></dt>
+          <dd>架在員工與網際網路中間的過濾器，負責擋惡意網站、套用公司上網政策。Cloudflare 的 SWG 就是 Gateway。</dd>
+          <dt>WARP 用戶端<span class="en">WARP client / Cloudflare One Client</span></dt>
+          <dd>裝在 Windows、macOS、Linux、iOS、Android 上的程式，把 DNS 或全部流量加密送到最近的 Cloudflare 機房。登入你的 Team 後（Device enrollment），就會套用公司的 Policy。</dd>
+          <dt>裝置狀態<span class="en">Device Posture</span></dt>
+          <dd>WARP 回報的裝置健康資訊，例如：作業系統版本、磁碟是否加密、是否安裝防毒軟體、是否為公司配發的裝置（序號）。可以寫進 Access Policy 當條件。</dd>
+          <dt>TLS 檢查<span class="en">TLS Inspection</span></dt>
+          <dd>Gateway 解密 HTTPS 流量來檢查內容。必須在員工裝置安裝 Cloudflare 的根憑證，而且要先處理隱私與法遵問題。</dd>
+          <dt>Split Tunnels</dt>
+          <dd>決定哪些流量要送進 WARP、哪些直接走本機網路。例如視訊會議流量可以排除，降低延遲。</dd>
+        </dl></div>
+
+        <h3>Gateway 的三種 Policy</h3>
+        <div class="table-wrap"><table>
+          <caption>表 12-7　Gateway Policy 類型</caption>
+          <thead><tr><th>類型</th><th>看得到什麼</th><th>典型用途</th><th>需要</th></tr></thead>
+          <tbody>
+            <tr><td><strong>DNS</strong></td><td>查詢的網域名稱</td><td>擋惡意軟體、釣魚、成人、賭博等分類網域</td><td>只要把 DNS 指向 Gateway（WARP 的 DNS only 模式，或路由器設定）</td></tr>
+            <tr><td><strong>Network</strong></td><td>IP、Port、協定、SNI</td><td>只讓「工程部 + 合規裝置」連 <code>10.0.0.0/24:22</code></td><td>WARP（Traffic 模式）</td></tr>
+            <tr><td><strong>HTTP</strong></td><td>完整網址、HTTP 方法、檔案類型、上傳內容</td><td>禁止上傳到個人雲端硬碟、擋下載 <code>.exe</code>、套用 DLP</td><td>WARP + TLS 檢查</td></tr>
+          </tbody>
+        </table></div>
+        <p>Policy 的運算式和第 5 章的 Ruleset Engine 很像，例如 DNS Policy：<code>dns.content_category in {"Security Threats"}</code> → Block。Dashboard 可以直接用表單勾選分類，不必手寫。</p>
+
+        <h3>WARP + Tunnel：取代 VPN</h3>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 210" role="img" aria-label="WARP 到 Tunnel 的私有網路存取">
+            <defs>
+              <marker id="ch12-arrow5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="svg-arrowhead"/>
+              </marker>
+            </defs>
+            <rect x="0" y="0" width="760" height="210" class="svg-bg"/>
+            <rect x="20" y="70" width="150" height="70" rx="8" class="svg-box"/>
+            <text x="95" y="98" text-anchor="middle" class="svg-text">員工筆電</text>
+            <text x="95" y="118" text-anchor="middle" class="svg-text-muted">WARP 已登入 Team</text>
+            <rect x="240" y="50" width="280" height="110" rx="10" class="svg-primary"/>
+            <text x="380" y="85" text-anchor="middle" class="svg-text-on-primary">Cloudflare</text>
+            <text x="380" y="108" text-anchor="middle" class="svg-text-on-primary">Gateway Network Policy</text>
+            <text x="380" y="130" text-anchor="middle" class="svg-text-on-primary">身分 ✔ 裝置狀態 ✔</text>
+            <rect x="580" y="40" width="160" height="130" rx="10" class="svg-soft svg-dash"/>
+            <text x="660" y="62" text-anchor="middle" class="svg-text-muted">私有網路 10.0.0.0/24</text>
+            <rect x="600" y="80" width="120" height="34" rx="6" class="svg-accent"/>
+            <text x="660" y="102" text-anchor="middle" class="svg-text-on-accent">cloudflared</text>
+            <rect x="600" y="124" width="120" height="34" rx="6" class="svg-box"/>
+            <text x="660" y="146" text-anchor="middle" class="svg-text">10.0.0.5:5432</text>
+            <line x1="170" y1="105" x2="238" y2="105" class="svg-line" marker-end="url(#ch12-arrow5)"/>
+            <text x="205" y="95" text-anchor="middle" class="svg-text-muted">psql</text>
+            <line x1="598" y1="97" x2="522" y2="97" class="svg-line-accent svg-dash" marker-end="url(#ch12-arrow5)"/>
+            <line x1="522" y1="120" x2="598" y2="120" class="svg-line-primary" marker-end="url(#ch12-arrow5)"/>
+            <line x1="660" y1="114" x2="660" y2="122" class="svg-line"/>
+            <text x="380" y="190" text-anchor="middle" class="svg-text-muted">員工直接用私有 IP，不需要 VPN 閘道，也不需要開入站埠</text>
+          </svg>
+          <figcaption>圖 12-5　WARP（使用者端）＋ Tunnel（網路端）＋ Gateway（規則），組合起來取代 VPN</figcaption>
+        </figure>
+        <p>設定概念只有三步：</p>
+        <ol class="steps">
+          <li>在內網的 Tunnel 加上私有網路路由：Dashboard 的 Tunnel → <strong>Private networks</strong> 填 <code>10.0.0.0/24</code>（或 <code>cloudflared tunnel route ip add 10.0.0.0/24 office-tunnel</code>）。</li>
+          <li>設定裝置註冊規則（誰可以把裝置加入 Team），並確認 Split Tunnels 有把 <code>10.0.0.0/24</code> 送進 WARP。預設排除清單包含私有 IP 範圍，要記得移除。</li>
+          <li>建立 Gateway Network Policy：<code>目的 IP in 10.0.0.0/24</code> 且 <code>使用者群組 = 工程部</code> 且 <code>裝置狀態 = 磁碟已加密</code> → Allow，其餘 Block。</li>
+        </ol>
+
+        <div class="callout note"><span class="box-title">什麼時候需要這一節？</span>
+          <p>對本教材的讀者（軟體設計師）來說，<strong>12.2 Tunnel + 12.3 Access 已經涵蓋九成需求</strong>：發布內部網站、保護後台、讓 Worker 連私有資料庫。WARP 與 Gateway 是 IT／資安部門管理「整間公司的裝置與上網行為」用的。知道它們的分工即可，需要導入時再查官方的 Cloudflare One 文件。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">常見陷阱</span>
+          <ul>
+            <li><strong>和其他 VPN 衝突</strong>：同時開著公司舊 VPN 和 WARP，路由表會互相搶。導入期要規劃好 Split Tunnels。</li>
+            <li><strong>TLS 檢查弄壞 App</strong>：有些程式用了 Certificate Pinning（只認自己的憑證），經過 TLS 檢查就會連不上。要把這些網域加入「Do not inspect」清單。</li>
+            <li><strong>私有 IP 重疊</strong>：多個據點都用 <code>192.168.1.0/24</code> 時，要用 Virtual Network 區分，否則 Cloudflare 不知道要送到哪個 Tunnel。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li><strong>Zero Trust</strong> 的意思是：不因為在內網就信任，每次存取都依「身分 × 裝置 × 應用程式」驗證，並且只給最小權限。Cloudflare One 用 Tunnel、Access、Gateway、WARP 實現這套做法。</li>
+          <li><strong>Tunnel</strong>：<code>cloudflared</code> 由內往外連到 Cloudflare，所以 Origin 不需要公開 IP 和入站埠。建議用遠端管理（Token），Ingress 最後一條必須是 catch-all。也能發布 SSH、TCP、私有網段，讓 Hyperdrive 連私有資料庫。</li>
+          <li><strong>Access</strong>：應用程式不用改就有 SSO。Policy 由 Allow / Block / Bypass / Service Auth 加上 Include（OR）、Require（AND）、Exclude（NOT）組成，預設拒絕。機器呼叫用 Service Token。</li>
+          <li>Origin 端要驗證 <code>Cf-Access-Jwt-Assertion</code>（簽章、iss、aud、exp）。Worker 可以用 <code>ctx.access.getIdentity()</code>，但有 Static Assets 的 Worker 要改用 <code>jose</code> 驗 JWT。</li>
+          <li><strong>Gateway</strong> 過濾員工往外的流量（DNS / Network / HTTP），<strong>WARP</strong> 把裝置流量送進 Cloudflare並回報裝置狀態。WARP + Tunnel + Gateway 可以取代 VPN。</li>
+          <li>Free 方案最多 50 位使用者；Tunnel 本身免費，不算席位。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li><strong>Quick Tunnel</strong>：在 <code>hello-worker</code> 執行 <code>npx wrangler dev</code>，再開一個終端機執行 <code>cloudflared tunnel --url http://localhost:8787</code>，用手機打開產生的 <code>trycloudflare.com</code> 網址。</li>
+          <li><strong>正式 Tunnel</strong>：在一台 Linux 主機（或 Docker 容器）跑一個只聽 <code>localhost:3000</code> 的服務，用遠端管理 Tunnel 發布成 <code>tools.example.com</code>。確認主機防火牆沒有開放任何入站埠，網站仍然能連。</li>
+          <li><strong>加上 Access</strong>：替 <code>tools.example.com</code> 建立 Self-hosted 應用程式，Policy 只允許你自己的 Email（One-time PIN）。用無痕視窗測試，再到 Logs 找到登入記錄。</li>
+          <li><strong>Service Token</strong>：建立一個 Service Token，加一條 Service Auth Policy，用 <code>scripts/call-internal.ts</code> 呼叫 <code>tools.example.com</code>，確認不帶標頭時回應 403 或被導向登入頁。</li>
+          <li><strong>JWT 驗證</strong>：把 <code>requireAccess</code> middleware 加到 <code>hello-worker</code>，保護 <code>/admin/*</code>。用 curl 直接帶一個偽造的 <code>Cf-Access-Jwt-Assertion</code>，確認會拿到 403。思考題：如果 Worker 只透過 Custom Domain 對外，而且該網域整個受 Access 保護，還需要這個 middleware 嗎？（提示：<code>workers.dev</code> 與 Preview URL）</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

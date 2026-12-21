@@ -32,7 +32,7 @@ namespace Features
             {
                 m_fileMissing = true;
                 m_fileTime.reset();
-                if (IsImage())
+                if (IsViewOnly())
                 {
                     m_hooks.status(L"「" + name + L"」已被外部刪除或移走");
                     co_return;
@@ -47,7 +47,7 @@ namespace Features
         auto time = Core::WriteTime(path);
         if (!m_fileMissing && time == m_fileTime) co_return;
 
-        if (IsImage())   // 圖片沒有未儲存的內容，直接重新顯示
+        if (IsViewOnly())   // 圖片／PDF 沒有未儲存的內容，直接重新顯示
         {
             m_fileTime = time;
             m_fileMissing = false;

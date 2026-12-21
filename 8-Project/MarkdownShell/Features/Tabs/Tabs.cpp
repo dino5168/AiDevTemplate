@@ -49,6 +49,10 @@ namespace Features
         m_views.backButton.Click(Ui::Weak(this, [](Tabs& self, auto&&, auto&&) { self.m_hooks.back(); }));
         m_views.forwardButton.Click(Ui::Weak(this, [](Tabs& self, auto&&, auto&&) { self.m_hooks.forward(); }));
         m_views.closeTabButton.Click(Ui::Weak(this, [](Tabs& self, auto&&, auto&&) { self.RequestClose(self.m_activeId); }));
+        m_views.sourceButton.Click(Ui::Weak(this, [](Tabs& self, auto&&, auto&&)
+        {
+            self.ShowSource(self.m_activeId, unbox_value_or<bool>(self.m_views.sourceButton.IsChecked(), false));
+        }));
 
         m_views.acceleratorHost.KeyboardAcceleratorPlacementMode(KeyboardAcceleratorPlacementMode::Hidden);   // 不要在滑鼠停留時顯示快捷鍵提示
         using M = VirtualKeyModifiers;
@@ -161,7 +165,8 @@ namespace Features
     {
         auto tab = Find(id);
         if (!tab || tab->isSettings) return;
-        bool kindChanged = tab->file.empty() != file.empty() || Core::IsImage(tab->file) != Core::IsImage(file);
+        bool kindChanged = tab->file.empty() != file.empty() || Core::IsImage(tab->file) != Core::IsImage(file)
+            || Core::IsPdf(tab->file) != Core::IsPdf(file) || Core::IsWebPage(tab->file) != Core::IsWebPage(file);
         tab->file = file;
         tab->dirty = dirty;
         UpdateHeader(*tab);
@@ -173,6 +178,14 @@ namespace Features
         m_canBack = canBack;
         m_canForward = canForward;
         UpdatePanels();
+    }
+
+    void Tabs::ShowSource(int id, bool source)
+    {
+        auto tab = Find(id);
+        if (!tab || tab->isSettings) return;
+        tab->showSource = source;
+        if (id == m_activeId) UpdatePanels();
     }
 
     bool Tabs::IsSettings(int id) const
@@ -234,15 +247,24 @@ namespace Features
         bool settings = tab->isSettings;
         bool document = !settings && !tab->file.empty();
         bool image = document && Core::IsImage(tab->file);
+        bool pdf = document && Core::IsPdf(tab->file);
+        bool web = document && Core::IsWebPage(tab->file);
+        bool page = web && !tab->showSource;   // 網頁分頁顯示網頁；顯示原始碼時跟一般文字檔一樣
+        bool text = document && !image && !pdf && !page;
         bool newTab = !settings && tab->file.empty();
         auto show = [](UIElement const& element, bool visible) { element.Visibility(visible ? Visibility::Visible : Visibility::Collapsed); };
 
-        show(m_views.documentPanel, document && !image);
+        show(m_views.documentPanel, text);
         show(m_views.imagePanel, image);
+        show(m_views.pdfPanel, pdf);
+        show(m_views.webPanel, page);
         show(m_views.newTabPanel, newTab);
         show(m_views.settingsPanel, settings);
         show(m_views.documentHeader, document);
-        show(m_views.modeButtons, document && !image);
+        show(m_views.modeButtons, text);
+        show(m_views.webButtons, page);
+        show(m_views.sourceButton, web);
+        m_views.sourceButton.IsChecked(web && tab->showSource);
         show(m_views.pageTitle, !document);
         m_views.pageTitle.Text(settings ? L"設定" : L"新分頁");
         m_views.backButton.IsEnabled(!settings && m_canBack);

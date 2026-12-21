@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>第 7 章　Workers 基礎｜Cloudflare 教材</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="ch07">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <article>
+      <header class="chapter-header">
+        <p class="chapter-label">第三部　Developer Platform</p>
+        <h1>第 7 章　Workers 基礎</h1>
+        <p class="chapter-lead">把 TypeScript 程式部署到全球 300 多個機房，從建立專案、本機開發、設定、綁網域到看懂計費，一次走完。</p>
+      </header>
+
+      <div class="goals"><span class="box-title">學習目標</span><ul>
+        <li>說明 Workers 的 V8 Isolate 執行模型，以及它跟 Container / AWS Lambda 的差異。</li>
+        <li>用 C3 建立專案，用 <code>npx wrangler dev</code> 本機開發、<code>npx wrangler deploy</code> 部署與回滾。</li>
+        <li>看懂 <code>fetch(request, env, ctx)</code> 三個參數，會用 <code>ctx.waitUntil()</code> 和 <code>request.cf</code>。</li>
+        <li>寫出 <code>wrangler.jsonc</code>，分清楚環境變數、Secrets、本機的 <code>.dev.vars</code>，並設定 staging / production 環境。</li>
+        <li>分辨 workers.dev、Routes、Custom Domains 三種對外入口，知道什麼情況用哪一種。</li>
+        <li>掌握 CPU time、記憶體、子請求等限制，能估算每月費用。</li>
+      </ul></div>
+
+      <!-- ============================== 7.1 ============================== -->
+      <section id="s7-1">
+        <h2>7.1　執行模型：V8 Isolate vs Container / Lambda</h2>
+
+        <p>Workers 是 Cloudflare 的 <span class="term" title="Serverless：你只寫程式，不管伺服器；平台依請求量自動啟動、擴展與計費。">Serverless</span> 平台。你寫一個函式，Cloudflare 把它放到全球每一個機房（也就是第 1 章講的 Edge）。使用者連到哪個機房，程式就在那個機房執行，<strong>沒有「選區域」這件事</strong>。</p>
+
+        <p>它跟 AWS Lambda、Google Cloud Run 最大的不同，在於「程式住在哪裡」。</p>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>V8<span class="en">V8 JavaScript Engine</span></dt>
+          <dd>Google 開發的 JavaScript 引擎，Chrome 和 Node.js 都用它。Workers 也用它執行你的程式。</dd>
+          <dt>Isolate<span class="en">V8 Isolate</span></dt>
+          <dd>V8 裡一個獨立的「小沙盒」，有自己的記憶體堆積（heap）與全域變數。同一個程序（process）裡可以同時跑幾千個 Isolate，彼此看不到對方。Chrome 的每個分頁基本上就是這樣隔離的。</dd>
+          <dt>Container<span class="en">容器</span></dt>
+          <dd>把程式和整個作業系統使用者空間（檔案系統、函式庫、Node 執行環境）打包在一起執行。隔離較完整，但每個容器都要啟動一整套環境。</dd>
+          <dt>冷啟動<span class="en">Cold Start</span></dt>
+          <dd>平台手上沒有「熱著」的執行環境，必須從零啟動一個才能處理請求，這段額外的等待時間就叫冷啟動。</dd>
+          <dt>workerd</dt>
+          <dd>Cloudflare 開源的 Workers 執行環境。線上機房與本機 <code>wrangler dev</code> 用的都是它，所以本機行為跟線上很接近。</dd>
+        </dl></div>
+
+        <div class="callout analogy"><span class="box-title">生活比喻：透天厝 vs 公寓套房</span>
+          <p>Container / Lambda 像<strong>每位房客蓋一棟透天厝</strong>：水電、地基都自己一套，隔離很好，但蓋房子要時間（冷啟動數百毫秒到數秒）。</p>
+          <p>Isolate 像<strong>同一棟大樓裡的套房</strong>：大樓（V8 程序）早就蓋好、水電共用，新房客只要拿鑰匙開一間房就能入住（約幾毫秒），而且一棟樓可以住幾千戶。</p>
+        </div>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 330" role="img" aria-label="Container 與 Isolate 的結構比較">
+            <rect class="svg-bg" x="0" y="0" width="760" height="330" rx="10"/>
+            <text class="svg-title" x="190" y="32" text-anchor="middle">Container / Lambda</text>
+            <text class="svg-title" x="570" y="32" text-anchor="middle">Workers（V8 Isolate）</text>
+            <!-- left: containers -->
+            <g>
+              <rect class="svg-box" x="30" y="50" width="100" height="200" rx="6"/>
+              <rect class="svg-soft" x="40" y="60" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="80" y="82" text-anchor="middle">程式 A</text>
+              <rect class="svg-soft" x="40" y="100" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="80" y="122" text-anchor="middle">Node 執行環境</text>
+              <rect class="svg-soft" x="40" y="140" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="80" y="162" text-anchor="middle">函式庫</text>
+              <rect class="svg-soft" x="40" y="180" width="80" height="60" rx="4"/>
+              <text class="svg-text" x="80" y="214" text-anchor="middle">OS 檔案系統</text>
+
+              <rect class="svg-box" x="140" y="50" width="100" height="200" rx="6"/>
+              <rect class="svg-soft" x="150" y="60" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="190" y="82" text-anchor="middle">程式 B</text>
+              <rect class="svg-soft" x="150" y="100" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="190" y="122" text-anchor="middle">Node 執行環境</text>
+              <rect class="svg-soft" x="150" y="140" width="80" height="34" rx="4"/>
+              <text class="svg-text" x="190" y="162" text-anchor="middle">函式庫</text>
+              <rect class="svg-soft" x="150" y="180" width="80" height="60" rx="4"/>
+              <text class="svg-text" x="190" y="214" text-anchor="middle">OS 檔案系統</text>
+
+              <rect class="svg-box svg-dash" x="250" y="50" width="100" height="200" rx="6"/>
+              <text class="svg-text-muted" x="300" y="146" text-anchor="middle">程式 C</text>
+              <text class="svg-text-muted" x="300" y="166" text-anchor="middle">（冷啟動中…）</text>
+
+              <rect class="svg-primary" x="30" y="260" width="320" height="34" rx="6"/>
+              <text class="svg-text-on-primary" x="190" y="282" text-anchor="middle">主機 / 虛擬機核心</text>
+              <text class="svg-text-muted" x="190" y="316" text-anchor="middle">啟動：數百 ms ～ 數秒；記憶體：每個數百 MB</text>
+            </g>
+            <!-- right: isolates -->
+            <g>
+              <rect class="svg-box" x="410" y="50" width="320" height="160" rx="6"/>
+              <text class="svg-text-muted" x="570" y="70" text-anchor="middle">一個 workerd 程序（V8 引擎已暖機）</text>
+              <rect class="svg-soft-accent" x="425" y="82" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="457" y="112" text-anchor="middle">A</text>
+              <rect class="svg-soft-accent" x="501" y="82" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="533" y="112" text-anchor="middle">B</text>
+              <rect class="svg-soft-accent" x="577" y="82" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="609" y="112" text-anchor="middle">C</text>
+              <rect class="svg-soft-accent" x="653" y="82" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="685" y="112" text-anchor="middle">D</text>
+              <rect class="svg-soft-accent" x="425" y="142" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="457" y="172" text-anchor="middle">E</text>
+              <rect class="svg-soft-accent" x="501" y="142" width="64" height="50" rx="4"/>
+              <text class="svg-text" x="533" y="172" text-anchor="middle">F</text>
+              <rect class="svg-soft-accent" x="577" y="142" width="140" height="50" rx="4"/>
+              <text class="svg-text" x="647" y="172" text-anchor="middle">…數千個 Isolate</text>
+              <rect class="svg-accent" x="410" y="220" width="320" height="34" rx="6"/>
+              <text class="svg-text-on-accent" x="570" y="242" text-anchor="middle">Web 標準 API（fetch、Request、Response…）</text>
+              <rect class="svg-primary" x="410" y="260" width="320" height="34" rx="6"/>
+              <text class="svg-text-on-primary" x="570" y="282" text-anchor="middle">Cloudflare 每一台 Edge 伺服器</text>
+              <text class="svg-text-muted" x="570" y="316" text-anchor="middle">啟動：約數 ms；記憶體：每個上限 128 MB</text>
+            </g>
+          </svg>
+          <figcaption>圖 7-1　Container 每個程式自帶整套環境；Isolate 共用一個已暖機的 V8 程序</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 7-1　Workers 與其他 Serverless 平台比較</caption>
+          <thead><tr><th>項目</th><th>Cloudflare Workers</th><th>AWS Lambda / Cloud Run 類</th></tr></thead>
+          <tbody>
+            <tr><td>隔離單位</td><td>V8 Isolate</td><td>microVM / Container</td></tr>
+            <tr><td>部署位置</td><td>全球所有機房，自動就近執行</td><td>你選的區域（Region）</td></tr>
+            <tr><td>冷啟動</td><td>幾毫秒，而且 Cloudflare 會在 TLS 握手時就預先載入，實際上幾乎感覺不到</td><td>數百毫秒到數秒</td></tr>
+            <tr><td>語言</td><td>JavaScript / TypeScript 為主；也支援 Python、Rust（編成 WebAssembly）</td><td>幾乎任何語言</td></tr>
+            <tr><td>API 風格</td><td>Web 標準（<code>fetch</code>、<code>Request</code>、<code>Response</code>），可開 <code>nodejs_compat</code> 使用大部分 Node API</td><td>完整 Node / 作業系統</td></tr>
+            <tr><td>檔案系統</td><td>沒有可持久寫入的檔案系統（要存資料用第 9 章的 KV / D1 / R2）</td><td>有暫存檔案系統</td></tr>
+            <tr><td>計費</td><td>依請求數 + <strong>CPU time</strong>（等待網路不算錢）</td><td>依請求數 + <strong>執行時間 × 記憶體</strong>（等待也算錢）</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>一個 Isolate 會處理很多請求</h3>
+        <p>Isolate 建好之後不會處理完一個請求就丟掉，而是會繼續服務後續請求，閒置一陣子才會被回收。所以<strong>全域變數會在請求之間「殘留」</strong>，可以當快取用（例如解析好的設定），但<strong>不能當資料庫</strong>：你無法控制它何時消失，而且世界各地、甚至同一機房裡都可能同時有好幾個 Isolate，彼此資料不共享。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱：把全域變數當計數器</span>
+          <p><code>let count = 0;</code> 放在模組最外層，每次請求 <code>count++</code>，本機測試看起來會一直往上加，部署後卻會忽大忽小、時常歸零。需要「全球一致的狀態」請用第 10 章的 Durable Objects。</p>
+        </div>
+        <div class="callout note"><span class="box-title">還有 Containers</span>
+          <p>如果真的需要完整作業系統（例如跑 FFmpeg、既有的 Python 服務），Cloudflare 另有 <strong>Containers</strong> 產品，由 Worker 呼叫、按需啟動。本教材以 Isolate 型的 Workers 為主。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 7.2 ============================== -->
+      <section id="s7-2">
+        <h2>7.2　Wrangler：建立、本機開發、部署</h2>
+
+        <p>第 0 章已經安裝好 Node.js 並用 <code>npx wrangler login</code> 登入。現在用 <span class="term" title="create-cloudflare，Cloudflare 官方的專案產生器，會建立範本、安裝相依套件，並可選擇直接部署。">C3</span> 建立本教材的範例專案 <code>hello-worker</code>。</p>
+
+        <ol class="steps">
+          <li>建立專案：
+            <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npm create cloudflare@latest -- hello-worker</code></pre></div>
+            依序選擇：<strong>Hello World example</strong> → <strong>Worker only</strong> → <strong>TypeScript</strong> → 要不要用 git（隨意）→ 是否立即部署選 <strong>No</strong>（我們先在本機玩）。
+          </li>
+          <li>進入目錄，看一下產生的檔案：
+            <div class="code"><div class="code-title">hello-worker/</div><pre><code>hello-worker/
+├─ src/
+│  └─ index.ts                 <span class="c">// 你的 Worker 程式</span>
+├─ test/                       <span class="c">// Vitest 測試（第 8 章）</span>
+├─ wrangler.jsonc              <span class="c">// Worker 設定檔（7.4 節）</span>
+├─ worker-configuration.d.ts   <span class="c">// wrangler types 產生的型別（含 Env）</span>
+├─ tsconfig.json
+└─ package.json</code></pre></div>
+          </li>
+          <li>啟動本機開發伺服器：
+            <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> cd hello-worker
+<span class="p">$</span> npx wrangler dev
+⎔ Starting local server...
+Ready on http://localhost:8787</code></pre></div>
+            按 <kbd>b</kbd> 開瀏覽器，修改 <code>src/index.ts</code> 存檔，頁面重新整理就會看到新結果（熱重載）。
+          </li>
+          <li>部署到 Cloudflare：
+            <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler deploy
+Uploaded hello-worker (1.2 sec)
+Deployed hello-worker triggers (0.8 sec)
+  https://hello-worker.&lt;你的子網域&gt;.workers.dev
+Current Version ID: 5f1c…</code></pre></div>
+            幾秒鐘內，全球機房都換成新版本了。第一次部署時，Wrangler 會請你決定帳號專屬的 <code>workers.dev</code> 子網域。
+          </li>
+        </ol>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 210" role="img" aria-label="Wrangler 開發與部署流程">
+            <defs>
+              <marker id="ch07-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="210" rx="10"/>
+            <rect class="svg-box" x="20" y="60" width="150" height="80" rx="8"/>
+            <text class="svg-text" x="95" y="95" text-anchor="middle">src/index.ts</text>
+            <text class="svg-text-muted" x="95" y="117" text-anchor="middle">wrangler.jsonc</text>
+
+            <rect class="svg-soft" x="230" y="20" width="200" height="70" rx="8"/>
+            <text class="svg-text" x="330" y="50" text-anchor="middle">npx wrangler dev</text>
+            <text class="svg-text-muted" x="330" y="72" text-anchor="middle">本機 workerd + Miniflare</text>
+
+            <rect class="svg-primary" x="230" y="115" width="200" height="70" rx="8"/>
+            <text class="svg-text-on-primary" x="330" y="145" text-anchor="middle">npx wrangler deploy</text>
+            <text class="svg-text-on-primary" x="330" y="167" text-anchor="middle">打包 → 上傳 → 建立新版本</text>
+
+            <rect class="svg-soft-accent" x="500" y="20" width="240" height="70" rx="8"/>
+            <text class="svg-text" x="620" y="50" text-anchor="middle">http://localhost:8787</text>
+            <text class="svg-text-muted" x="620" y="72" text-anchor="middle">存檔即重載</text>
+
+            <rect class="svg-accent" x="500" y="115" width="240" height="70" rx="8"/>
+            <text class="svg-text-on-accent" x="620" y="145" text-anchor="middle">全球 Edge 機房</text>
+            <text class="svg-text-on-accent" x="620" y="167" text-anchor="middle">workers.dev / Route / 自訂網域</text>
+
+            <line class="svg-line" x1="170" y1="90" x2="228" y2="60" marker-end="url(#ch07-arrow1)"/>
+            <line class="svg-line-primary" x1="170" y1="115" x2="228" y2="148" marker-end="url(#ch07-arrow1)"/>
+            <line class="svg-line" x1="430" y1="55" x2="498" y2="55" marker-end="url(#ch07-arrow1)"/>
+            <line class="svg-line-accent" x1="430" y1="150" x2="498" y2="150" marker-end="url(#ch07-arrow1)"/>
+          </svg>
+          <figcaption>圖 7-2　同一份程式碼：<code>dev</code> 在本機執行，<code>deploy</code> 推到全球</figcaption>
+        </figure>
+
+        <h3>本機開發的兩種模式</h3>
+        <div class="cards">
+          <div class="card"><h4>本機模式（預設）</h4><p><code>npx wrangler dev</code>。用 workerd 在你電腦上跑，KV、D1、R2 等 Binding 由 <span class="term" title="Cloudflare 的本機模擬器，在你電腦上模擬 KV、D1、R2、Durable Objects 等服務，資料存在 .wrangler/state 資料夾。">Miniflare</span> 模擬，資料存在 <code>.wrangler/state</code>。快、免費、不會動到線上資料。</p></div>
+          <div class="card accent"><h4>遠端模式</h4><p><code>npx wrangler dev --remote</code>。程式上傳到 Cloudflare 的機房執行，用的是真正的線上資源。適合測 <code>request.cf</code> 真實值或本機無法模擬的服務。也可只對個別 Binding 設定 <code>"remote": true</code>。</p></div>
+        </div>
+
+        <h3>版本與回滾</h3>
+        <p>每次 <code>deploy</code> 都會產生一個新的 <strong>Version</strong>。上線後發現問題，一行指令就能退回上一版：</p>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler deployments list     <span class="c"># 看部署歷史</span>
+<span class="p">$</span> npx wrangler rollback             <span class="c"># 退回上一個版本</span>
+<span class="p">$</span> npx wrangler tail                 <span class="c"># 即時看線上 console.log 與例外</span></code></pre></div>
+        <p>進階做法是「先上傳不上線」：<code>npx wrangler versions upload</code> 產生版本與預覽網址，確認沒問題後再用 <code>npx wrangler versions deploy</code> 逐步把流量（例如 10% → 100%）切過去，也就是<span class="term" title="Gradual Deployment：讓新舊版本同時在線，按百分比分配流量，降低一次全量上線的風險。">漸進式部署</span>。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p><strong>compatibility_date 不要隨便改。</strong>它決定 Workers 執行環境的行為版本，Cloudflare 承諾舊日期的行為永不改變。升級日期時可能引入行為差異，請先在本機和 staging 測過。</p>
+          <p><strong>本機正常 ≠ 線上正常。</strong><code>limits</code>（CPU 上限等）只在線上強制執行；本機不會因為 CPU 跑太久而被中斷。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 7.3 ============================== -->
+      <section id="s7-3">
+        <h2>7.3　<code>fetch</code> handler、Request / Response、<code>env</code> 與 <code>ctx</code></h2>
+
+        <p>一個 Worker 就是一個 ES Module，<code>export default</code> 一個物件，裡面的 <code>fetch</code> 方法負責處理 HTTP 請求。這種「事件來了就呼叫對應函式」的寫法叫 <span class="term" title="Handler：處理某種事件的函式。fetch 處理 HTTP 請求，scheduled 處理排程，queue 處理佇列訊息。">Handler</span>。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 230" role="img" aria-label="fetch handler 的三個參數">
+            <defs>
+              <marker id="ch07-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="230" rx="10"/>
+            <rect class="svg-primary" x="250" y="20" width="260" height="46" rx="8"/>
+            <text class="svg-text-on-primary" x="380" y="49" text-anchor="middle">fetch(request, env, ctx)</text>
+
+            <rect class="svg-soft" x="20" y="110" width="220" height="100" rx="8"/>
+            <text class="svg-title" x="130" y="136" text-anchor="middle">request</text>
+            <text class="svg-text" x="130" y="160" text-anchor="middle">這次的 HTTP 請求</text>
+            <text class="svg-text-muted" x="130" y="182" text-anchor="middle">url、method、headers、body</text>
+            <text class="svg-text-muted" x="130" y="200" text-anchor="middle">+ request.cf（位置、TLS…）</text>
+
+            <rect class="svg-soft-accent" x="270" y="110" width="220" height="100" rx="8"/>
+            <text class="svg-title" x="380" y="136" text-anchor="middle">env</text>
+            <text class="svg-text" x="380" y="160" text-anchor="middle">設定與外部資源</text>
+            <text class="svg-text-muted" x="380" y="182" text-anchor="middle">vars、Secrets</text>
+            <text class="svg-text-muted" x="380" y="200" text-anchor="middle">KV / D1 / R2 等 Binding</text>
+
+            <rect class="svg-soft" x="520" y="110" width="220" height="100" rx="8"/>
+            <text class="svg-title" x="630" y="136" text-anchor="middle">ctx</text>
+            <text class="svg-text" x="630" y="160" text-anchor="middle">執行環境控制</text>
+            <text class="svg-text-muted" x="630" y="182" text-anchor="middle">waitUntil()</text>
+            <text class="svg-text-muted" x="630" y="200" text-anchor="middle">passThroughOnException()</text>
+
+            <line class="svg-line" x1="300" y1="66" x2="140" y2="108" marker-end="url(#ch07-arrow2)"/>
+            <line class="svg-line" x1="380" y1="66" x2="380" y2="108" marker-end="url(#ch07-arrow2)"/>
+            <line class="svg-line" x1="460" y1="66" x2="620" y2="108" marker-end="url(#ch07-arrow2)"/>
+          </svg>
+          <figcaption>圖 7-3　fetch handler 的三個參數，回傳值必須是 <code>Response</code>（或 <code>Promise&lt;Response&gt;</code>）</figcaption>
+        </figure>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>Request / Response</dt>
+          <dd>瀏覽器 Fetch API 的標準類別，Workers 直接沿用。前端會用 <code>fetch()</code>，這裡就會寫。</dd>
+          <dt>env</dt>
+          <dd>「環境」物件。<code>wrangler.jsonc</code> 宣告的變數、Secrets 和各種 <span class="term" title="Binding：讓 Worker 存取 Cloudflare 資源（KV、D1、R2、其他 Worker…）的連線。在設定檔宣告後，以 env.名稱 取用，不需要 API Token 或網址。">Binding</span> 都會掛在這裡。</dd>
+          <dt>ExecutionContext<span class="en">ctx</span></dt>
+          <dd>控制這次執行的物件。最常用的是 <code>waitUntil(promise)</code>：「回應先送出去，但請等這件事做完再收工」。</dd>
+          <dt>request.cf</dt>
+          <dd>Cloudflare 額外附加的請求資訊：國家（<code>country</code>）、城市、機房代碼（<code>colo</code>）、ASN、TLS 版本、用戶端憑證驗證結果（<code>tlsClientAuth</code>，第 4 章 mTLS）等。</dd>
+        </dl></div>
+
+        <h3>範例：一個有路由、會讀設定的 Worker</h3>
+        <div class="code"><div class="code-title">src/index.ts</div><pre><code><span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request, env, ctx): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="k">const</span> url = <span class="k">new</span> <span class="t">URL</span>(request.url);
+
+    <span class="k">switch</span> (url.pathname) {
+      <span class="k">case</span> <span class="s">"/"</span>:
+        <span class="k">return new</span> <span class="t">Response</span>(<span class="s">`Hello from ${env.APP_NAME}!`</span>);
+
+      <span class="k">case</span> <span class="s">"/whoami"</span>: {
+        <span class="c">// request.cf 在本機模式是模擬值；線上才是真實值</span>
+        <span class="k">const</span> cf = request.cf;
+        <span class="k">return</span> <span class="t">Response</span>.<span class="f">json</span>({
+          country: cf?.country,
+          city: cf?.city,
+          colo: cf?.colo,               <span class="c">// 處理這個請求的機房，例如 TPE</span>
+          tls: cf?.tlsVersion,
+          ip: request.headers.<span class="f">get</span>(<span class="s">"CF-Connecting-IP"</span>),
+        });
+      }
+
+      <span class="k">case</span> <span class="s">"/api/hello"</span>: {
+        <span class="k">if</span> (request.method !== <span class="s">"POST"</span>) {
+          <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"Method Not Allowed"</span>, { status: 405, headers: { Allow: <span class="s">"POST"</span> } });
+        }
+        <span class="k">const</span> body = <span class="k">await</span> request.<span class="f">json</span>&lt;{ name?: <span class="t">string</span> }&gt;();
+<span class="hl">        <span class="c">// 回應先送出，記錄工作在背景完成</span></span>
+<span class="hl">        ctx.<span class="f">waitUntil</span>(<span class="f">logEvent</span>(env, <span class="s">`hello:${body.name}`</span>));</span>
+        <span class="k">return</span> <span class="t">Response</span>.<span class="f">json</span>({ message: <span class="s">`Hi, ${body.name ?? "stranger"}`</span> });
+      }
+
+      <span class="k">default</span>:
+        <span class="k">return new</span> <span class="t">Response</span>(<span class="s">"Not Found"</span>, { status: 404 });
+    }
+  },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;
+
+<span class="k">async function</span> <span class="f">logEvent</span>(env: <span class="t">Env</span>, event: <span class="t">string</span>): <span class="t">Promise</span>&lt;<span class="t">void</span>&gt; {
+  <span class="k">await</span> <span class="f">fetch</span>(env.LOG_ENDPOINT, { method: <span class="s">"POST"</span>, body: event });
+}</code></pre></div>
+        <p>重點說明：</p>
+        <ul>
+          <li><code>satisfies ExportedHandler&lt;Env&gt;</code>（第 5 章用過）讓 TypeScript 自動推導 <code>request</code>、<code>env</code>、<code>ctx</code> 的型別。<code>Env</code> 型別由 <code>npx wrangler types</code> 根據設定檔產生（7.4 節）。</li>
+          <li><code>Response.json()</code> 會自動設定 <code>Content-Type: application/json</code>。</li>
+          <li><code>ctx.waitUntil()</code> 適合寫 Log、送分析、更新快取這類「使用者不需要等」的工作。它最多可以在回應送出後再多跑 30 秒。</li>
+        </ul>
+
+        <h3>當作 Proxy：改寫上游回應</h3>
+        <p>Worker 放在網站前面時（7.5 節的 Route），常見寫法是「轉送給 Origin，再加工回應」：</p>
+        <div class="code"><div class="code-title">src/proxy.ts</div><pre><code><span class="k">export default</span> {
+  <span class="k">async</span> <span class="f">fetch</span>(request, env, ctx): <span class="t">Promise</span>&lt;<span class="t">Response</span>&gt; {
+    <span class="c">// 出錯時直接把請求交給 Origin，而不是回 500（fail open）</span>
+    ctx.<span class="f">passThroughOnException</span>();
+
+    <span class="k">const</span> originRes = <span class="k">await</span> <span class="f">fetch</span>(request);
+
+<span class="hl">    <span class="c">// fetch 回來的 Response 標頭是唯讀的，要先複製一份</span></span>
+<span class="hl">    <span class="k">const</span> res = <span class="k">new</span> <span class="t">Response</span>(originRes.body, originRes);</span>
+    res.headers.<span class="f">set</span>(<span class="s">"X-Frame-Options"</span>, <span class="s">"DENY"</span>);
+    res.headers.<span class="f">delete</span>(<span class="s">"X-Powered-By"</span>);
+    <span class="k">return</span> res;
+  },
+} <span class="k">satisfies</span> <span class="t">ExportedHandler</span>&lt;<span class="t">Env</span>&gt;;</code></pre></div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p><strong>Body 只能讀一次。</strong><code>await request.json()</code> 之後再 <code>request.text()</code> 會出錯。需要讀兩次就先 <code>request.clone()</code>。</p>
+          <p><strong>不要直接修改 fetch 回來的 Response 標頭</strong>，會丟出 <code>TypeError: Can't modify immutable headers</code>，請用上面的 <code>new Response(body, res)</code> 複製。</p>
+          <p><strong>忘了 <code>waitUntil</code>。</strong>回應送出後沒被 <code>await</code> 或 <code>waitUntil</code> 的 Promise 可能被直接中斷，結果就是「Log 有時候有、有時候沒有」。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 7.4 ============================== -->
+      <section id="s7-4">
+        <h2>7.4　設定檔 <code>wrangler.jsonc</code>、環境變數與 Secrets</h2>
+
+        <p><code>wrangler.jsonc</code> 描述「這個 Worker 是誰、從哪個檔案進入、要接上哪些資源、部署到哪裡」。它是 JSON 加上註解（JSONC），舊專案可能還看得到 <code>wrangler.toml</code>，內容相同只是格式不同，新專案建議用 JSONC。</p>
+
+        <div class="code"><div class="code-title">wrangler.jsonc</div><pre><code>{
+  <span class="s">"$schema"</span>: <span class="s">"node_modules/wrangler/config-schema.json"</span>, <span class="c">// 編輯器自動完成</span>
+  <span class="s">"name"</span>: <span class="s">"hello-worker"</span>,                <span class="c">// Worker 名稱，也是 workers.dev 子網域</span>
+  <span class="s">"main"</span>: <span class="s">"src/index.ts"</span>,                <span class="c">// 進入點</span>
+  <span class="s">"compatibility_date"</span>: <span class="s">"2026-11-01"</span>,    <span class="c">// 執行環境行為版本</span>
+  <span class="s">"compatibility_flags"</span>: [<span class="s">"nodejs_compat"</span>], <span class="c">// 允許 import "node:crypto" 等</span>
+
+  <span class="s">"observability"</span>: { <span class="s">"enabled"</span>: <span class="k">true</span> },    <span class="c">// 啟用 Workers Logs（第 13 章）</span>
+
+  <span class="c">// 一般環境變數：明文，會出現在 Dashboard</span>
+  <span class="s">"vars"</span>: {
+    <span class="s">"APP_NAME"</span>: <span class="s">"Hello Worker"</span>,
+    <span class="s">"LOG_ENDPOINT"</span>: <span class="s">"https://log.example.com/ingest"</span>
+  },
+
+  <span class="c">// 宣告必要的 Secrets（值不寫在這裡！）</span>
+  <span class="s">"secrets"</span>: { <span class="s">"required"</span>: [<span class="s">"TURNSTILE_SECRET"</span>] },
+
+  <span class="c">// 資源上限（Paid 方案才能調 cpu_ms）</span>
+  <span class="s">"limits"</span>: { <span class="s">"cpu_ms"</span>: 100 },
+
+  <span class="c">// 環境：npx wrangler deploy --env staging</span>
+  <span class="s">"env"</span>: {
+    <span class="s">"staging"</span>: {
+      <span class="s">"vars"</span>: {                              <span class="c">// vars 不會繼承，必須整組重寫</span>
+        <span class="s">"APP_NAME"</span>: <span class="s">"Hello Worker (staging)"</span>,
+        <span class="s">"LOG_ENDPOINT"</span>: <span class="s">"https://log-staging.example.com/ingest"</span>
+      }
+    }
+  }
+}</code></pre></div>
+
+        <div class="table-wrap"><table>
+          <caption>表 7-2　常用設定鍵</caption>
+          <thead><tr><th>鍵</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>name</code> / <code>main</code></td><td>Worker 名稱、進入點檔案</td></tr>
+            <tr><td><code>compatibility_date</code></td><td>必填。建立專案時設為當天日期，之後有意識地升級</td></tr>
+            <tr><td><code>compatibility_flags</code></td><td>開關個別功能，最常見是 <code>nodejs_compat</code></td></tr>
+            <tr><td><code>vars</code></td><td>非機密的環境變數（字串或 JSON 物件）</td></tr>
+            <tr><td><code>secrets.required</code></td><td>宣告需要哪些 Secret；部署時若缺少會提醒，也用來產生型別</td></tr>
+            <tr><td><code>routes</code> / <code>workers_dev</code></td><td>對外入口（7.5 節）</td></tr>
+            <tr><td><code>limits</code></td><td><code>cpu_ms</code>、<code>subrequests</code> 上限（7.6 節）</td></tr>
+            <tr><td><code>kv_namespaces</code>、<code>d1_databases</code>、<code>r2_buckets</code>…</td><td>各種 Binding（第 8～11 章）</td></tr>
+            <tr><td><code>observability</code></td><td>Workers Logs 與取樣率（第 13 章）</td></tr>
+            <tr><td><code>env</code></td><td>具名環境（staging、production…）</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>變數 vs Secrets</h3>
+        <p>兩者在程式裡都用 <code>env.名稱</code> 讀取，差別在<strong>存放位置與可見性</strong>：</p>
+        <div class="table-wrap"><table>
+          <caption>表 7-3　設定值放哪裡</caption>
+          <thead><tr><th>類型</th><th>寫在哪</th><th>誰看得到</th><th>適合放</th></tr></thead>
+          <tbody>
+            <tr><td><code>vars</code></td><td><code>wrangler.jsonc</code>（會進 git）</td><td>有 repo 或 Dashboard 權限的人都看得到</td><td>功能開關、公開網址、App 名稱</td></tr>
+            <tr><td>Secret</td><td><code>npx wrangler secret put</code> 上傳，加密存在 Cloudflare</td><td>設定後<strong>任何人都看不到值</strong>（Dashboard 只顯示名稱）</td><td>API Key、資料庫密碼、Turnstile Secret</td></tr>
+            <tr><td>本機 Secret</td><td>專案根目錄的 <code>.dev.vars</code>（或 <code>.env</code>）</td><td>只在你電腦上，<strong>務必加入 .gitignore</strong></td><td>開發用的測試金鑰</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler secret put TURNSTILE_SECRET          <span class="c"># 互動輸入值，立即生效</span>
+<span class="p">$</span> npx wrangler secret put TURNSTILE_SECRET --env staging
+<span class="p">$</span> npx wrangler secret list
+<span class="p">$</span> npx wrangler types                                <span class="c"># 依設定重新產生 Env 型別</span></code></pre></div>
+        <div class="code"><div class="code-title">.dev.vars（不要 commit）</div><pre><code><span class="c"># 第 5 章的 Turnstile 測試用 Secret，永遠驗證成功</span>
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA</code></pre></div>
+
+        <div class="callout tip"><span class="box-title">提示：讓型別跟著設定走</span>
+          <p>每次修改 <code>vars</code>、<code>secrets</code> 或 Binding 之後執行 <code>npx wrangler types</code>，<code>worker-configuration.d.ts</code> 裡的 <code>Env</code> 就會更新，打錯 <code>env.APP_NAEM</code> 時 TypeScript 會直接報錯。可把它加進 <code>package.json</code> 的 <code>"cf-typegen"</code> 指令。</p>
+        </div>
+
+        <h3>環境（Environments）</h3>
+        <p><code>env.staging</code> 會部署成一個<strong>獨立的 Worker</strong>，名稱預設為 <code>hello-worker-staging</code>。大部分設定（<code>main</code>、<code>compatibility_date</code>…）會從最外層繼承，但<strong><code>vars</code> 與所有 Binding 不會繼承</strong>，每個環境都要寫一份；Secrets 也是各環境分開設定。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p><strong>把 Secret 寫進 vars。</strong>vars 是明文，會留在 git 歷史和 Dashboard 中。一旦外洩，請立刻到發行方作廢重發。</p>
+          <p><strong>Dashboard 改的變數被 deploy 蓋掉。</strong>設定檔是「唯一真相」，部署時會用設定檔的 vars 覆寫 Dashboard 上的值（Secrets 不受影響）。若一定要保留 Dashboard 的修改，可設 <code>"keep_vars": true</code>，但建議統一改設定檔。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 7.5 ============================== -->
+      <section id="s7-5">
+        <h2>7.5　Routes 與 Custom Domains</h2>
+
+        <p>Worker 部署好之後，要讓使用者「連得到」，有三種入口：</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 300" role="img" aria-label="三種 Worker 入口">
+            <defs>
+              <marker id="ch07-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path class="svg-arrowhead" d="M0,0 L10,5 L0,10 z"/>
+              </marker>
+            </defs>
+            <rect class="svg-bg" x="0" y="0" width="760" height="300" rx="10"/>
+            <!-- row 1 -->
+            <text class="svg-title" x="20" y="34">① workers.dev</text>
+            <rect class="svg-box" x="20" y="44" width="200" height="44" rx="6"/>
+            <text class="svg-text" x="120" y="71" text-anchor="middle">hello-worker.xxx.workers.dev</text>
+            <rect class="svg-accent" x="300" y="44" width="150" height="44" rx="6"/>
+            <text class="svg-text-on-accent" x="375" y="71" text-anchor="middle">Worker</text>
+            <line class="svg-line" x1="220" y1="66" x2="298" y2="66" marker-end="url(#ch07-arrow3)"/>
+            <text class="svg-text-muted" x="480" y="71">測試用，不需要自己的網域</text>
+            <!-- row 2 -->
+            <text class="svg-title" x="20" y="130">② Route（Worker 在 Origin 前面）</text>
+            <rect class="svg-box" x="20" y="140" width="200" height="44" rx="6"/>
+            <text class="svg-text" x="120" y="167" text-anchor="middle">example.com/*</text>
+            <rect class="svg-accent" x="300" y="140" width="150" height="44" rx="6"/>
+            <text class="svg-text-on-accent" x="375" y="167" text-anchor="middle">Worker</text>
+            <rect class="svg-soft" x="530" y="140" width="200" height="44" rx="6"/>
+            <text class="svg-text" x="630" y="167" text-anchor="middle">Origin（203.0.113.10）</text>
+            <line class="svg-line" x1="220" y1="162" x2="298" y2="162" marker-end="url(#ch07-arrow3)"/>
+            <line class="svg-line svg-dash" x1="450" y1="162" x2="528" y2="162" marker-end="url(#ch07-arrow3)"/>
+            <text class="svg-text-muted" x="490" y="204" text-anchor="middle">fetch(request)</text>
+            <!-- row 3 -->
+            <text class="svg-title" x="20" y="236">③ Custom Domain（Worker 就是 Origin）</text>
+            <rect class="svg-box" x="20" y="246" width="200" height="44" rx="6"/>
+            <text class="svg-text" x="120" y="273" text-anchor="middle">api.example.com</text>
+            <rect class="svg-accent" x="300" y="246" width="150" height="44" rx="6"/>
+            <text class="svg-text-on-accent" x="375" y="273" text-anchor="middle">Worker</text>
+            <line class="svg-line" x1="220" y1="268" x2="298" y2="268" marker-end="url(#ch07-arrow3)"/>
+            <text class="svg-text-muted" x="480" y="273">自動建立 DNS 記錄與憑證</text>
+          </svg>
+          <figcaption>圖 7-4　三種入口：workers.dev、Route、Custom Domain</figcaption>
+        </figure>
+
+        <div class="table-wrap"><table>
+          <caption>表 7-4　三種入口比較</caption>
+          <thead><tr><th></th><th>workers.dev</th><th>Route</th><th>Custom Domain</th></tr></thead>
+          <tbody>
+            <tr><td>網址</td><td><code>名稱.子網域.workers.dev</code></td><td>符合樣式的網址，如 <code>example.com/blog/*</code></td><td>整個主機名稱，如 <code>api.example.com</code></td></tr>
+            <tr><td>需要自己的 Zone</td><td>否</td><td>是</td><td>是</td></tr>
+            <tr><td>DNS 記錄</td><td>不用</td><td><strong>你要自己建</strong>，而且必須是 Proxied（橘雲）</td><td>Cloudflare <strong>自動建立</strong>並簽發憑證</td></tr>
+            <tr><td>背後有 Origin 嗎</td><td>沒有</td><td>通常有，Worker 可以 <code>fetch(request)</code> 轉送過去</td><td>沒有，Worker 就是終點</td></tr>
+            <tr><td>可以只接部分路徑</td><td>否</td><td><strong>可以</strong></td><td>否（整個主機名稱）</td></tr>
+            <tr><td>典型用途</td><td>開發、展示</td><td>在現有網站前加功能：改標頭、A/B 測試、移除參數</td><td>全新 API 或網站</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>設定方式</h3>
+        <div class="code"><div class="code-title">wrangler.jsonc（片段）</div><pre><code>{
+  <span class="s">"routes"</span>: [
+    <span class="c">// Custom Domain：Worker 就是 api.example.com 的 Origin</span>
+    { <span class="s">"pattern"</span>: <span class="s">"api.example.com"</span>, <span class="s">"custom_domain"</span>: <span class="k">true</span> },
+
+    <span class="c">// Route：攔截 example.com 底下 /blog 開頭的請求</span>
+    { <span class="s">"pattern"</span>: <span class="s">"example.com/blog*"</span>, <span class="s">"zone_name"</span>: <span class="s">"example.com"</span> }
+  ],
+  <span class="s">"workers_dev"</span>: <span class="k">false</span>   <span class="c">// 上線後關閉 workers.dev 入口</span>
+}</code></pre></div>
+        <p>也可以在 Dashboard 的 <strong>Workers &amp; Pages → 你的 Worker → Settings → Domains &amp; Routes</strong> 手動新增。建議以設定檔為準，避免兩邊不一致。</p>
+
+        <h3>Route 樣式規則</h3>
+        <ul>
+          <li><strong>沒有正規表示式。</strong>萬用字元 <code>*</code> 只能出現在<strong>主機名稱開頭</strong>（<code>*.example.com/*</code>）或<strong>路徑結尾</strong>（<code>example.com/blog*</code>）。</li>
+          <li><strong>不比對 Query String 和協定。</strong><code>example.com/*</code> 同時涵蓋 http 與 https。</li>
+          <li><strong>越具體越優先。</strong>同時有 <code>example.com/*</code> 和 <code>example.com/api/*</code> 時，<code>/api/users</code> 會交給後者的 Worker。一個請求只會被一個 Route Worker 處理。</li>
+          <li><code>example.com/blog*</code> 會比對到 <code>/blog</code>、<code>/blog/</code>，也會比對到 <code>/blogger</code>；只要 <code>/blog/</code> 底下就寫 <code>example.com/blog/*</code>。</li>
+        </ul>
+
+        <h3>範例：部署第 6 章的 strip-utm</h3>
+        <p>第 6 章寫了 <code>src/strip-utm.ts</code>，用來移除 <code>utm_*</code> 參數提高快取命中率。它是典型的 Route Worker：改寫網址後 <code>fetch</code> 給 Origin。用一個獨立設定檔部署它：</p>
+        <div class="code"><div class="code-title">wrangler.strip-utm.jsonc</div><pre><code>{
+  <span class="s">"name"</span>: <span class="s">"strip-utm"</span>,
+  <span class="s">"main"</span>: <span class="s">"src/strip-utm.ts"</span>,
+  <span class="s">"compatibility_date"</span>: <span class="s">"2026-11-01"</span>,
+  <span class="s">"routes"</span>: [{ <span class="s">"pattern"</span>: <span class="s">"example.com/*"</span>, <span class="s">"zone_name"</span>: <span class="s">"example.com"</span> }],
+  <span class="s">"workers_dev"</span>: <span class="k">false</span>
+}</code></pre></div>
+        <div class="code"><div class="code-title">終端機</div><pre><code><span class="p">$</span> npx wrangler deploy -c wrangler.strip-utm.jsonc
+<span class="p">$</span> curl -sI "https://example.com/?utm_source=fb&amp;id=1" | grep cf-cache-status</code></pre></div>
+        <p>回想第 1 章圖 1-2：Route 上的 Worker 在<strong>快取之前</strong>執行，所以 Worker 裡的 <code>fetch(request)</code> 仍會經過 Cloudflare 快取，再視情況回源。</p>
+
+        <h3>沒有 Origin 的 Route</h3>
+        <p>如果某個子網域只想跑 Route Worker、背後根本沒有伺服器，仍需要一筆 Proxied 的 DNS 記錄讓流量進到 Cloudflare。慣例是建一筆 <code>AAAA</code> 指向 <code>100::</code>（保留的「丟棄」位址）並開橘雲。不過這種情況通常直接用 Custom Domain 更簡單。</p>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p><strong>Route 設好了卻沒反應</strong>：多半是 DNS 記錄是灰雲（DNS only），流量根本沒經過 Cloudflare。</p>
+          <p><strong>Custom Domain 建立失敗</strong>：該主機名稱已經有 CNAME 或其他記錄。先刪除舊記錄，再讓 Cloudflare 自動建立。</p>
+          <p><strong>Worker 出錯整站掛掉</strong>：Route Worker 在網站最前面，丟例外會回 1101 錯誤頁。前面示範的 <code>ctx.passThroughOnException()</code> 可在出錯時改為直接回源（fail open）。</p>
+        </div>
+      </section>
+
+      <!-- ============================== 7.6 ============================== -->
+      <section id="s7-6">
+        <h2>7.6　限制與計費（CPU time、記憶體、子請求）</h2>
+
+        <p>Workers 最重要的觀念是 <strong>CPU time ≠ 執行時間</strong>。第 0 章簡單提過 CPU time，這裡把它講清楚。</p>
+
+        <figure class="diagram">
+          <svg viewBox="0 0 760 200" role="img" aria-label="CPU time 與等待時間">
+            <rect class="svg-bg" x="0" y="0" width="760" height="200" rx="10"/>
+            <text class="svg-title" x="20" y="34">一個請求的時間軸（總共約 320 ms）</text>
+            <rect class="svg-accent" x="20" y="60" width="40" height="40" rx="4"/>
+            <text class="svg-text-on-accent" x="40" y="85" text-anchor="middle">2</text>
+            <rect class="svg-soft" x="60" y="60" width="400" height="40" rx="4"/>
+            <text class="svg-text" x="260" y="85" text-anchor="middle">await fetch(外部 API) ── 等待 250 ms</text>
+            <rect class="svg-accent" x="460" y="60" width="60" height="40" rx="4"/>
+            <text class="svg-text-on-accent" x="490" y="85" text-anchor="middle">3</text>
+            <rect class="svg-soft" x="520" y="60" width="160" height="40" rx="4"/>
+            <text class="svg-text" x="600" y="85" text-anchor="middle">await D1 ── 60 ms</text>
+            <rect class="svg-accent" x="680" y="60" width="60" height="40" rx="4"/>
+            <text class="svg-text-on-accent" x="710" y="85" text-anchor="middle">2</text>
+
+            <rect class="svg-accent" x="20" y="130" width="24" height="20" rx="3"/>
+            <text class="svg-text" x="54" y="145">CPU time：你的程式真正在計算（JSON 解析、迴圈…）＝ 2 + 3 + 2 ＝ 7 ms → 計費、受限</text>
+            <rect class="svg-soft" x="20" y="162" width="24" height="20" rx="3"/>
+            <text class="svg-text" x="54" y="177">等待 I/O：網路、資料庫回應 → 不算 CPU time、不計費</text>
+          </svg>
+          <figcaption>圖 7-5　Free 方案的 10 ms 指的是 CPU time，不是 10 ms 內要回應</figcaption>
+        </figure>
+
+        <p>所以一個呼叫外部 API、等了 2 秒才回應的 Worker，在 Free 方案照樣能跑。真正會撞到 10 ms 的是重運算：大型 JSON 處理、圖片編碼、密碼雜湊、大量正規表示式等。官方統計平均一個請求只用約 2.2 ms CPU。</p>
+
+        <div class="table-wrap"><table>
+          <caption>表 7-5　主要限制（2026 年官方文件）</caption>
+          <thead><tr><th>項目</th><th>Workers Free</th><th>Workers Paid</th></tr></thead>
+          <tbody>
+            <tr><td>請求數</td><td>每天 100,000（UTC 午夜重置）</td><td>無上限（超過額度另計費）</td></tr>
+            <tr><td>每個 HTTP 請求的 CPU time</td><td>10 ms</td><td>預設 30 秒，<code>limits.cpu_ms</code> 最高可調到 5 分鐘（300,000 ms）</td></tr>
+            <tr><td>記憶體（每個 Isolate）</td><td>128 MB</td><td>128 MB</td></tr>
+            <tr><td>子請求（每次呼叫）</td><td>50</td><td>預設 10,000，可用 <code>limits.subrequests</code> 調整</td></tr>
+            <tr><td>同時對外連線</td><td>6</td><td>6</td></tr>
+            <tr><td>Worker 大小</td><td colspan="2">未壓縮 64 MiB（不另計壓縮後大小）</td></tr>
+            <tr><td>啟動時間（全域程式碼執行）</td><td>1 秒</td><td>1 秒</td></tr>
+            <tr><td>環境變數</td><td>64 個，每個 5 KB</td><td>128 個，每個 5 KB</td></tr>
+            <tr><td>帳號內 Worker 數</td><td>100</td><td>500</td></tr>
+            <tr><td>每個 Zone 的 Route / Custom Domain</td><td colspan="2">1,000 / 100</td></tr>
+            <tr><td>請求 Body 大小</td><td colspan="2">依<strong>網域方案</strong>：Free / Pro 100 MB、Business 200 MB、Enterprise 更高</td></tr>
+            <tr><td>執行時長（wall time）</td><td colspan="2">HTTP 請求：用戶端連線期間不限；Cron / Queue 消費者等：15 分鐘</td></tr>
+          </tbody>
+        </table></div>
+
+        <div class="term-box"><span class="box-title">名詞解釋</span><dl>
+          <dt>子請求<span class="en">Subrequest</span></dt>
+          <dd>Worker 處理一個請求時，自己再發出去的請求：<code>fetch()</code> 外部網址、呼叫 KV / R2 等服務都算。寫迴圈逐筆 <code>fetch</code> 時最容易撞到 Free 的 50 次上限。</dd>
+          <dt>Wall time<span class="en">牆上時間</span></dt>
+          <dd>從開始到結束「牆上時鐘」經過的時間，包含等待。對照 CPU time。</dd>
+        </dl></div>
+
+        <h3>超過限制會怎樣</h3>
+        <div class="table-wrap"><table>
+          <caption>表 7-6　常見錯誤碼</caption>
+          <thead><tr><th>錯誤</th><th>原因</th><th>處理</th></tr></thead>
+          <tbody>
+            <tr><td>1101</td><td>Worker 丟出未捕捉的例外</td><td><code>npx wrangler tail</code> 看堆疊；加 try/catch 或 <code>passThroughOnException</code></td></tr>
+            <tr><td>1102</td><td>超過資源限制（CPU time 或記憶體）</td><td>減少運算、改用串流處理大檔、升級 Paid 並調高 <code>cpu_ms</code></td></tr>
+            <tr><td>1027</td><td>Free 方案當日請求數用完</td><td>升級 Paid；或依 Route 的失敗模式處理（見下）</td></tr>
+          </tbody>
+        </table></div>
+        <p>Free 方案每日額度用完時，Route 可以選擇 <strong>Fail open</strong>（跳過 Worker，請求照常送到 Origin）或 <strong>Fail closed</strong>（回 1027 錯誤頁）。做安全檢查的 Worker（例如驗證登入）應選 Fail closed，否則額度用完等於關掉防護。</p>
+
+        <h3>計費怎麼算</h3>
+        <p>第 1 章表 1-4 列過 Workers Paid：每帳號每月 5 美元，含 1,000 萬次請求與 3,000 萬 CPU ms；超出部分每百萬次請求 0.30 美元、每百萬 CPU ms 0.02 美元。<strong>workers.dev / Route / Custom Domain 的流量都算請求；靜態資源（第 8 章 Static Assets）請求免費。</strong></p>
+
+        <div class="callout tip"><span class="box-title">試算：一個月 5,000 萬次請求、平均 5 ms CPU</span>
+          <p>請求：(5,000 萬 − 1,000 萬) ÷ 100 萬 × 0.30 = <strong>12 美元</strong></p>
+          <p>CPU：5,000 萬 × 5 ms = 2.5 億 ms；(2.5 億 − 3,000 萬) ÷ 100 萬 × 0.02 = <strong>4.4 美元</strong></p>
+          <p>合計：5 + 12 + 4.4 = <strong>21.4 美元／月</strong>。因為等待 I/O 不算錢，呼叫慢速 API 的 Worker 也不會變貴。</p>
+        </div>
+
+        <div class="callout tip"><span class="box-title">用 <code>limits.cpu_ms</code> 保護荷包</span>
+          <p>Paid 方案預設允許單次 30 秒 CPU，萬一程式出現無窮迴圈或被惡意大輸入攻擊，費用可能暴增。依實際需要設一個上限（例如 <code>"limits": { "cpu_ms": 100 }</code>），超過就中斷並回 1102，同時也是一道防線。</p>
+        </div>
+
+        <div class="callout warn"><span class="box-title">陷阱</span>
+          <p><strong>把大檔整個讀進記憶體</strong>：<code>await res.arrayBuffer()</code> 一個 200 MB 檔案會直接爆 128 MB。改用 <code>res.body</code> 串流（<code>ReadableStream</code>）邊讀邊送。</p>
+          <p><strong>在模組最外層做重工作</strong>：全域程式碼要在 1 秒內執行完，否則部署會失敗。初始化請延後到第一次請求時做。</p>
+          <p><strong>Free 的 10 ms 看起來夠，Paid 卻花很多錢</strong>：通常是某個路徑 CPU 特別重。到 Dashboard 的 Worker <strong>Metrics</strong> 頁看 CPU time 的 P50 / P99 找出元兇。</p>
+        </div>
+      </section>
+
+      <div class="summary"><span class="box-title">本章小結</span>
+        <ul>
+          <li>Workers 用 V8 Isolate 執行，啟動只要幾毫秒、部署到全球所有機房；全域變數會在請求間殘留但不可靠。</li>
+          <li><code>npm create cloudflare@latest</code> 建專案、<code>npx wrangler dev</code> 本機開發、<code>npx wrangler deploy</code> 部署、<code>rollback</code> 回滾、<code>tail</code> 看即時 Log。</li>
+          <li><code>fetch(request, env, ctx)</code>：request 是標準 Request 加上 <code>request.cf</code>；env 放設定與 Binding；<code>ctx.waitUntil</code> 讓背景工作在回應後繼續執行。</li>
+          <li><code>vars</code> 是明文設定，Secrets 用 <code>wrangler secret put</code>，本機用 <code>.dev.vars</code>；環境不會繼承 vars 與 Binding。</li>
+          <li>入口三選一：workers.dev 測試、Route 擋在既有網站前面、Custom Domain 讓 Worker 自己當 Origin。</li>
+          <li>限制與計費都看 <strong>CPU time</strong>，等待網路不算；Free 每天 10 萬次、每次 10 ms；Paid 用 <code>limits.cpu_ms</code> 設上限保護費用。</li>
+        </ul>
+      </div>
+
+      <div class="exercise"><span class="box-title">動手練習</span>
+        <ol>
+          <li>用 C3 建立 <code>hello-worker</code>，加入 7.3 節的 <code>/whoami</code> 路由，分別在 <code>npx wrangler dev</code> 和部署後的 workers.dev 網址打開，比較 <code>colo</code>、<code>country</code> 的差異。</li>
+          <li>在 <code>wrangler.jsonc</code> 加入 <code>APP_NAME</code> 變數與 <code>env.staging</code>，分別部署 production 與 staging，確認兩者回應不同；執行 <code>npx wrangler types</code> 觀察 <code>Env</code> 型別的變化。</li>
+          <li>建立 <code>.dev.vars</code> 放一個假的 <code>API_KEY</code>，再用 <code>npx wrangler secret put API_KEY</code> 設定線上值。確認 <code>.dev.vars</code> 已在 <code>.gitignore</code> 中。</li>
+          <li>（有網域者）把 <code>hello-worker</code> 綁到 <code>hello.example.com</code> 的 Custom Domain，觀察 DNS 頁面自動出現的記錄；再試著加一個 <code>example.com/hello/*</code> 的 Route。</li>
+          <li>寫一個迴圈連續 <code>fetch</code> 60 次的路由，部署到 Free 方案，觀察第 51 次發生什麼事；再用 <code>Promise.all</code> 改寫並說明「子請求上限」與「同時連線 6 條」的差別。</li>
+          <li>試算：你的服務每月 3,000 萬次請求、平均 CPU 12 ms，在 Workers Paid 一個月要多少錢？</li>
+        </ol>
+      </div>
+    </article>
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="nav.js"></script>
+</body>
+</html>

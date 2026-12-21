@@ -8,6 +8,8 @@
 #include "Features/Editor/Editor.h"
 #include "Features/FileTree/FileTree.h"
 #include "Features/ImageViewer/ImageViewer.h"
+#include "Features/PdfViewer/PdfViewer.h"
+#include "Features/WebViewer/WebViewer.h"
 #include "Features/Layout/Layout.h"
 #include "Features/Mcp/Mcp.h"
 #include "Features/Preview/Preview.h"
@@ -45,6 +47,8 @@ namespace winrt::MarkdownShell::implementation
         std::shared_ptr<Features::Editor> m_editor;
         std::shared_ptr<Features::Preview> m_preview;
         std::shared_ptr<Features::ImageViewer> m_imageViewer;
+        std::shared_ptr<Features::PdfViewer> m_pdfViewer;
+        std::shared_ptr<Features::WebViewer> m_webViewer;
         std::shared_ptr<Features::Terminal> m_terminal;
         std::shared_ptr<Features::Layout> m_layout;
         std::shared_ptr<Features::Agent> m_agent;

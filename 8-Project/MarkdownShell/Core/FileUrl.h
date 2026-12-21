@@ -12,6 +12,7 @@ namespace Core
     inline constexpr wchar_t FilesPrefix[] = L"https://files.example/";
 
     std::wstring FileToUrl(std::filesystem::path const& file);
+    std::wstring FileToFileUri(std::filesystem::path const& file);             // file:///C:/資料夾/檔名（各段已編碼）
     std::optional<std::filesystem::path> UrlToFile(std::wstring const& url);   // 不是 FilesPrefix 開頭時回傳 nullopt
     std::wstring ContentTypeFor(std::filesystem::path const& file);
     bool IsWebUrl(std::wstring const& url);                                    // http:// 或 https://

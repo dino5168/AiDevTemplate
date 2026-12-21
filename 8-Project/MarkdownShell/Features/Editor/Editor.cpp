@@ -66,10 +66,10 @@ namespace Features
         int id = m_activeId;
         if (!co_await ConfirmDiscardAsync() || id != m_activeId) co_return;
 
-        // 圖片不讀文字，內容由圖片檢視（App 接線）載入；這裡只當成一份不能編輯的文件
-        bool image = Core::IsImage(path);
+        // 圖片／PDF 不讀文字，內容由圖片或 PDF 檢視（App 接線）載入；這裡只當成一份不能編輯的文件
+        bool viewOnly = Core::IsViewOnly(path);
         Core::TextFile::LoadResult result;
-        if (image)
+        if (viewOnly)
         {
             std::error_code ec;
             result.ok = fs::is_regular_file(path, ec);
@@ -109,9 +109,9 @@ namespace Features
         m_format = result.format;
         m_fileTime = Core::WriteTime(path);
         m_fileMissing = false;
-        bool image = Core::IsImage(path);
-        m_views.editor.IsReadOnly(image);
-        m_views.saveButton.IsEnabled(!image);
+        bool viewOnly = Core::IsViewOnly(path);
+        m_views.editor.IsReadOnly(viewOnly);
+        m_views.saveButton.IsEnabled(!viewOnly);
         m_views.title.Text(path.filename().wstring());
         m_dirty = true;   // 強制 SetDirty 更新標記與標題
         SetDirty(false);
@@ -145,7 +145,7 @@ namespace Features
 
     bool Editor::Save()
     {
-        if (m_currentFile.empty() || IsImage()) return false;
+        if (m_currentFile.empty() || IsViewOnly()) return false;
         auto text = m_views.editor.Text();
         std::wstring error;
         if (!Core::TextFile::Save(m_currentFile, text, m_format, error))
@@ -177,14 +177,14 @@ namespace Features
         m_hooks.documentChanged(true);
     }
 
-    bool Editor::IsImage() const
+    bool Editor::IsViewOnly() const
     {
-        return Core::IsImage(m_currentFile);
+        return Core::IsViewOnly(m_currentFile);
     }
 
     bool Editor::ReplaceText(std::wstring const& text)
     {
-        if (m_currentFile.empty() || IsImage()) return false;
+        if (m_currentFile.empty() || IsViewOnly()) return false;
         m_views.editor.Text(text);   // TextChanged 會比對內容、更新未儲存標記與預覽
         return true;
     }

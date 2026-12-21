@@ -7,6 +7,11 @@ using winrt::Windows::Foundation::Uri;
 
 namespace Core
 {
+    std::wstring FileToFileUri(fs::path const& file)
+    {
+        return L"file:///" + FileToUrl(file).substr(std::wstring_view(FilesPrefix).size());
+    }
+
     std::wstring FileToUrl(fs::path const& file)
     {
         std::wstring url = FilesPrefix;
@@ -59,7 +64,15 @@ namespace Core
         static const std::unordered_map<std::wstring, std::wstring> types = {
             { L".png", L"image/png" }, { L".jpg", L"image/jpeg" }, { L".jpeg", L"image/jpeg" }, { L".gif", L"image/gif" },
             { L".bmp", L"image/bmp" }, { L".webp", L"image/webp" }, { L".svg", L"image/svg+xml" }, { L".ico", L"image/x-icon" },
-            { L".avif", L"image/avif" }, { L".mp4", L"video/mp4" }, { L".webm", L"video/webm" }, { L".mp3", L"audio/mpeg" } };
+            { L".avif", L"image/avif" }, { L".mp4", L"video/mp4" }, { L".webm", L"video/webm" }, { L".mp3", L"audio/mpeg" },
+            // 網頁分頁用：文字類一律宣告 UTF-8；js 要正確的 MIME 才能當 ES module 載入
+            { L".html", L"text/html; charset=utf-8" }, { L".htm", L"text/html; charset=utf-8" },
+            { L".css", L"text/css; charset=utf-8" }, { L".js", L"text/javascript; charset=utf-8" },
+            { L".mjs", L"text/javascript; charset=utf-8" }, { L".json", L"application/json; charset=utf-8" },
+            { L".map", L"application/json; charset=utf-8" }, { L".txt", L"text/plain; charset=utf-8" },
+            { L".md", L"text/plain; charset=utf-8" }, { L".xml", L"application/xml; charset=utf-8" },
+            { L".wasm", L"application/wasm" }, { L".woff", L"font/woff" }, { L".woff2", L"font/woff2" },
+            { L".ttf", L"font/ttf" }, { L".otf", L"font/otf" }, { L".pdf", L"application/pdf" }, { L".wav", L"audio/wav" } };
         auto it = types.find(Lower(file.extension().wstring()));
         return it == types.end() ? L"application/octet-stream" : it->second;
     }
