@@ -6,7 +6,7 @@
 #include "Ui/XamlHelpers.h"
 
 // Editor 的外部修改偵測：磁碟上的檔案被其他程式修改或刪除時，決定重新載入或保留目前版本；
-// 以及由其他檢視（畫布）提供內容的存檔。
+// 以及由其他檢視（畫布、可直接編輯的預覽）提供內容的存檔。
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
@@ -132,6 +132,29 @@ namespace Features
             m_hooks.infoChanged(id, s.file, s.dirty);
         }
         return saved;
+    }
+
+    void Editor::SaveEdited(fs::path const& file, std::wstring const& text)
+    {
+        int id = DocumentWith(file);
+        std::error_code ec;
+        auto changedOnDisk = [&](std::optional<fs::file_time_type> const& known) { return fs::is_regular_file(file, ec) && Core::WriteTime(file) != known; };
+        if (id != 0 && id == m_activeId && changedOnDisk(m_fileTime))
+        {
+            ReplaceText(text);
+            CheckExternalChange();   // 有未儲存的變更：詢問要用哪一個版本
+            if (changedOnDisk(m_fileTime)) return;   // 詢問中；否則只是修改時間不同、內容沒變，照常存檔
+        }
+        if (auto it = m_stashed.find(id); it != m_stashed.end() && changedOnDisk(it->second.fileTime))
+        {
+            auto& s = it->second;
+            s.text = text;
+            std::ranges::replace(s.text, L'\n', L'\r');
+            s.dirty = true;   // 切回該分頁時再詢問
+            m_hooks.infoChanged(id, s.file, true);
+            return;
+        }
+        SaveContent(file, text);
     }
 
     // 換成磁碟內容，盡量保留游標與捲動位置

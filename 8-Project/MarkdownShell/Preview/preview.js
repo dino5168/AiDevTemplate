@@ -1,4 +1,4 @@
-// Markdown Shell 預覽頁：由主程式透過 WebView2 PostWebMessageAsJson 傳入內容（Markdown 繪製在 markdown.js）
+// Markdown Shell 預覽頁：由主程式透過 WebView2 PostWebMessageAsJson 傳入內容（Markdown 繪製在 markdown.js、即時編輯在 live.js）
 'use strict';
 
 (function () {
@@ -6,13 +6,20 @@
     const content = document.getElementById('content');
     const { renderInto, highlight, escapeHtml, onThemeChanged } = window.ShellMarkdown;
 
+    const live = window.ShellLive;
+
     let state = { kind: 'empty', text: '', lang: '', embeds: {}, docBase: 'about:blank' };
 
     function post(msg) {
         if (host) host.postMessage(msg);
     }
 
+    // 預覽模式的 Markdown 直接編輯；分割模式與其他文字檔只顯示
+    const isLive = () => state.kind === 'markdown' && state.editable;
+
     function render() {
+        content.hidden = isLive();
+        if (isLive()) return;
         if (state.kind === 'markdown') {
             renderInto(content, state.text, state);
         } else if (state.kind === 'code') {
@@ -24,6 +31,7 @@
     }
 
     function scrollToRatio(ratio) {
+        if (live.isActive()) return live.scrollTo(ratio);
         const max = document.documentElement.scrollHeight - window.innerHeight;
         if (max > 0) window.scrollTo(0, Math.round(max * Math.min(1, Math.max(0, ratio))));
     }
@@ -34,7 +42,7 @@
 
     document.addEventListener('click', e => {
         const a = e.target.closest && e.target.closest('a[href]');
-        if (!a) return;
+        if (!a || e.defaultPrevented) return;
         e.preventDefault();
         const raw = a.getAttribute('href');
         if (raw.startsWith('#')) {
@@ -56,14 +64,28 @@
         }
     });
 
-    onThemeChanged(render);
+    onThemeChanged(() => {
+        render();
+        live.themeChanged();
+    });
+
+    live.setHooks({
+        edited: (path, text) => post({ type: 'edit', path, seq: state.seq, text }),
+        openLink: href => post({ type: 'link', href })
+    });
 
     if (host) {
         host.addEventListener('message', e => {
             const msg = e.data;
             if (!msg || typeof msg !== 'object') return;
             if (msg.type === 'render') {
+                const samePath = state.path === msg.path;
+                const ratio = live.isActive() ? live.scrollRatio() : window.scrollY / Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+                const wasLive = live.isActive();
                 state = {
+                    path: msg.path || '',
+                    seq: msg.seq || 0,
+                    editable: !!msg.editable,
                     kind: msg.kind || 'markdown',
                     text: msg.text || '',
                     lang: msg.lang || '',
@@ -71,7 +93,12 @@
                     docBase: msg.docBase || 'about:blank'
                 };
                 render();
+                if (isLive()) live.show(state, wasLive && !samePath && !msg.resetScroll);
+                else live.hide();
                 if (msg.resetScroll) window.scrollTo(0, 0);
+                else if (samePath && wasLive !== isLive()) scrollToRatio(ratio);   // 切換預覽與分割：停在差不多的位置
+            } else if (msg.type === 'context') {
+                live.setContext(msg.embeds || {}, msg.docBase || 'about:blank');
             } else if (msg.type === 'scroll') {
                 scrollToRatio(msg.ratio);
             }

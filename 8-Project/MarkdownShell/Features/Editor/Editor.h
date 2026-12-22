@@ -51,6 +51,8 @@ namespace Features
 
         bool SaveContent(std::filesystem::path const& file, std::wstring const& text);   // 畫布等檢視自動存檔：更新 file 的內容並寫入（不論是否為目前文件）
 
+        void SaveEdited(std::filesystem::path const& file, std::wstring const& text);   // 預覽直接編輯的自動存檔：磁碟上的檔案已被別人改過時不覆蓋，改走外部修改的詢問
+
         std::filesystem::path const& CurrentFile() const { return m_currentFile; }
         bool IsDirty() const { return m_dirty; }
         bool IsViewOnly() const;                     // 目前文件是圖片或 PDF（唯讀、沒有文字）

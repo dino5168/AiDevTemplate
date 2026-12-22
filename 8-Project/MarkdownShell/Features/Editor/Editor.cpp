@@ -185,7 +185,8 @@ namespace Features
     bool Editor::ReplaceText(std::wstring const& text)
     {
         if (m_currentFile.empty() || IsViewOnly()) return false;
-        m_views.editor.Text(text);   // TextChanged 會比對內容、更新未儲存標記與預覽
+        m_views.editor.Text(text);   // TextChanged 會更新預覽
+        SetDirty(m_views.editor.Text() != m_savedText);   // TextChanged 是非同步的，呼叫端可能馬上要看未儲存標記
         return true;
     }
 

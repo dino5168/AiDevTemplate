@@ -163,7 +163,7 @@ namespace Features
 | Windows 平台套件（WinAppSDK、C++/WinRT、WebView2、WIL、SDK BuildTools） | NuGet `packages.config` | 全部都是這類 |
 | 純 C++ 函式庫（JSON、正規表示式、測試框架…） | vcpkg manifest（`8-Project/vcpkg.json`） | 尚無 |
 | C 原始碼直接內嵌的函式庫 | 原始碼放 `8-Project/<名稱>/`，獨立的靜態函式庫專案＋ProjectReference | Lua 5.4.9（`8-Project/Lua/`，只在 `Platform/Lua*.cpp` include） |
-| 網頁端 js（markdown-it、xterm.js…） | 直接放在 `Preview/`、`Terminal/` 的 `vendor` 檔案 | 見 `8-Project/README.md` |
+| 網頁端 js（markdown-it、xterm.js…） | 直接放在 `Preview/`、`Terminal/` 的 `vendor` 檔案 | 見 `8-Project/README.md`；CodeMirror 6 由 `8-Project/tools/codemirror` 打包 |
 
 - **新增任何函式庫前先問使用者**。能用 std、WIL、Windows API 解決就不加。
 - NuGet：改 `packages.config`，並手動在 vcxproj 加 `Import`（`.props` 與 `.targets`）。
@@ -215,8 +215,8 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `FileTree/FileTreeMenu.cpp` | 點選開檔、全部收合、右鍵選單、F2／Delete、拖曳搬移 |
 | `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀（圖片、PDF 也是一份文件，唯讀、沒有文字） |
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
-| `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`） |
-| `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
+| `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`）、預覽直接編輯的存檔（`SaveEdited`，磁碟版本已變時先詢問） |
+| `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理；預覽模式直接編輯的內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`） |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
 | `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、網頁與畫布的原始碼切換、分頁快捷鍵 |

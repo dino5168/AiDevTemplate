@@ -22,6 +22,18 @@ namespace winrt::MarkdownShell::implementation
             .showSource = [this] { m_tabs->ShowSource(m_tabs->ActiveId(), true); } });
     }
 
+    void MainWindow::CreatePreview()
+    {
+        m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
+            .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
+            .scrollRatio = [this] { return m_editor->ScrollRatio(); },
+            .openFile = [this](fs::path const& path) { OpenFile(path, false); },
+            .save = [this] { m_editor->Save(); },
+            .saveText = [this](fs::path const& file, std::wstring const& text) { m_editor->SaveEdited(file, text); },
+            .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); },
+            .status = [this](std::wstring const& text) { ShowStatus(text); } });
+    }
+
     // 目前文件改變：圖片、PDF、網頁、畫布各交給自己的檢視，其他檢視清除。
     // resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
     void MainWindow::ShowDocument(bool resetScroll)
@@ -57,6 +69,7 @@ namespace winrt::MarkdownShell::implementation
         if (!isSettings)
         {
             m_canvas->Flush();
+            m_preview->Flush();
             if (!co_await m_editor->ConfirmCloseAsync(id)) co_return;
             m_editor->Drop(id);   // 要在 Remove 之前：Remove 會切到相鄰分頁
         }

@@ -1,0 +1,19 @@
+{
+  "name": "markdown-shell-codemirror",
+  "private": true,
+  "description": "把 CodeMirror 6 打包成 MarkdownShell/Preview/lib/codemirror.min.js（全域變數 CM）",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --minify --format=iife --global-name=CM --target=chrome120 --legal-comments=none --outfile=../../MarkdownShell/Preview/lib/codemirror.min.js"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/common": "^1.5.7",
+    "@lezer/markdown": "^1.8.3",
+    "esbuild": "^0.28.2"
+  }
+}

@@ -56,14 +56,7 @@ namespace winrt::MarkdownShell::implementation
             .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); } });
 
         CreateCanvasView();
-
-        m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
-            .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
-            .scrollRatio = [this] { return m_editor->ScrollRatio(); },
-            .openFile = [this](fs::path const& path) { OpenFile(path, false); },
-            .save = [this] { m_editor->Save(); },
-            .setViewMode = [this](int mode) { m_layout->SetViewMode(mode); },
-            .status = status });
+        CreatePreview();
 
         m_editor = Features::Editor::Create({ Editor(), EditorTitle(), DirtyMark(), SaveButton() }, {
             .status = status,
@@ -124,10 +117,19 @@ namespace winrt::MarkdownShell::implementation
             .activeText = [this]() -> std::optional<std::wstring>
             {
                 if (m_editor->CurrentFile().empty() || m_editor->IsViewOnly()) return std::nullopt;
+                m_preview->Flush();   // 先取回預覽中還沒存的編輯
                 return Core::CrToLf(m_editor->Text());
             },
-            .replaceText = [this](std::wstring const& text) { return m_editor->ReplaceText(text); },
-            .save = [this] { return m_editor->Save(); },
+            .replaceText = [this](std::wstring const& text)
+            {
+                m_preview->Flush();
+                return m_editor->ReplaceText(text);
+            },
+            .save = [this]
+            {
+                m_preview->Flush();
+                return m_editor->Save();
+            },
             .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); },
             .openFiles = [this]
             {
@@ -161,6 +163,7 @@ namespace winrt::MarkdownShell::implementation
             },
             .filesChanged = [this](bool manual)
             {
+                m_preview->Flush();   // 還沒存的編輯先交給編輯器，外部修改時才會詢問而不是直接蓋掉
                 m_preview->ClearCache();
                 m_canvas->RefreshFiles();
                 if (manual) m_preview->Update();
@@ -208,7 +211,7 @@ namespace winrt::MarkdownShell::implementation
         SaveButton().Click([this](auto&&, auto&&)
         {
             m_canvas->Flush();   // 先取回畫布上還沒存的變更
-            m_editor->Save();
+            if (!m_preview->Flush()) m_editor->Save();   // 預覽的編輯由 Flush 存檔（含外部修改的詢問）
         });
         SettingsButton().Click([this](auto&&, auto&&) { m_tabs->ShowSettings(); });
     }
@@ -246,7 +249,11 @@ namespace winrt::MarkdownShell::implementation
         appWindow.Closing([weak = get_weak()](auto&&, AppWindowClosingEventArgs const& args)
         {
             auto self = weak.get();
-            if (self) self->m_canvas->Flush();
+            if (self)
+            {
+                self->m_canvas->Flush();
+                self->m_preview->Flush();
+            }
             if (self && self->m_editor->AnyDirty() && !self->m_forceClose)
             {
                 args.Cancel(true);

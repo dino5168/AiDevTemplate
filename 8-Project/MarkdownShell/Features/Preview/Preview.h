@@ -1,5 +1,6 @@
 #pragma once
 // 職責：Markdown 預覽（WebView2 + Preview/index.html）：繪製、延遲更新、捲動同步、提供本機圖片、處理連結。
+//       預覽模式（2）的 Markdown 可直接編輯（Preview/live.js）：收到的內容合併後自動存檔，經 save Hook 交給 Editor。
 // 依賴：Core/Embeds、Core/FileUrl、Core/PathUtil、Core/Text、Platform/Shell、Ui/WebViewHost、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
@@ -33,7 +34,8 @@ namespace Features
             std::function<Document()> document;
             std::function<std::optional<double>()> scrollRatio;      // 編輯器捲動比例
             std::function<void(std::filesystem::path const&)> openFile;
-            std::function<void()> save;                              // 預覽頁按 Ctrl+S
+            std::function<void()> save;                              // 預覽頁按 Ctrl+S（沒有待存的編輯時）
+            std::function<void(std::filesystem::path const&, std::wstring const& text)> saveText;   // 直接編輯的內容，text 以 '\n' 換行
             std::function<void(int mode)> setViewMode;               // 預覽頁按 Ctrl+1/2/3
             std::function<void(std::wstring const&)> status;
         };
@@ -42,16 +44,20 @@ namespace Features
 
         winrt::fire_and_forget Initialize();
         void SetRoot(std::filesystem::path const& root);   // 開啟的資料夾：其下的檔案可被預覽頁讀取
-        void SetViewMode(int mode);                        // 0＝隱藏、1＝分割（同步捲動）、2＝只有預覽
+        void SetViewMode(int mode);                        // 0＝隱藏、1＝分割（同步捲動）、2＝只有預覽（可直接編輯）
         void Schedule();                                   // 300ms 後更新（編輯中）
         void Update(bool resetScroll = false);
         void SyncScroll();
+        bool Flush();                                      // 立即存下直接編輯的內容（切換、關閉前）；沒有待存的變更回傳 false
         void ClearCache();                                 // 檔案有增刪時，重新解析 ![[嵌入]]
 
     private:
         Preview(Views views, Hooks hooks);
         void Attach();
         void OnMessage(winrt::hstring const& json);
+        void OnEdit(winrt::Windows::Data::Json::JsonObject const& message);
+        void AddContext(winrt::Windows::Data::Json::JsonObject const& message, std::wstring const& text);
+        void PostScroll();
         void OnLink(std::wstring const& url);
         void OnResourceRequested(winrt::Microsoft::Web::WebView2::Core::CoreWebView2WebResourceRequestedEventArgs const& args);
 
@@ -63,5 +69,13 @@ namespace Features
         std::filesystem::path m_root;
         std::filesystem::path m_docFolder;   // 目前檔案所在資料夾（相對路徑的基準）
         Core::EmbedResolver m_embeds;
+
+        // 直接編輯
+        winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_saveTimer{ nullptr };
+        int m_seq{ 0 };                        // 每次送出內容加一；頁面回報編輯時帶回，用來分辨過期的訊息
+        std::filesystem::path m_liveFile;      // 頁面正在直接編輯的檔案；空＝沒有
+        std::wstring m_liveText;               // 最後一次與 Editor 交換的內容（'\n' 換行）
+        std::filesystem::path m_pendingFile;   // 還沒存檔的編輯
+        std::wstring m_pendingText;
     };
 }

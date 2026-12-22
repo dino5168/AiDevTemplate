@@ -255,7 +255,7 @@
                                 </ToggleButton.KeyboardAccelerators>
                             </ToggleButton>
                             <ToggleButton x:Name="ModePreviewButton" Tag="2" Style="{StaticResource IconToggleStyle}"
-                                          ToolTipService.ToolTip="預覽 (Ctrl+3)" AutomationProperties.Name="預覽模式">
+                                          ToolTipService.ToolTip="預覽，可直接編輯 (Ctrl+3)" AutomationProperties.Name="預覽模式">
                                 <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE063;" />
                                 <ToggleButton.KeyboardAccelerators>
                                     <KeyboardAccelerator Modifiers="Control" Key="Number3" />

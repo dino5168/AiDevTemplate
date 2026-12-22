@@ -16,6 +16,8 @@ namespace fs = std::filesystem;
 namespace
 {
     constexpr wchar_t HostName[] = L"preview.example";
+    constexpr auto SaveDelay = std::chrono::milliseconds(800);
+    constexpr int LiveMode = 2;
 }
 
 namespace Features
@@ -37,6 +39,11 @@ namespace Features
         m_timer.Interval(std::chrono::milliseconds(300));
         m_timer.IsRepeating(false);
         m_timer.Tick(Ui::Weak(this, [](Preview& self, auto&&, auto&&) { self.Update(); }));
+
+        m_saveTimer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+        m_saveTimer.Interval(SaveDelay);
+        m_saveTimer.IsRepeating(false);
+        m_saveTimer.Tick(Ui::Weak(this, [](Preview& self, auto&&, auto&&) { self.Flush(); }));
     }
 
     fire_and_forget Preview::Initialize()
@@ -86,10 +93,14 @@ namespace Features
 
     void Preview::SetViewMode(int mode)
     {
-        bool wasHidden = m_viewMode == 0;
+        int previous = m_viewMode;
+        if (previous == LiveMode && mode != LiveMode) Flush();   // 編輯器要拿到最新內容
         m_viewMode = mode;
-        if (mode != 0 && wasHidden) Update();
+        bool liveChanged = (previous == LiveMode) != (mode == LiveMode);
+        if (mode != 0 && (previous == 0 || liveChanged)) Update();
         else if (mode == 1) SyncScroll();
+        if (mode == 0) m_liveFile.clear();
+        if (mode == LiveMode && previous == 0) PostScroll();   // 從編輯切過來：停在編輯器的位置
     }
 
     void Preview::Schedule()
@@ -107,13 +118,34 @@ namespace Features
     void Preview::Update(bool resetScroll)
     {
         auto doc = m_hooks.document();
+        if (!m_pendingFile.empty() && !Core::SamePath(m_pendingFile, doc.file)) Flush();   // 已切到其他文件
         m_docFolder = doc.file.empty() ? fs::path() : doc.file.parent_path();
         m_embeds.SetFolders(m_root, m_docFolder);
         if (!m_ready || m_viewMode == 0) return;
         m_timer.Stop();
 
+        auto text = Core::CrToLf(std::move(doc.text));
+        bool live = m_viewMode == LiveMode && Core::IsMarkdown(doc.file);
+        if (live && !resetScroll && doc.file == m_liveFile && text == m_liveText)
+        {
+            // 內容就是頁面送來的那一份：重送會蓋掉之後的輸入，只更新嵌入檔案的網址
+            JsonObject context;
+            context.SetNamedValue(L"type", JsonValue::CreateStringValue(L"context"));
+            AddContext(context, m_pendingFile.empty() ? text : m_pendingText);
+            m_views.view.CoreWebView2().PostWebMessageAsJson(context.Stringify());
+            return;
+        }
+        // 到這裡表示內容來自頁面以外（換檔、外部修改、MCP），以它為準
+        m_saveTimer.Stop();
+        m_pendingFile.clear();
+        m_liveFile = live ? doc.file : fs::path();
+        m_liveText = live ? text : std::wstring();
+
         JsonObject msg;
         msg.SetNamedValue(L"type", JsonValue::CreateStringValue(L"render"));
+        msg.SetNamedValue(L"seq", JsonValue::CreateNumberValue(++m_seq));
+        msg.SetNamedValue(L"path", JsonValue::CreateStringValue(doc.file.wstring()));
+        msg.SetNamedValue(L"editable", JsonValue::CreateBooleanValue(live));
         msg.SetNamedValue(L"resetScroll", JsonValue::CreateBooleanValue(resetScroll));
 
         if (doc.file.empty())
@@ -123,18 +155,10 @@ namespace Features
         }
         else
         {
-            auto text = Core::CrToLf(std::move(doc.text));
-            msg.SetNamedValue(L"docBase", JsonValue::CreateStringValue(Core::FileToUrl(m_docFolder) + L"/"));
+            AddContext(msg, Core::IsMarkdown(doc.file) ? text : std::wstring());
             if (Core::IsMarkdown(doc.file))
             {
                 msg.SetNamedValue(L"kind", JsonValue::CreateStringValue(L"markdown"));
-                JsonObject embeds;
-                for (auto const& name : Core::FindEmbeds(text))
-                {
-                    auto url = m_embeds.Resolve(name);
-                    if (!url.empty()) embeds.SetNamedValue(name, JsonValue::CreateStringValue(url));
-                }
-                msg.SetNamedValue(L"embeds", embeds);
             }
             else
             {
@@ -151,9 +175,53 @@ namespace Features
         if (!resetScroll) SyncScroll();
     }
 
+    // 相對路徑的基準，以及文字中 ![[名稱]] 對應的網址
+    void Preview::AddContext(JsonObject const& message, std::wstring const& text)
+    {
+        JsonObject embeds;
+        for (auto const& name : Core::FindEmbeds(text))
+        {
+            auto url = m_embeds.Resolve(name);
+            if (!url.empty()) embeds.SetNamedValue(name, JsonValue::CreateStringValue(url));
+        }
+        message.SetNamedValue(L"embeds", embeds);
+        message.SetNamedValue(L"docBase", JsonValue::CreateStringValue(Core::FileToUrl(m_docFolder) + L"/"));
+    }
+
+    void Preview::OnEdit(JsonObject const& message)
+    {
+        // 可能是剛切走的那份文件送來的，所以依訊息的路徑存檔
+        fs::path file{ std::wstring(message.GetNamedString(L"path", L"")) };
+        if (!Core::IsMarkdown(file)) return;
+        bool current = file == m_liveFile;
+        if (current && static_cast<int>(message.GetNamedNumber(L"seq", 0)) != m_seq) return;   // 送出後內容已被外部版本取代
+        if (!m_pendingFile.empty() && m_pendingFile != file) Flush();
+        m_pendingFile = file;
+        m_pendingText = message.GetNamedString(L"text", L"");
+        m_saveTimer.Stop();
+        if (current) m_saveTimer.Start();
+        else Flush();
+    }
+
+    bool Preview::Flush()
+    {
+        if (m_saveTimer) m_saveTimer.Stop();
+        if (m_pendingFile.empty()) return false;
+        auto file = std::exchange(m_pendingFile, {});
+        auto text = std::exchange(m_pendingText, {});
+        if (file == m_liveFile) m_liveText = text;
+        m_hooks.saveText(file, text);
+        return true;
+    }
+
     void Preview::SyncScroll()
     {
-        if (!m_ready || m_viewMode != 1) return;
+        if (m_viewMode == 1) PostScroll();
+    }
+
+    void Preview::PostScroll()
+    {
+        if (!m_ready) return;
         auto ratio = m_hooks.scrollRatio();
         if (!ratio) return;
         wchar_t json[64];
@@ -171,6 +239,7 @@ namespace Features
             m_ready = true;
             Update(true);
         }
+        else if (type == L"edit") OnEdit(msg);
         else if (type == L"link")
         {
             OnLink(std::wstring(msg.GetNamedString(L"href", L"")));
@@ -178,7 +247,10 @@ namespace Features
         else if (type == L"key")
         {
             auto key = msg.GetNamedString(L"key", L"");
-            if (key == L"s") m_hooks.save();
+            if (key == L"s")
+            {
+                if (!Flush()) m_hooks.save();
+            }
             else if (key == L"1" || key == L"2" || key == L"3") m_hooks.setViewMode(key[0] - L'1');
         }
     }

@@ -35,6 +35,7 @@ namespace winrt::MarkdownShell::implementation
 
         // MainWindowTabs.cpp
         void CreateCanvasView();
+        void CreatePreview();
         void ShowDocument(bool resetScroll);
         void OpenFile(std::filesystem::path const& path, bool newTab);
         winrt::fire_and_forget CloseTab(int id, bool isSettings);

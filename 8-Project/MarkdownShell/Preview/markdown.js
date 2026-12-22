@@ -34,10 +34,10 @@ window.ShellMarkdown = (function () {
         return /^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith('//') || u.startsWith('#');
     }
 
-    function resolveUrl(u) {
+    function resolveUrl(u, docBase = context.docBase) {
         if (!u || isAbsoluteUrl(u)) return u;
         try {
-            return new URL(u, context.docBase).href;
+            return new URL(u, docBase).href;
         } catch (e) {
             return u;
         }
@@ -101,6 +101,24 @@ window.ShellMarkdown = (function () {
         return '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(target) + '"' + attrs + '>';
     };
 
+    // 螢光筆：==文字==
+    md.inline.ruler.before('emphasis', 'highlight_mark', function (s, silent) {
+        const m = s.src.startsWith('==', s.pos) && /^==(?![\s=])([^\n]*?[^\s=])==(?!=)/.exec(s.src.slice(s.pos, s.posMax));
+        if (!m) return false;
+        if (!silent) {
+            const start = s.pos, max = s.posMax;
+            s.push('mark_open', 'mark', 1);
+            s.pos = start + 2;
+            s.posMax = start + 2 + m[1].length;
+            s.md.inline.tokenize(s);
+            s.push('mark_close', 'mark', -1);
+            s.posMax = max;
+            s.pos = start;
+        }
+        s.pos += m[0].length;
+        return true;
+    });
+
     // 核取方塊清單：- [ ] 待辦 / - [x] 完成
     md.core.ruler.push('task_lists', function (s) {
         const t = s.tokens;
@@ -124,15 +142,19 @@ window.ShellMarkdown = (function () {
         }
     });
 
+    function slugify(text) {
+        return text.trim().toLowerCase()
+            .replace(/[\s]+/g, '-')
+            .replace(/[!-,.\/:-@\[-\^`{-~]/g, '');   // 去掉 ASCII 標點（保留 - 與 _）
+    }
+
     // 標題加上 id，讓 [連結](#標題) 可以跳轉
     md.core.ruler.push('heading_ids', function (s) {
         const used = new Map();
         const t = s.tokens;
         for (let i = 0; i < t.length - 1; i++) {
             if (t[i].type !== 'heading_open') continue;
-            let slug = t[i + 1].content.trim().toLowerCase()
-                .replace(/[\s]+/g, '-')
-                .replace(/[!-,.\/:-@\[-\^`{-~]/g, '');   // 去掉 ASCII 標點（保留 - 與 _）
+            let slug = slugify(t[i + 1].content);
             const n = used.get(slug) || 0;
             used.set(slug, n + 1);
             if (n > 0) slug += '-' + n;
@@ -192,6 +214,12 @@ window.ShellMarkdown = (function () {
         pending.forEach(([div, source]) => renderMermaid(div, source));
     }
 
+    // 只畫行內語法（即時編輯的儲存格、圖片、公式）
+    function renderInline(target, text, ctx) {
+        context = { embeds: ctx.embeds, docBase: ctx.docBase };
+        target.innerHTML = md.renderInline(text);
+    }
+
     // 深淺色改變：圖表要重畫，由使用的頁面在 callback 重新繪製
     function onThemeChanged(callback) {
         darkQuery.addEventListener('change', () => {
@@ -202,5 +230,5 @@ window.ShellMarkdown = (function () {
     }
 
     initMermaid();
-    return { renderInto, highlight, escapeHtml, onThemeChanged };
+    return { renderInto, renderInline, resolveUrl, slugify, highlight, escapeHtml, onThemeChanged };
 })();

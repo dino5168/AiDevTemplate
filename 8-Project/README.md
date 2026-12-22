@@ -41,6 +41,16 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 - 本機檔案經由 `https://files.example/C:/...`（`WebResourceRequested`）提供，只允許開啟的資料夾或目前檔案資料夾底下的檔案。
 - WebView2 使用者資料：`%LOCALAPPDATA%\MarkdownShell\WebView2`。
 
+### 直接編輯（預覽模式，Ctrl+3）
+
+- 仿 Obsidian Live Preview：在排版後的畫面直接打字，游標碰到的元素才顯示 `**`、`#`、`[]()` 等符號；文件內容永遠是 Markdown 原文，沒改到的地方不會被重新排版。
+- 停止輸入約 1 秒自動存檔；切換分頁、模式、關閉視窗時也會存。檔案同時被其他程式修改時會詢問，不會直接覆蓋。
+- 表格：點儲存格就地編輯，Tab／Shift+Tab 換格、Enter 往下（最後一列會新增）、Esc 離開；滑過表格時右側與下方的 `+` 新增欄／列，`</>` 編輯原始碼；整列或整欄清空後按 Backspace 刪除。
+- Mermaid、區塊公式、HTML：點一下或用方向鍵移入會顯示原始碼，離開後重新繪製。
+- 連結點一下開啟（正在編輯的連結用 Ctrl+點）；核取方塊可直接勾選。
+- Ctrl+B 粗體、Ctrl+I 斜體、Ctrl+K 連結、Ctrl+F 尋找取代、Tab／Shift+Tab 調整清單層級、Ctrl+Z／Ctrl+Y。
+- 編輯器核心是 CodeMirror 6（`Preview/lib/codemirror.min.js`）。更新版本或增加匯出：在 `tools/codemirror` 執行 `pnpm install`、`pnpm build`。
+
 ## 圖片檢視
 
 - 在樹上點 `.png`、`.jpg`、`.jpeg`、`.jfif`、`.gif`、`.bmp`、`.webp`、`.ico`、`.tif`、`.tiff`，會在分頁中顯示（唯讀）；分頁、← → 歷史、還原分頁、改名／搬移／刪除跟文字檔一樣。
@@ -161,7 +171,7 @@ nuget restore MarkdownShell\packages.config -PackagesDirectory packages
 | F5 | 重新整理資料夾樹 |
 | F2 / Delete（焦點在樹上） | 重新命名 / 刪除選取的項目 |
 | Ctrl+S | 儲存目前檔案（焦點在預覽也有效） |
-| Ctrl+1 / 2 / 3 | 編輯 / 分割 / 預覽 模式 |
+| Ctrl+1 / 2 / 3 | 編輯 / 分割 / 預覽（可直接編輯）模式 |
 | Ctrl+Shift+A | 在終端機啟動 Claude Code（焦點在終端機時無效，直接打 `claude` 即可） |
 | 終端機 Ctrl+C | 有選取時複製，否則中斷（^C） |
 | 終端機 Ctrl+V / Ctrl+Shift+V / Shift+Insert | 貼上 |
@@ -182,7 +192,7 @@ nuget restore MarkdownShell\packages.config -PackagesDirectory packages
 | `Terminal/` | 終端機頁（`index.html`、`terminal.js`、`terminal.css`）與 xterm.js `lib/`；建置時複製到 exe 旁 |
 | `Mcp/` | MCP 內建 Lua 工具（`tools/*.lua`）與 Lua API 說明（`README.md`）；建置時複製到 exe 旁 |
 | `../Lua/` | Lua 5.4.9 原始碼（未修改）與 `Lua.vcxproj`（靜態函式庫），授權見 `Lua/LICENSE.txt` |
-| `Preview/` | 預覽頁（`index.html`、`preview.js`、`preview.css`）與打包的函式庫 `lib/`（授權見 `lib/LICENSES`）；建置時複製到 exe 旁 |
+| `Preview/` | 預覽頁（`index.html`、`preview.js`、`preview.css`；直接編輯 `live*.js`、`live.css`）與打包的函式庫 `lib/`（授權見 `lib/LICENSES`）；建置時複製到 exe 旁 |
 
 ## 已知限制（之後可擴充）
 

@@ -23,9 +23,11 @@
 - [x] 2-Tasks/繪圖/3-圖示大小調整：單色同大小圖示、匯出 PNG（2026-12-22）→ `History/2026-12-22-畫布圖示與匯出PNG.md`
 - [x] 2-Tasks/繪圖/4-箭頭連接點：同 draw.io 的多個連接點（2026-12-22）→ `History/2026-12-22-畫布連接點.md`
 - [x] 4-C++Framework/1-輸出ps1：WinUI 3 專案產生器（2026-12-22）→ `History/2026-12-22-WinUI3專案產生器.md`
+- [x] 2-Tasks/9-Markdown 編輯：預覽模式直接編輯（仿 Obsidian Live Preview，2026-12-22）→ `History/2026-12-22-即時編輯.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
+- 預覽模式（Ctrl+3）可直接編輯 Markdown：CodeMirror 6，游標碰到的元素才顯示符號；表格就地編輯、核取方塊可勾；停止輸入約 1 秒自動存檔（`Preview/live*.js`）。
 - Markdown 預覽：編輯／分割／預覽三種模式（Ctrl+1/2/3），使用 markdown-it、highlight.js、Mermaid、KaTeX，GitHub 風格並跟隨系統深淺色，不需網路。
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
 - 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動；從資料夾樹拖檔案到終端機會插入 `@路徑 `（不按 Enter）。
@@ -43,6 +45,7 @@
 - 專案產生器：`4-C++Framework/createWinUI3.ps1 <目錄> [-Name 名稱]` 產生乾淨骨架＋示範 Feature；共用層與 vcxproj 取自 `8-Project`，其餘在 `4-C++Framework/template/`。
 
 ## 下一步
+- 使用者試預覽模式直接編輯的手感：注音輸入、表格（Tab／Enter、滑過時的 +）、連結點一下就開啟是否合意（Debug、Release 都已含）。
 - 使用者用 `createWinUI3.ps1` 產生一個真實專案試用，再決定要不要做 `-Features` 選配（見 `Backlog.md`）。
 - 使用者試畫布連接點的手感（Debug、Release 都已含）：點的大小、吸附距離、選取時四角改為縮放。
 - 使用者看新的單色圖示是否合意，並用真實的畫布試匯出 PNG（底色跟隨目前深淺色，是否要固定淺色或透明）。
