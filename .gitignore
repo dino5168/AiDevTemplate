@@ -23,3 +23,6 @@ packages/
 
 # Node
 node_modules/
+
+# Installer output (.setup\Build-Setup.ps1)
+.setup/*.exe
