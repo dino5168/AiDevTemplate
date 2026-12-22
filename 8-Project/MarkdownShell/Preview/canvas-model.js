@@ -53,7 +53,14 @@
         return Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
     }
 
-    function anchor(node, side) {
+    const validAt = at => Number.isFinite(at) && at >= 0 && at <= 1;
+
+    /** 連接點的座標；at 是沿該邊的比例，省略或無效時為該邊的中點。 */
+    function anchor(node, side, at) {
+        if (validAt(at)) {
+            const p = Shapes.edgePoint(node, side, at);
+            return { x: node.x + p.x, y: node.y + p.y };
+        }
         const [nx, ny] = Normal[side], shape = Shapes.of(node);
         const [fx, fy] = shape && shape.ports && shape.ports[side] || [(1 + nx) / 2, (1 + ny) / 2];
         return { x: node.x + node.width * fx, y: node.y + node.height * fy };
@@ -65,6 +72,30 @@
             return Math.hypot(a.x - point.x, a.y - point.y);
         };
         return Sides.reduce((best, side) => distance(side) < distance(best) ? side : best);
+    }
+
+    /** 離 point 最近且在 reach 內的連接點 { side, at }；都不夠近時為最近一邊的中點 { side }。 */
+    function nearestPort(node, point, reach) {
+        let best = null, distance = reach;
+        for (const port of Shapes.ports(node)) {
+            const a = anchor(node, port.side, port.at), d = Math.hypot(a.x - point.x, a.y - point.y);
+            if (d > distance || (best && d === distance)) continue;
+            best = port;
+            distance = d;
+        }
+        return best || { side: nearestSide(node, point) };
+    }
+
+    /** 線離開連接點的方向。角落與斜邊上的點同時面向兩邊，取較朝向 toward 的一邊；其他點就是 side。 */
+    function exitSide(node, side, at, toward) {
+        if (!validAt(at) || at === 0.5) return side;
+        const across = side === 'top' || side === 'bottom';
+        const other = across ? (at < 0.5 ? 'left' : 'right') : (at < 0.5 ? 'top' : 'bottom');
+        const p = Shapes.edgePoint(node, side, at);
+        const q = Shapes.edgePoint(node, other, across ? p.y / node.height : p.x / node.width);
+        if (Math.hypot(p.x - q.x, p.y - q.y) > 0.5) return side;
+        const facing = s => Normal[s][0] * (toward.x - node.x - p.x) + Normal[s][1] * (toward.y - node.y - p.y);
+        return facing(other) > facing(side) ? other : side;
     }
 
     function center(node) {
@@ -109,7 +140,7 @@
         return Math.min(2, MaxSide / width, MaxSide / height, Math.sqrt(MaxPixels / (width * height)));
     }
 
-    const api = { exportScale, Sides, Normal, parse, serialize, newId, anchor, nearestSide, center, bounds, contains, intersects, withGroupContents };
+    const api = { exportScale, Sides, Normal, parse, serialize, newId, anchor, nearestSide, nearestPort, exitSide, center, bounds, contains, intersects, withGroupContents };
     if (typeof module !== 'undefined') module.exports = api;
     else root.CanvasModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);

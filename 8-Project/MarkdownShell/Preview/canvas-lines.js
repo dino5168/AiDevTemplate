@@ -1,5 +1,5 @@
 // 畫布的連線：端點（連在節點上或獨立的座標）、走法（曲線／直線／直角折線）、箭頭。純邏輯，不碰 DOM
-// 獨立端點以 fromPoint／toPoint: { x, y } 取代 fromNode／toNode
+// 獨立端點以 fromPoint／toPoint: { x, y } 取代 fromNode／toNode；不在邊中點的連接點以 fromAt／toAt 記沿該邊的比例（0～1）
 'use strict';
 
 (function (root) {
@@ -103,7 +103,7 @@
     }
 
     /**
-     * 一條連線的圖形。沒有指定邊（規格允許）時取最接近對方的邊；獨立端點朝向對方。
+     * 一條連線的圖形。沒有指定邊（規格允許）時取最接近對方的邊；獨立端點沒有指定方向時朝向對方。
      * @param {Map<string, object>} byId 節點 id -> 節點
      * @returns {object|null} 連到不存在的節點時為 null。
      */
@@ -112,18 +112,19 @@
         if (nodes.includes(undefined)) return null;
         const rough = nodes.map((n, i) => n ? M.center(n) : edge[Ends[i] + 'Point']);
         const sides = nodes.map((n, i) => {
-            if (!n) return null;
             const side = edge[Ends[i] + 'Side'];
-            return Normal[side] ? side : M.nearestSide(n, rough[1 - i]);
+            if (Normal[side]) return side;
+            return n ? M.nearestSide(n, rough[1 - i]) : null;
         });
-        const points = nodes.map((n, i) => n ? M.anchor(n, sides[i]) : { x: rough[i].x, y: rough[i].y });
-        const [s1, s2] = sides.map((side, i) => side || facing(points[i], points[1 - i]));
+        const ats = Ends.map(end => Normal[edge[end + 'Side']] ? edge[end + 'At'] : undefined);   // 沒有邊時比例沒有意義
+        const points = nodes.map((n, i) => n ? M.anchor(n, sides[i], ats[i]) : { x: rough[i].x, y: rough[i].y });
+        const [s1, s2] = sides.map((side, i) => nodes[i] ? M.exitSide(nodes[i], side, ats[i], points[1 - i]) : side || facing(points[i], points[1 - i]));
         return draw(edge, points[0], s1, points[1], s2);
     }
 
     const freePoints = edge => Ends.map(end => edge[end + 'Point']).filter(Boolean);
 
-    /** 線條工具在 p 的端點：節點上（或 margin 內）為 { node, side }，否則為 { point }。 */
+    /** 線條工具在 p 的端點：節點上（或 margin 內）為 { node, side, at? }，否則為 { point }。 */
     function endAt(doc, p, margin, exclude) {
         const grow = (n, d) => ({ x: n.x - d, y: n.y - d, width: n.width + 2 * d, height: n.height + 2 * d });
         const dot = { x: p.x, y: p.y, width: 0, height: 0 };
@@ -134,17 +135,18 @@
             const frame = n.type === 'group' || doc.nodes.some(o => o !== n && M.contains(n, o));
             const inner = grow(n, -margin);
             if (frame && inner.width > 0 && inner.height > 0 && M.contains(inner, dot)) continue;
-            return { node: n, side: M.nearestSide(n, p) };
+            return { node: n, ...M.nearestPort(n, p, margin) };
         }
         return { point: p };
     }
 
     /** 設定連線的一端。end 為 'from' 或 'to'，target 來自 endAt。 */
     function setEnd(edge, end, target) {
-        for (const key of ['Node', 'Side', 'Point']) delete edge[end + key];
+        for (const key of ['Node', 'Side', 'At', 'Point']) delete edge[end + key];
         if (target.node) {
             edge[end + 'Node'] = target.node.id;
             edge[end + 'Side'] = target.side;
+            if (target.at !== undefined) edge[end + 'At'] = target.at;
         } else {
             edge[end + 'Point'] = { x: target.point.x, y: target.point.y };
         }

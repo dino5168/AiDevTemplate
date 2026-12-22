@@ -92,3 +92,61 @@ test('UML 各格以 --- 分隔', () => {
     assert.deepEqual(S.compartments('A\n---\n+ x\n+ y\n---\n'), ['A', '+ x\n+ y', '']);
     assert.deepEqual(S.compartments('A'), ['A']);
 });
+
+test('矩形有 16 個連接點，位置同 draw.io，沒有重複', () => {
+    const n = node('a', 10, 20, 100, 40, { shape: 'rect' });
+    const list = S.ports(n).map(p => M.anchor(n, p.side, p.at)).map(p => p.x + ',' + p.y);
+    assert.equal(new Set(list).size, 16);
+    for (const p of ['10,20', '35,20', '60,20', '110,20', '110,30', '110,60', '10,50']) assert.ok(list.includes(p), p);
+});
+
+test('每種圖形的連接點都在外框上且不重複', () => {
+    const at = (shape, side, t) => M.anchor(node('a', 0, 0, 100, 100, { shape }), side, t);
+    const near = (p, x, y) => assert.ok(Math.hypot(p.x - x, p.y - y) < 0.2, JSON.stringify([p, x, y]));
+    near(at('diamond', 'top', 0.25), 25, 25);
+    near(at('diamond', 'bottom', 0.75), 75, 75);
+    near(at('ellipse', 'top', 0.25), 25, 6.7);
+    near(at('ellipse', 'right', 0.75), 93.3, 75);
+    near(at('stadium', 'left', 0.25), 6.7, 25);
+    near(at('triangle', 'left', 0.25), 37.5, 25);
+    near(at('hexagon', 'top', 0.2), 20, 0);
+    near(at('star', 'bottom', 0.191), 19.1, 100);
+    near(at('document', 'bottom', 0), 0, 88);
+    near(at('cylinder', 'top', 0.25), 25, 15 * (1 - Math.sqrt(0.75)));
+    for (const [shape, def] of Object.entries(S.Shapes)) {
+        for (const [w, h] of [def.size, [40, 40], [400, 50], [50, 400]]) {
+            const n = node('a', 0, 0, w, h, { shape });
+            const list = S.ports(n).map(p => M.anchor(n, p.side, p.at));
+            assert.ok(list.every(p => p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h), shape);
+            list.forEach((p, i) => list.slice(0, i).forEach(q => assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > 1, shape + JSON.stringify([w, h, p, q]))));
+        }
+    }
+});
+
+test('靠近連接點時吸附該點，否則取最近一邊的中點', () => {
+    const n = node('a', 0, 0, 200, 100);
+    assert.deepEqual(M.nearestPort(n, { x: 52, y: 3 }, 10), { side: 'top', at: 0.25 });
+    assert.deepEqual(M.nearestPort(n, { x: 98, y: 3 }, 10), { side: 'top' });
+    assert.deepEqual(M.nearestPort(n, { x: 60, y: 45 }, 10), { side: 'left' });
+});
+
+test('連線使用 fromAt／toAt；無效的值當成中點', () => {
+    const nodes = map(node('a', 0, 0), node('b', 300, 0));
+    const path = more => L.geometry({ fromNode: 'a', fromSide: 'right', toNode: 'b', toSide: 'left', route: 'straight', ...more }, nodes).path;
+    assert.equal(path({ fromAt: 0.2, toAt: 0.8 }), 'M100 10L300 40');
+    for (const bad of [-1, 2, '0.2', null]) assert.equal(path({ fromAt: bad }), 'M100 25L300 25');
+    const e = { id: 'e' };
+    L.setEnd(e, 'from', { node: node('a', 0, 0), side: 'top', at: 0 });
+    assert.deepEqual(e, { id: 'e', fromNode: 'a', fromSide: 'top', fromAt: 0 });
+    L.setEnd(e, 'from', { node: node('a', 0, 0), side: 'top' });
+    assert.deepEqual(e, { id: 'e', fromNode: 'a', fromSide: 'top' });
+});
+
+test('角落與斜邊的點朝對方所在的一邊離開', () => {
+    const rect = node('a', 0, 0, 100, 50, { shape: 'rect' }), diamond = node('d', 0, 0, 100, 100, { shape: 'diamond' });
+    assert.equal(M.exitSide(rect, 'top', 1, { x: 300, y: -20 }), 'right');
+    assert.equal(M.exitSide(rect, 'top', 1, { x: 120, y: -200 }), 'top');
+    assert.equal(M.exitSide(rect, 'top', 0.75, { x: 300, y: 0 }), 'top');
+    assert.equal(M.exitSide(rect, 'top', undefined, { x: 300, y: 0 }), 'top');
+    assert.equal(M.exitSide(diamond, 'top', 0.25, { x: -200, y: 0 }), 'left');
+});

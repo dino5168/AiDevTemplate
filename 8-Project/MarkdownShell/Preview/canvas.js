@@ -491,36 +491,36 @@
         });
     }
 
-    function connect(e, from, side) {
-        const start = M.anchor(from, side), shape = S.of(from);
-        const look = shape ? { route: 'ortho' } : {};   // 圖形之間用直角折線（流程圖），卡片維持曲線
+    /** 從 from 的連接點 port（{ side, at }）拉出一條線。 */
+    function connect(e, from, port) {
+        const shape = S.of(from);
+        // 圖形之間用直角折線（流程圖），卡片維持曲線
+        const edge = { id: M.newId(), ...(shape ? { route: 'ortho' } : {}) };
+        L.setEnd(edge, 'from', { node: from, ...port });
         let target = null;
-        const setTarget = n => {
-            markTarget(n);
-            target = n;
-        };
         track(e, {
             begin: () => viewport.classList.add('connecting'),
             move(ev) {
                 const p = view.toWorld(ev.clientX, ev.clientY);
                 const under = document.elementFromPoint(ev.clientX, ev.clientY);
                 const el = under && under.closest('.node');
-                const n = el && el.dataset.id !== from.id ? byId(el.dataset.id) : null;
-                if (n !== target) setTarget(n);
-                const toSide = target ? M.nearestSide(target, p) : opposite(side);
-                view.showDraft(L.draw(look, start, side, target ? M.anchor(target, toSide) : p, toSide));
+                const reach = 10 / store.view.s;
+                // 沒有指著節點時也找附近的，角落與邊上的連接點才容易對準
+                if (el) target = el.dataset.id !== from.id ? byId(el.dataset.id) : null;
+                else target = L.endAt(store.doc, p, reach, from.id).node || null;
+                const to = target ? { node: target, ...M.nearestPort(target, p, reach) } : { point: p };
+                L.setEnd(edge, 'to', to);
+                if (!target) edge.toSide = opposite(M.exitSide(from, port.side, port.at, p));   // 與放開後新增的卡片同方向
+                markTarget(target, to);
+                view.showDraft(L.geometry(edge, new Map([from, target].filter(Boolean).map(n => [n.id, n]))));
             },
             end(moved, ev) {
                 viewport.classList.remove('connecting');
                 view.showDraft(null);
-                const to = target;
-                setTarget(null);
+                markTarget(null);
                 if (!moved || ev.type === 'pointercancel') return;
                 const p = view.toWorld(ev.clientX, ev.clientY);
-                const edge = { id: M.newId(), fromNode: from.id, fromSide: side, toNode: '', toSide: '', ...look };
-                if (to) {
-                    edge.toNode = to.id;
-                    edge.toSide = M.nearestSide(to, p);
+                if (target) {
                     store.doc.edges.push(edge);
                     select(edge.id);
                     commit();
@@ -530,11 +530,10 @@
                 const same = shape && from.shape !== 'label' && from.shape !== 'uml';
                 const n = addNode(same ? { type: 'text', shape: from.shape, text: '', width: from.width, height: from.height }
                     : { type: 'text', text: '', width: 250, height: 60 }, p);
-                const [nx, ny] = M.Normal[side];
+                const side = M.exitSide(from, port.side, port.at, p), [nx, ny] = M.Normal[side];
                 n.x = snap(p.x + (nx - 1) * n.width / 2);
                 n.y = snap(p.y + (ny - 1) * n.height / 2);
-                edge.toNode = n.id;
-                edge.toSide = opposite(side);
+                L.setEnd(edge, 'to', { node: n, side: opposite(side) });
                 store.doc.edges.push(edge);
                 select(n.id);
                 commit();
@@ -543,9 +542,14 @@
         });
     }
 
-    function markTarget(n) {
+    /** 標示連線的目標節點與會接上的連接點；n 為 null 時清除。 */
+    function markTarget(n, port) {
         for (const el of document.querySelectorAll('.node.target')) el.classList.remove('target');
-        if (n) view.node(n.id).el.classList.add('target');
+        for (const el of document.querySelectorAll('.port.active')) el.classList.remove('active');
+        if (!n) return;
+        const item = view.node(n.id), hit = item.ports.find(o => o.side === port.side && o.at === port.at);
+        item.el.classList.add('target');
+        if (hit) hit.el.classList.add('active');
     }
 
     // ----- 繪圖工具 -----
@@ -622,7 +626,7 @@
         const target = L.endAt(store.doc, p, 10 / store.view.s, other);
         if (target.point) target.point = { x: snap(p.x), y: snap(p.y) };
         L.setEnd(edge, end, target);
-        markTarget(target.node);
+        markTarget(target.node, target);
     }
 
     function drawLine(e, props) {
@@ -719,13 +723,18 @@
         }
         if (e.button !== 0) return;
         if (e.target.dataset.end) dragEnd(e, selectedEdges()[0], e.target.dataset.end);
-        else if (n && e.target.dataset.side) connect(e, n, e.target.dataset.side);
+        else if (n && e.target.dataset.side) connect(e, n, portOf(e.target));
         else if (n && e.target.dataset.resize) resizeNode(e, n, e.target.dataset.resize);
         else if (n && onScrollbar(e)) return;
         else if (n) dragItem(e, n);
         else if (edgeEl) dragItem(e, edgeById(edgeEl.dataset.id));
         else marquee(e);
     });
+
+    function portOf(el) {
+        const { side, at } = el.dataset;
+        return at === undefined ? { side } : { side, at: Number(at) };
+    }
 
     // 點在卡片的捲軸上時交給瀏覽器捲動，不要拖走卡片
     function onScrollbar(e) {

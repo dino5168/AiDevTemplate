@@ -82,12 +82,20 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 .rs.nw, .rs.ne, .rs.sw, .rs.se { width: calc(var(--g) * 1.4); height: calc(var(--g) * 1.4); }
 .rs.nw { top: var(--h); left: var(--h); cursor: nwse-resize; } .rs.se { bottom: var(--h); right: var(--h); cursor: nwse-resize; }
 .rs.ne { top: var(--h); right: var(--h); cursor: nesw-resize; } .rs.sw { bottom: var(--h); left: var(--h); cursor: nesw-resize; }
-.port { position: absolute; width: calc(var(--inv) * 12px); height: calc(var(--inv) * 12px); border-radius: 50%; background: var(--accent);
+.port { position: absolute; width: calc(var(--inv) * 12px); height: calc(var(--inv) * 12px); border-radius: 50%;
     transform: translate(-50%, -50%); cursor: crosshair; opacity: 0; }
+/* 連接點畫成 ×（同 draw.io），指著或即將接上的變成圓點 */
+.port::before { content: ""; position: absolute; inset: 12%; --x: transparent 42%, var(--accent) 42% 58%, transparent 58%;
+    background: linear-gradient(45deg, var(--x)), linear-gradient(-45deg, var(--x)); }
+.port:hover::before, .port.active::before { inset: 0; border-radius: 50%; background: var(--accent); }
 /* 透明的外圈放大可點擊範圍 */
 .port::after { content: ""; position: absolute; inset: calc(var(--inv) * -5px); border-radius: 50%; }
-.port.top { left: 50%; top: 0; } .port.right { left: 100%; top: 50%; } .port.bottom { left: 50%; top: 100%; } .port.left { left: 0; top: 50%; }
-.node:hover > .port, .node.selected > .port, .connecting .node.target > .port { opacity: 1; }
+/* 中點以外的點較小，縮小畫面時跟著縮小，才不會擠在一起蓋住縮放邊 */
+.port.extra { width: min(var(--inv) * 9px, 9px); height: min(var(--inv) * 9px, 9px); }
+.port.extra::after { inset: max(var(--inv) * -2px, -2px); }
+.node:hover > .port, .node.selected > .port, .node.target > .port { opacity: 1; }
+/* 選取時四角留給縮放；連線中或使用繪圖工具時仍可接 */
+#viewport:not(.drawing) .node.selected:not(.target) > .port.corner { display: none; }
 .node.editing > .port, .node.editing > .rs { display: none; }
 .node.target > .frame { outline: calc(var(--inv) * 2px) dashed var(--accent); }
 

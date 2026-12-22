@@ -73,15 +73,16 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 - 卡片：雙擊空白處新增文字卡片（Markdown）；「內容」工具列加入筆記、圖片、網址、群組；也可從資料夾樹拖檔案進來，或直接貼上文字／網址。
 - 圖形：從「圖形」工具列拖到畫布上放開，或按一下後在畫布上拖曳畫出（Shift 等寬高），點一下用預設大小；雙擊圖示可連續畫，按 Esc 結束。種類：矩形、圓角矩形、橢圓／圓、菱形、膠囊形、平行四邊形、圓柱、文件、三角形、六角形、星形、雲、純文字、UML 類別（以一行 `---` 分格）。圖形內是純文字，不是 Markdown。
 - 箭頭與線條：「線條」工具列有直線／折線／曲線／雙向／無箭頭，操作與圖形相同；端點靠近圖形時吸附並跟著移動，否則是獨立端點。選取一條線後可拖曳兩端圓點重接。
+- 連接點：滑鼠移到節點上會顯示外框上的 ×（同 draw.io）：矩形 16 個（每邊 5 個，含四角），其他圖形依外框 8～16 個，卡片與群組 12 個。從 × 拉出連線，或把線的端點拉到 × 附近（該點變成圓點）即接在該處；沒有對準任何一點時接在最近一邊的中點。選取中的節點四角用來縮放，要從角落拉線請先取消選取。
 - 樣式：選取圖形或線後按上方工具列的「樣式」，右側面板調整填滿、框線、粗細、線型、文字、走法、箭頭。
-- 操作：拖曳移動（10px 格點，群組連同框內的卡片）、拖邊框縮放、從卡片四邊的圓點拉出連線（放在空白處會新增相連的卡片）、雙擊編輯（檔案卡片則在新分頁開啟）、選取後上方出現工具列（刪除、顏色、連線方向與標籤）。
-- 格式擴充（Obsidian 沒有的欄位）：圖形是帶 `shape` 的 text 節點，另有 `fill`、`lineWidth`、`dash`、`fontSize`、`bold`、`align`、`valign`；連線有 `route`（`straight`／`ortho`，省略為曲線）、`lineWidth`、`dash`，獨立端點以 `fromPoint`／`toPoint` 取代 `fromNode`／`toNode`。沒用到這些功能的畫布仍是標準格式。
+- 操作：拖曳移動（10px 格點，群組連同框內的卡片）、拖邊框縮放、從外框的連接點拉出連線（放在空白處會新增相連的卡片）、雙擊編輯（檔案卡片則在新分頁開啟）、選取後上方出現工具列（刪除、顏色、連線方向與標籤）。
+- 格式擴充（Obsidian 沒有的欄位）：圖形是帶 `shape` 的 text 節點，另有 `fill`、`lineWidth`、`dash`、`fontSize`、`bold`、`align`、`valign`；連線有 `route`（`straight`／`ortho`，省略為曲線）、`lineWidth`、`dash`，獨立端點以 `fromPoint`／`toPoint` 取代 `fromNode`／`toNode`，不在邊中點的連接點以 `fromAt`／`toAt` 記沿 `fromSide`／`toSide` 該邊的比例（0～1，由左到右、由上到下）。沒用到這些功能的畫布仍是標準格式。
 - 平移縮放：滾輪、Shift+滾輪、中鍵或空白鍵＋拖曳；Ctrl+滾輪縮放；Shift+1 顯示全部、Shift+2 縮放到選取範圍。
 - 鍵盤：Ctrl+Z／Ctrl+Y、Ctrl+A／C／X／V、Delete、Enter 編輯、Esc 結束、方向鍵移動。
 - 匯出 PNG：「檢視」工具列最後一個按鈕，或在空白處按右鍵 →「匯出成 PNG…」。輸出整份畫布（不只看得到的部分），兩倍解析度、目前的深淺色、不含格點；很大的畫布會自動降低倍率（邊長上限 16000px、總像素上限 1 億）。卡片內要捲動才看得到的內容不會輸出。
 - 自動存檔：停止操作約 1 秒後寫入，切換分頁與關閉時也會寫入。檔案不是合法的 JSON Canvas 時只顯示錯誤，不會寫入；`</>`（Ctrl+U）可檢視並修改原始碼。
 - 檔案路徑的基準：往上最近的 Obsidian vault（含 `.obsidian`）→ 開啟的資料夾 → 畫布所在資料夾；只能使用基準資料夾底下的檔案。
-- 頁面：`Preview/canvas.html`，`canvas-model.js`（格式與幾何）、`canvas-shapes.js`（圖形定義，新增圖形只改這裡）、`canvas-lines.js`（連線走法與端點）、`canvas-view.js`（繪製）、`canvas-export.js`（匯出 PNG 的排版，擷取在 `CanvasExport.cpp`）、`canvas-ui.js`（圖示、選單、面板）、`canvas-style.js`（樣式面板）、`canvas-docks.js`（工具列停靠計算）、`canvas-bars.js`（工具列與拖曳）、`canvas.js`（互動）；Markdown 繪製與預覽共用 `markdown.js`。
+- 頁面：`Preview/canvas.html`，`canvas-model.js`（格式與幾何）、`canvas-shapes.js`（圖形定義與連接點，新增圖形只改這裡）、`canvas-lines.js`（連線走法與端點）、`canvas-view.js`（繪製）、`canvas-export.js`（匯出 PNG 的排版，擷取在 `CanvasExport.cpp`）、`canvas-ui.js`（圖示、選單、面板）、`canvas-style.js`（樣式面板）、`canvas-docks.js`（工具列停靠計算）、`canvas-bars.js`（工具列與拖曳）、`canvas.js`（互動）；Markdown 繪製與預覽共用 `markdown.js`。
 - 測試：`node --test "tests/*.test.js"`。
 
 ## 檔案管理

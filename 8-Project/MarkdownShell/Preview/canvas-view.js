@@ -139,15 +139,14 @@ window.createCanvasView = function (store) {
         if (shape && shape.inset) body.style.inset = shape.inset[1] * 100 + '% ' + shape.inset[0] * 100 + '%';
         const name = n.type === 'group' || n.type === 'file' ? make('div', 'name', el) : null;
         for (const h of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) make('div', 'rs ' + h, el).dataset.resize = h;
-        for (const s of M.Sides) {
-            const port = make('div', 'port ' + s, el), at = shape && shape.ports && shape.ports[s];
-            port.dataset.side = s;
-            if (at) {
-                port.style.left = at[0] * 100 + '%';
-                port.style.top = at[1] * 100 + '%';
-            }
-        }
-        return { el, frame, body, name, outline, detail, drawn: null };
+        const ports = S.ports(n).map(({ side, at }) => {
+            const kind = at === undefined ? '' : at === 0 || at === 1 ? ' extra corner' : ' extra';
+            const port = make('div', 'port' + kind, el);
+            port.dataset.side = side;
+            if (at !== undefined) port.dataset.at = at;
+            return { el: port, side, at };
+        });
+        return { el, frame, body, name, outline, detail, ports, size: '', drawn: null };
     }
 
     function placeNode(n) {
@@ -156,6 +155,14 @@ window.createCanvasView = function (store) {
         style.top = n.y + 'px';
         style.width = n.width + 'px';
         style.height = n.height + 'px';
+        const size = n.width + ' ' + n.height;
+        if (size === item.size) return;   // 只是移動：外框與連接點不變
+        item.size = size;
+        for (const { el, side, at } of item.ports) {
+            const p = M.anchor(n, side, at);
+            el.style.left = p.x - n.x + 'px';
+            el.style.top = p.y - n.y + 'px';
+        }
         if (item.outline) {
             const shape = S.of(n);
             item.outline.setAttribute('d', shape.outline(n.width, n.height));
