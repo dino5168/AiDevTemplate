@@ -5,10 +5,10 @@
  * @param {{doc: object, selection: Set<string>, view: {x: number, y: number, s: number}, info: (file: string) => object|null}} store
  */
 window.createCanvasView = function (store) {
-    const M = window.CanvasModel;
+    const M = window.CanvasModel, S = window.CanvasShapes, L = window.CanvasLines;
     const { renderInto } = window.ShellMarkdown;
     const $ = id => document.getElementById(id);
-    const viewport = $('viewport'), world = $('world'), groups = $('groups'), nodes = $('nodes'), edges = $('edges'), labels = $('labels');
+    const viewport = $('viewport'), world = $('world'), groups = $('groups'), nodes = $('nodes'), edges = $('edges'), labels = $('labels'), handles = $('handles');
     const nodeElements = new Map();   // id -> { el, body, name, drawn }
     const edgeElements = new Map();   // id -> { el, line, hit, start, end, label }
 
@@ -33,6 +33,49 @@ window.createCanvasView = function (store) {
         else el.style.removeProperty('--c');
     }
 
+    const isHex = color => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color || '');
+
+    function setVar(el, name, value) {
+        if (value) el.style.setProperty(name, value);
+        else el.style.removeProperty(name);
+    }
+
+    /** 自訂填滿色可能與佈景的文字色太接近，依亮度改用黑字或白字。 */
+    function inkFor(hex) {
+        const full = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, c => c + c) : hex;
+        const [r, g, b] = [1, 3, 5].map(i => parseInt(full.slice(i, i + 2), 16));
+        return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? '#1f2328' : '#ffffff';
+    }
+
+    const shapeWidth = n => Number.isFinite(n.lineWidth) ? Math.min(20, Math.max(0, n.lineWidth)) : 2;
+
+    function applyShapeStyle(item, n) {
+        const { el } = item, w = shapeWidth(n);
+        const preset = /^[1-6]$/.test(n.fill || '') && 'color-mix(in srgb, var(--p' + n.fill + ') 30%, var(--card))';
+        setVar(el, '--fill', n.fill === 'none' ? 'transparent' : isHex(n.fill) ? n.fill : preset);
+        setVar(el, '--ink', isHex(n.fill) && inkFor(n.fill));
+        setVar(el, '--w', w + 'px');
+        setVar(el, '--size', Number.isFinite(n.fontSize) && Math.min(400, Math.max(6, n.fontSize)) + 'px');
+        setVar(el, '--weight', n.bold && '700');
+        setVar(el, '--align', ['left', 'right'].includes(n.align) && n.align);
+        setVar(el, '--valign', { top: 'flex-start', bottom: 'flex-end' }[n.valign]);
+        item.outline.style.strokeOpacity = w ? '' : '0';   // 寬度 0 加圓形線端仍可能畫出點
+        item.outline.setAttribute('stroke-dasharray', L.dashes(n.dash, w));
+    }
+
+    function drawShapeText(n, body) {
+        body.className = 'body';
+        if (n.shape !== 'uml') {
+            body.textContent = n.text || '';
+            return;
+        }
+        body.replaceChildren(...S.compartments(n.text).map(text => {
+            const part = make('div');
+            part.textContent = text;
+            return part;
+        }));
+    }
+
     function fileName(path) {
         return path.split('/').pop();
     }
@@ -53,7 +96,8 @@ window.createCanvasView = function (store) {
     }
 
     function drawContent(n, body) {
-        if (n.type === 'text') {
+        if (S.of(n)) drawShapeText(n, body);
+        else if (n.type === 'text') {
             body.className = 'body markdown-body';
             renderInto(body, String(n.text || ''), store.textContext);
         } else if (n.type === 'link') {
@@ -79,28 +123,51 @@ window.createCanvasView = function (store) {
     }
 
     function createNode(n) {
-        const el = make('div', 'node ' + (n.type === 'group' ? 'group' : 'card'));
+        const shape = S.of(n);
+        const el = make('div', 'node ' + (n.type === 'group' ? 'group' : shape ? 'shape' : 'card'));
         el.dataset.id = n.id;
         const frame = make('div', 'frame', el);
+        let outline = null, detail = null;
+        if (shape) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            frame.append(svg);
+            outline = makeSvg('outline', svg);
+            detail = makeSvg('detail', svg);
+            if (n.shape === 'uml') el.classList.add('uml');
+        }
         const body = make('div', 'body', frame);
+        if (shape && shape.inset) body.style.inset = shape.inset[1] * 100 + '% ' + shape.inset[0] * 100 + '%';
         const name = n.type === 'group' || n.type === 'file' ? make('div', 'name', el) : null;
         for (const h of ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se']) make('div', 'rs ' + h, el).dataset.resize = h;
-        for (const s of M.Sides) make('div', 'port ' + s, el).dataset.side = s;
-        return { el, frame, body, name, drawn: null };
+        for (const s of M.Sides) {
+            const port = make('div', 'port ' + s, el), at = shape && shape.ports && shape.ports[s];
+            port.dataset.side = s;
+            if (at) {
+                port.style.left = at[0] * 100 + '%';
+                port.style.top = at[1] * 100 + '%';
+            }
+        }
+        return { el, frame, body, name, outline, detail, drawn: null };
     }
 
     function placeNode(n) {
-        const { style } = nodeElements.get(n.id).el;
+        const item = nodeElements.get(n.id), { style } = item.el;
         style.left = n.x + 'px';
         style.top = n.y + 'px';
         style.width = n.width + 'px';
         style.height = n.height + 'px';
+        if (item.outline) {
+            const shape = S.of(n);
+            item.outline.setAttribute('d', shape.outline(n.width, n.height));
+            item.detail.setAttribute('d', shape.detail ? shape.detail(n.width, n.height) : '');
+        }
     }
 
     function updateNode(n) {
         const item = nodeElements.get(n.id);
         placeNode(n);
         applyColor(item.el, n.color);
+        if (item.outline) applyShapeStyle(item, n);
         if (item.name) item.name.textContent = n.type === 'group' ? (n.label || '') : fileName(n.file || '') + (n.subpath || '');
         const key = contentKey(n);
         if (key !== item.drawn) {
@@ -121,17 +188,18 @@ window.createCanvasView = function (store) {
 
     function updateEdge(e, byId) {
         const item = edgeElements.get(e.id);
-        const from = byId.get(e.fromNode), to = byId.get(e.toNode);
-        const visible = !!(from && to);
+        const c = L.geometry(e, byId);
+        const visible = !!c;
         item.el.style.display = visible ? '' : 'none';
         if (item.label) item.label.hidden = !visible;
         if (!visible) return;
-        const c = M.edgeCurve(e, from, to);
         item.line.setAttribute('d', c.path);
         item.hit.setAttribute('d', c.path);
-        // 規格預設：起點沒有箭頭、終點有
-        item.start.setAttribute('d', e.fromEnd === 'arrow' ? c.startArrow : '');
-        item.end.setAttribute('d', e.toEnd === 'none' ? '' : c.endArrow);
+        item.start.setAttribute('d', c.startArrow);
+        item.end.setAttribute('d', c.endArrow);
+        item.line.setAttribute('stroke-dasharray', L.dashes(e.dash, L.width(e)));
+        item.el.classList.toggle('dotted', e.dash === 'dotted');
+        item.el.style.setProperty('--w', L.width(e) + 'px');
         applyColor(item.el, e.color);
         if (e.label && !item.label) {
             item.label = make('div', 'edge-label', labels);
@@ -150,8 +218,22 @@ window.createCanvasView = function (store) {
     function updateEdges(movedIds) {
         const byId = new Map(store.doc.nodes.map(n => [n.id, n]));
         for (const e of store.doc.edges) {
-            if (!movedIds || movedIds.has(e.fromNode) || movedIds.has(e.toNode)) updateEdge(e, byId);
+            if (!movedIds || movedIds.has(e.fromNode) || movedIds.has(e.toNode) || movedIds.has(e.id)) updateEdge(e, byId);
         }
+        placeHandles(byId);
+    }
+
+    /** 只選取一條線時，在兩端顯示可拖曳的控制點。 */
+    function placeHandles(byId) {
+        const e = store.selection.size === 1 && store.doc.edges.find(o => store.selection.has(o.id));
+        const c = e && L.geometry(e, byId || new Map(store.doc.nodes.map(n => [n.id, n])));
+        handles.hidden = !c;
+        if (!c) return;
+        if (!handles.children.length) for (const end of ['from', 'to']) make('div', 'handle', handles).dataset.end = end;
+        [c.p1, c.p2].forEach((p, i) => {
+            handles.children[i].style.left = p.x + 'px';
+            handles.children[i].style.top = p.y + 'px';
+        });
     }
 
     // ----- 整體 -----
@@ -181,7 +263,7 @@ window.createCanvasView = function (store) {
         for (const e of doc.edges) if (!edgeElements.has(e.id)) edgeElements.set(e.id, createEdge(e));
         updateEdges();
         renderSelection();
-        $('hint').hidden = doc.nodes.length > 0;
+        $('hint').hidden = doc.nodes.length + doc.edges.length > 0;
     }
 
     function renderSelection() {
@@ -192,6 +274,7 @@ window.createCanvasView = function (store) {
                 el.classList.toggle('selected', selected);
             }
         }
+        placeHandles();
     }
 
     // 深淺色或圖表設定改變：內容全部重畫
@@ -229,14 +312,15 @@ window.createCanvasView = function (store) {
     }
 
     /** 把範圍放進視窗；null 時回到原點。視窗還沒有大小（分頁隱藏中）時回傳 false。 */
-    function fit(box) {
+    /** 縮放到看得見整個範圍；pad 為四邊要留白的寬度（工具列）。 */
+    function fit(box, pad) {
         const w = viewport.clientWidth, h = viewport.clientHeight;
         if (!w || !h) return false;
         if (!box) {
             store.view = { x: w / 2, y: h / 2, s: 1 };
         } else {
-            const s = Math.min(1, Math.max(0.05, Math.min((w - 120) / box.width, (h - 140) / box.height)));
-            store.view = { s, x: w / 2 - (box.x + box.width / 2) * s, y: h / 2 - (box.y + box.height / 2) * s };
+            const s = Math.min(1, Math.max(0.05, Math.min((w - pad.left - pad.right) / box.width, (h - pad.top - pad.bottom) / box.height)));
+            store.view = { s, x: (w + pad.left - pad.right) / 2 - (box.x + box.width / 2) * s, y: (h + pad.top - pad.bottom) / 2 - (box.y + box.height / 2) * s };
         }
         applyView();
         return true;
@@ -262,9 +346,10 @@ window.createCanvasView = function (store) {
         viewport, render, renderSelection, redrawContent, reset, updateNode, placeNode, updateEdges, applyView, toWorld, zoomAt, fit, showDraft, applyColor,
         node: id => nodeElements.get(id),
         edge: id => edgeElements.get(id),
+        /** 連線的中點；連到不存在的節點時為 null。 */
         edgeMid(e) {
-            const byId = new Map(store.doc.nodes.map(n => [n.id, n]));
-            return M.edgeCurve(e, byId.get(e.fromNode), byId.get(e.toNode)).mid;
+            const c = L.geometry(e, new Map(store.doc.nodes.map(n => [n.id, n])));
+            return c && c.mid;
         }
     };
 };

@@ -225,6 +225,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `WebViewer/WebViewer.*` | 網頁分頁：本機 .html（https://site.example/ 由 WebResourceRequested 提供、根目錄＝檔案所在資料夾）、站內換頁交給 App 開檔、站外交給瀏覽器、檔案變更自動重新載入、F5／F12 |
 | `CanvasView/CanvasView.*` | 畫布分頁（.canvas）：WebView2 載入 `Preview/canvas.html`、合併變更後自動存檔（經 Hook 交給 Editor）、從樹拖入檔案 |
 | `CanvasView/CanvasMessages.cpp` | 畫布頁的訊息：變更、檔案卡片內容、檔案清單、連結 |
+| `CanvasView/CanvasExport.cpp` | 匯出 PNG：選檔、以 DevTools 協定擷取整份畫布、寫檔 |
 | `SettingsPage/SettingsPage.*` | 設定分頁的版面與控制項（左側分類、右側設定列），變更透過 Hook 通知 |
 | `SettingsPage/SettingsPageItems.cpp` | 各分類的設定項目（一般、編輯器、終端機、Claude Code） |
 | `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
@@ -242,7 +243,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 ### Platform
 | 檔案 | 職責 |
 |---|---|
-| `Platform/Shell.*` | Shell／檔案系統操作：選資料夾、建立／搬移／回收、開啟檔案或網址、剪貼簿、特殊資料夾 |
+| `Platform/Shell.*` | Shell／檔案系統操作：選資料夾、選存檔位置、建立／搬移／回收、開啟檔案或網址、剪貼簿、特殊資料夾 |
 | `Platform/FolderWatcher.*` | `ReadDirectoryChangesW` 監看（回呼在背景執行緒） |
 | `Platform/PseudoTerminal.*` | ConPTY 執行 PowerShell（回呼在背景執行緒） |
 | `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫（新增設定：欄位＋Load／Save／AssignPreferences） |
@@ -266,7 +267,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可開啟的副檔名（`IsEditableText`／`IsImage`／`IsPdf`／`IsWebPage`／`IsCanvas`／`IsViewOnly`／`IsOpenable`） |
 | `Core/SiteUrl.*` | 網頁分頁的 `https://site.example/<相對路徑>` ↔ 網站根目錄下的檔案（擋 `..`）、取 `#錨點` |
 | `Core/CanvasFiles.*` | 畫布內檔案路徑的規則：基準資料夾（Obsidian vault）、解析、可加入的檔案清單 |
-| `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔） |
+| `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔）、寫入二進位檔 |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、`file:///` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |

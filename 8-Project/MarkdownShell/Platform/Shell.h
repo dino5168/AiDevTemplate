@@ -1,7 +1,7 @@
 #pragma once
-// 職責：Windows Shell／檔案系統操作的薄包裝：特殊資料夾、建立／搬移／回收、開啟檔案或網址、剪貼簿、選資料夾。
+// 職責：Windows Shell／檔案系統操作的薄包裝：特殊資料夾、建立／搬移／回收、開啟檔案或網址、剪貼簿、選資料夾、選存檔位置。
 // 依賴：無
-// 執行緒：UI 執行緒（PickFolder 會顯示對話框）
+// 執行緒：UI 執行緒（PickFolder、PickSaveFile 會顯示對話框）
 
 #include <expected>
 #include <filesystem>
@@ -34,6 +34,10 @@ namespace Platform
 
     // 取消回傳 nullopt；無法顯示對話框回傳錯誤訊息
     std::expected<std::optional<std::filesystem::path>, std::wstring> PickFolder(HWND owner, std::filesystem::path const& start);
+
+    // 另存新檔；suggested 是預設的資料夾與檔名，副檔名固定用它的。回傳值同 PickFolder，已存在的檔案由對話框詢問是否取代
+    std::expected<std::optional<std::filesystem::path>, std::wstring> PickSaveFile(
+        HWND owner, std::filesystem::path const& suggested, std::wstring const& title, std::wstring const& typeName);
 
     std::wstring LocalTimeText();   // HH:MM:SS
 }

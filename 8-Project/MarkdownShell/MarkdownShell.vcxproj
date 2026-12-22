@@ -214,6 +214,7 @@
     <ClCompile Include="Features\WebViewer\WebViewer.cpp" />
     <ClCompile Include="Features\CanvasView\CanvasView.cpp" />
     <ClCompile Include="Features\CanvasView\CanvasMessages.cpp" />
+    <ClCompile Include="Features\CanvasView\CanvasExport.cpp" />
     <ClCompile Include="Core\CanvasFiles.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPage.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPageItems.cpp" />

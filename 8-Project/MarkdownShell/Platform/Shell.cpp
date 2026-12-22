@@ -22,6 +22,26 @@ namespace Platform
         {
             return std::unexpected(prefix + ErrorMessage(GetLastError()));
         }
+
+        void SetDialogFolder(IFileDialog& dialog, fs::path const& folder)
+        {
+            com_ptr<IShellItem> item;
+            if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(item.put()))))
+            {
+                dialog.SetFolder(item.get());
+            }
+        }
+
+        // 顯示對話框並取得選到的路徑；使用者取消回傳 nullopt
+        std::optional<fs::path> ShowFileDialog(IFileDialog& dialog, HWND owner)
+        {
+            if (FAILED(dialog.Show(owner))) return std::nullopt;
+            com_ptr<IShellItem> item;
+            check_hresult(dialog.GetResult(item.put()));
+            wil::unique_cotaskmem_string path;
+            check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
+            return fs::path(path.get());
+        }
     }
 
     fs::path ExecutableFolder()
@@ -155,25 +175,37 @@ namespace Platform
             check_hresult(dialog->GetOptions(&options));
             check_hresult(dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST));
             dialog->SetTitle(L"選擇要開啟的資料夾");
-            if (!start.empty())
-            {
-                com_ptr<IShellItem> item;
-                if (SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(item.put()))))
-                {
-                    dialog->SetFolder(item.get());
-                }
-            }
-            if (FAILED(dialog->Show(owner))) return std::optional<fs::path>();   // 使用者取消
-
-            com_ptr<IShellItem> item;
-            check_hresult(dialog->GetResult(item.put()));
-            wil::unique_cotaskmem_string path;
-            check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
-            return std::optional<fs::path>(fs::path(path.get()));
+            SetDialogFolder(*dialog, start);
+            return ShowFileDialog(*dialog, owner);
         }
         catch (hresult_error const& e)
         {
             return std::unexpected(L"無法開啟資料夾選擇視窗：" + std::wstring(e.message()));
+        }
+    }
+
+    std::expected<std::optional<fs::path>, std::wstring> PickSaveFile(
+        HWND owner, fs::path const& suggested, std::wstring const& title, std::wstring const& typeName)
+    {
+        try
+        {
+            auto dialog = create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);
+            DWORD options = 0;
+            check_hresult(dialog->GetOptions(&options));
+            check_hresult(dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT));
+            dialog->SetTitle(title.c_str());
+            auto extension = suggested.extension().wstring();
+            auto pattern = L"*" + extension;
+            COMDLG_FILTERSPEC filter{ typeName.c_str(), pattern.c_str() };
+            check_hresult(dialog->SetFileTypes(1, &filter));
+            check_hresult(dialog->SetDefaultExtension(extension.c_str() + 1));   // 不含開頭的點
+            check_hresult(dialog->SetFileName(suggested.filename().c_str()));
+            SetDialogFolder(*dialog, suggested.parent_path());
+            return ShowFileDialog(*dialog, owner);
+        }
+        catch (hresult_error const& e)
+        {
+            return std::unexpected(L"無法開啟存檔視窗：" + std::wstring(e.message()));
         }
     }
 

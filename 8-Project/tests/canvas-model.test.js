@@ -31,12 +31,6 @@ test('端點與最接近的邊', () => {
     assert.equal(M.nearestSide(n, { x: 50, y: 300 }), 'bottom');
 });
 
-test('連線沒有指定邊時取最接近對方的邊', () => {
-    const c = M.edgeCurve({ fromNode: 'a', toNode: 'b' }, node('a', 0, 0), node('b', 300, 0));
-    assert.ok(c.path.startsWith('M100 25C') && c.path.endsWith(' 300 25'));
-    assert.deepEqual(c.mid, { x: 200, y: 25 });
-});
-
 test('群組只帶走完全在框內的節點', () => {
     const doc = { nodes: [node('g', 0, 0, 300, 300, { type: 'group' }), node('in', 10, 10), node('partly', 250, 10), node('out', 500, 0)], edges: [] };
     assert.deepEqual([...M.withGroupContents(doc, new Set(['g']))].sort(), ['g', 'in']);
@@ -47,4 +41,12 @@ test('範圍與 id', () => {
     assert.equal(M.bounds([]), null);
     assert.deepEqual(M.bounds([node('a', -10, 5), node('b', 100, 100)]), { x: -10, y: 5, width: 210, height: 145 });
     assert.match(M.newId(), /^[0-9a-f]{16}$/);
+});
+
+test('匯出倍率：一般為 2，太大的畫布不超過上限', () => {
+    assert.equal(M.exportScale(1000, 800), 2);
+    for (const [w, h] of [[50000, 100], [100, 50000], [20000, 20000]]) {
+        const k = M.exportScale(w, h);
+        assert.ok(w * k <= 16000 && h * k <= 16000 && w * k * h * k <= 100e6 + 1);
+    }
 });

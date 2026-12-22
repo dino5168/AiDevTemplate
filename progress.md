@@ -18,6 +18,9 @@
 - [x] 終端機起始資料夾是 C:\：原因是使用者 pwsh 設定檔的 `Set-Location C:\`，已刪除（2026-12-21）→ `History/2026-12-21-終端機起始資料夾.md`
 - [x] 測試網站 `98-TestWeb/WebSite`：Three.js × Anime.js 範例頁（2026-12-21）→ `History/2026-12-21-測試網站ThreeAnime.md`
 - [x] 2-Tasks/4-繪製圖形功能：畫布分頁（.canvas，2026-12-22）→ `History/2026-12-22-畫布.md`
+- [x] 2-Tasks/繪圖/1-繪圖功能調整：畫布圖形、箭頭、樣式（2026-12-22）→ `History/2026-12-22-畫布圖形.md`
+- [x] 2-Tasks/繪圖/2-繪圖功能畫面調整：停靠工具列、彩色圖示（2026-12-22）→ `History/2026-12-22-畫布工具列.md`
+- [x] 2-Tasks/繪圖/3-圖示大小調整：單色同大小圖示、匯出 PNG（2026-12-22）→ `History/2026-12-22-畫布圖示與匯出PNG.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
@@ -28,7 +31,7 @@
 - 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - PDF：樹上點 .pdf 在分頁中以 WebView2 內建 PDF 檢視器顯示（目錄、縮放、搜尋、列印），外部修改自動重新載入，`Features/PdfViewer`。
 - 網頁：樹上點 .html 在分頁中以網頁顯示（`Features/WebViewer`）：根目錄＝檔案所在資料夾、`https://site.example/` 提供檔案（fetch、ES module 可用）；站內換頁在同一分頁開檔（← → 跟著走）、站外交給瀏覽器；根目錄內檔案變更自動重新載入；`</>`／Ctrl+U 切原始碼、F5、F12。測試網站：`99-TestWeb/WebSite`、`98-TestWeb/WebSite`（Three.js＋Anime.js，WebGL／CDN）。
-- 畫布：樹上點 .canvas 或「新增畫布」（右鍵選單、樹上方按鈕、新分頁）在分頁中編輯（`Features/CanvasView`＋`Preview/canvas*.js`）：文字／筆記／圖片／網址卡片、群組、連線、顏色、復原；JSON Canvas 格式（同 Obsidian）；停止操作約 1 秒自動存檔，切換分頁與關閉時也存；`</>`／Ctrl+U 切原始碼。
+- 畫布：樹上點 .canvas 或「新增畫布」（右鍵選單、樹上方按鈕、新分頁）在分頁中編輯（`Features/CanvasView`＋`Preview/canvas*.js`）：文字／筆記／圖片／網址卡片、群組、14 種圖形（流程圖、幾何、純文字、UML 類別）、可連接或獨立的箭頭、樣式面板、復原；四組工具列可停靠到八個位置，圖形與線條可直接拖到畫布；圖示單色、同大小；可將整份畫布匯出成 PNG；JSON Canvas 格式加上自訂欄位；停止操作約 1 秒自動存檔，切換分頁與關閉時也存；`</>`／Ctrl+U 切原始碼。
 - 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
 - 設定分頁（齒輪／Ctrl+,，不是彈出視窗）：一般（深淺色、啟動行為）、編輯器、終端機、Claude Code；改了立即套用並存檔。
 - Claude Code 監控：終端機裡的 `claude` 透過 hooks／statusLine → `AgentBridge.exe` → named pipe 回報；狀態列左側顯示 就緒／執行中／需要你／已完成與 5h／7d 額度；不在前景時閃工作列＋Windows 通知。不修改 `~/.claude/settings.json`（用 `--settings`）。
@@ -37,7 +40,10 @@
 - 設定檔：`%LOCALAPPDATA%\MarkdownShell\settings.ini`（視窗配置、分頁、設定分頁的所有偏好，含 `mcpEnabled`）
 
 ## 下一步
-- 使用者試畫布：從資料夾樹拖檔案到畫布、中文輸入法打字、同一個 .canvas 與 Obsidian 互開（這三項沒有自動測試）。Debug exe 尚未含畫布（建置時 App 執行中），需關閉 App 後重建；Release 已是最新。
+- 使用者看新的單色圖示是否合意，並用真實的畫布試匯出 PNG（底色跟隨目前深淺色，是否要固定淺色或透明）。
+- 使用者重新啟動 App 後試畫布工具列：拖曳停靠、從工具列拖圖形到畫布、雙擊連續畫，並確認重開 App 後工具列位置有保留（localStorage，只在 headless Chrome 測過重新載入）。
+- 使用者重新啟動 App 後試畫布的圖形與箭頭（中文輸入法、自訂顏色的選色視窗沒有自動測試）。
+- 使用者試畫布：從資料夾樹拖檔案到畫布、中文輸入法打字、同一個 .canvas 與 Obsidian 互開（這三項沒有自動測試）。Debug、Release 都已含畫布。
 - 使用者用真實網站試網頁分頁（`99-TestWeb/WebSite`、自己的專案），確認根目錄規則是否合用、要不要「往上找 index.html」；試 F12、Ctrl+點選開新分頁。
 - 在 App 網頁分頁開 `98-TestWeb/WebSite/index.html`，確認 WebGL 繪製、CDN 腳本可載入（`https://site.example/` 下引用外部 cdnjs）、五個按鈕動畫與 FPS 正常、改檔後自動重新載入。
 - 確認重啟 App 後分頁有還原：2026-12-21 commit 36b0f45 後啟動 Debug 版，標題為「B.md — Markdown Shell」，作用中分頁已還原；其餘分頁與終端機是否停在開啟的資料夾仍待使用者確認。

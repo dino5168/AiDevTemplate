@@ -2,6 +2,7 @@
 'use strict';
 
 (function (root) {
+    const Shapes = typeof module !== 'undefined' ? require('./canvas-shapes.js') : root.CanvasShapes;
     const Sides = ['top', 'right', 'bottom', 'left'];
     const Normal = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
 
@@ -30,8 +31,10 @@
             ids.add(n.id);
         });
         edges.forEach((e, i) => {
-            const ok = e && ['id', 'fromNode', 'toNode'].every(k => typeof e[k] === 'string');
-            if (!ok) throw new Error('第 ' + (i + 1) + ' 條連線缺少 id、fromNode 或 toNode');
+            const point = p => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+            const end = k => e[k + 'Point'] === undefined ? typeof e[k + 'Node'] === 'string' : point(e[k + 'Point']);
+            const ok = e && typeof e.id === 'string' && end('from') && end('to');
+            if (!ok) throw new Error('第 ' + (i + 1) + ' 條連線缺少 id，或端點不完整（fromNode／fromPoint、toNode／toPoint）');
             if (ids.has(e.id)) throw new Error('連線 id 重複：' + e.id);
             ids.add(e.id);
         });
@@ -51,8 +54,9 @@
     }
 
     function anchor(node, side) {
-        const [nx, ny] = Normal[side];
-        return { x: node.x + node.width * (1 + nx) / 2, y: node.y + node.height * (1 + ny) / 2 };
+        const [nx, ny] = Normal[side], shape = Shapes.of(node);
+        const [fx, fy] = shape && shape.ports && shape.ports[side] || [(1 + nx) / 2, (1 + ny) / 2];
+        return { x: node.x + node.width * fx, y: node.y + node.height * fy };
     }
 
     function nearestSide(node, point) {
@@ -65,31 +69,6 @@
 
     function center(node) {
         return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
-    }
-
-    /** 連線曲線：路徑、中點（放標籤）、兩端箭頭。side 為終點所在的邊。 */
-    function curve(p1, side1, p2, side2) {
-        const [ax, ay] = Normal[side1], [bx, by] = Normal[side2];
-        const reach = Math.min(200, Math.max(30, Math.hypot(p2.x - p1.x, p2.y - p1.y) / 2));
-        const c1 = { x: p1.x + ax * reach, y: p1.y + ay * reach };
-        const c2 = { x: p2.x + bx * reach, y: p2.y + by * reach };
-        const mid = k => (p1[k] + 3 * c1[k] + 3 * c2[k] + p2[k]) / 8;
-        const arrow = (p, [nx, ny]) => 'M' + p.x + ' ' + p.y
-            + 'L' + (p.x + nx * 12 - ny * 6) + ' ' + (p.y + ny * 12 + nx * 6)
-            + 'L' + (p.x + nx * 12 + ny * 6) + ' ' + (p.y + ny * 12 - nx * 6) + 'Z';
-        return {
-            path: 'M' + p1.x + ' ' + p1.y + 'C' + c1.x + ' ' + c1.y + ' ' + c2.x + ' ' + c2.y + ' ' + p2.x + ' ' + p2.y,
-            mid: { x: mid('x'), y: mid('y') },
-            startArrow: arrow(p1, Normal[side1]),
-            endArrow: arrow(p2, Normal[side2])
-        };
-    }
-
-    /** 兩個節點間的連線；檔案沒有指定邊時（規格允許）取最接近對方的邊。 */
-    function edgeCurve(edge, from, to) {
-        const s1 = Normal[edge.fromSide] ? edge.fromSide : nearestSide(from, center(to));
-        const s2 = Normal[edge.toSide] ? edge.toSide : nearestSide(to, center(from));
-        return curve(anchor(from, s1), s1, anchor(to, s2), s2);
     }
 
     function bounds(nodes) {
@@ -110,17 +89,27 @@
         return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
     }
 
-    /** 移動 ids 時要一起移動的節點：本身，加上群組框內的所有節點。 */
+    /** 移動 ids 時要一起移動的節點：本身，加上群組框內的所有節點與獨立的線。 */
     function withGroupContents(doc, ids) {
         const result = new Set(ids);
         for (const g of doc.nodes) {
             if (g.type !== 'group' || !ids.has(g.id)) continue;
             for (const n of doc.nodes) if (n !== g && contains(g, n)) result.add(n.id);
+            for (const e of doc.edges) {
+                const free = [e.fromPoint, e.toPoint].filter(Boolean);
+                if (free.length && free.every(p => contains(g, { ...p, width: 0, height: 0 }))) result.add(e.id);
+            }
         }
         return result;
     }
 
-    const api = { Sides, Normal, parse, serialize, newId, anchor, nearestSide, center, curve, edgeCurve, bounds, contains, intersects, withGroupContents };
+    /** 匯出 PNG 的倍率：預設兩倍清晰度；太大的畫布降低倍率，避免超過繪圖引擎的邊長上限或耗盡記憶體。 */
+    function exportScale(width, height) {
+        const MaxSide = 16000, MaxPixels = 100e6;
+        return Math.min(2, MaxSide / width, MaxSide / height, Math.sqrt(MaxPixels / (width * height)));
+    }
+
+    const api = { exportScale, Sides, Normal, parse, serialize, newId, anchor, nearestSide, center, bounds, contains, intersects, withGroupContents };
     if (typeof module !== 'undefined') module.exports = api;
     else root.CanvasModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);

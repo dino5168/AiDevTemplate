@@ -23,4 +23,14 @@ namespace Core
         }
         return bytes;
     }
+
+    std::expected<void, std::wstring> WriteBinaryFile(fs::path const& path, std::span<std::uint8_t const> bytes)
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return std::unexpected(L"無法寫入檔案（可能正被其他程式使用，或沒有權限）");
+        out.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        out.close();   // 磁碟已滿等錯誤可能到關檔才發生
+        if (!out) return std::unexpected(L"寫入檔案失敗");
+        return {};
+    }
 }

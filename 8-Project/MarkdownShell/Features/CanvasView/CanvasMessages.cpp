@@ -54,6 +54,11 @@ namespace Features
         else if (std::wstring(msg.GetNamedString(L"path", L"")) != m_file.wstring()) return;   // 以下都以目前畫布的基準資料夾解析
         else if (type == L"requestFile") SendFile(std::wstring(msg.GetNamedString(L"file", L"")));
         else if (type == L"listFiles") SendFileList();
+        else if (type == L"exportPng") PickExportFile();
+        else if (type == L"exportReady")
+        {
+            CaptureExport(msg.GetNamedNumber(L"width", 0), msg.GetNamedNumber(L"height", 0), msg.GetNamedNumber(L"scale", 1));
+        }
         else if (type == L"openFile")
         {
             auto name = std::wstring(msg.GetNamedString(L"file", L""));

@@ -14,9 +14,11 @@ window.CanvasUi = (function () {
         fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
         undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
         redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+        export: '<path d="M12 15V3M7 10l5 5 5-5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
         trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
         edit: '<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
         open: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+        style: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>',
         arrow: '<path d="M5 12h14M12 5l7 7-7 7"/>'
     };
 
@@ -24,13 +26,16 @@ window.CanvasUi = (function () {
     const panel = document.getElementById('panel');
     let cancelPanel = null;
 
+    /** icon：icons 的名稱，或 24×24 座標的 SVG 內容。 */
     function button(icon, title, action) {
         const b = document.createElement('button');
         b.title = title;
-        b.innerHTML = '<svg viewBox="0 0 24 24">' + icons[icon] + '</svg>';
+        b.innerHTML = svg(icons[icon] || icon);
         b.addEventListener('click', action);
         return b;
     }
+
+    const svg = content => '<svg viewBox="0 0 24 24">' + content + '</svg>';
 
     function swatch(color, title, action) {
         const b = document.createElement('button');

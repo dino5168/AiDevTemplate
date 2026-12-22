@@ -14,7 +14,8 @@ namespace winrt::MarkdownShell::implementation
 {
     void MainWindow::CreateCanvasView()
     {
-        m_canvas = Features::CanvasView::Create({ CanvasWebView(), CanvasMessage(), CanvasDropZone(), CanvasDropText() }, {
+        m_canvas = Features::CanvasView::Create({ CanvasWebView(), CanvasMessage(), CanvasDropZone(), CanvasDropText(),
+            Microsoft::UI::GetWindowFromWindowId(AppWindow().Id()) }, {
             .status = [this](std::wstring const& text) { ShowStatus(text); },
             .save = [this](fs::path const& file, std::wstring const& text) { return m_editor->SaveContent(file, text); },
             .openFile = [this](fs::path const& path) { OpenFile(path, true); },   // 開新分頁，畫布留在原本的分頁

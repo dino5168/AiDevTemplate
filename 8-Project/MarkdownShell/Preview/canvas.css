@@ -9,8 +9,9 @@
     }
 }
 /* Obsidian 的六個預設顏色 */
-.c1 { --c: #e5484d; } .c2 { --c: #e8853a; } .c3 { --c: #d9b32c; }
-.c4 { --c: #3fae5a; } .c5 { --c: #2aa7b8; } .c6 { --c: #9270e8; }
+:root { --p1: #e5484d; --p2: #e8853a; --p3: #d9b32c; --p4: #3fae5a; --p5: #2aa7b8; --p6: #9270e8; }
+.c1 { --c: var(--p1); } .c2 { --c: var(--p2); } .c3 { --c: var(--p3); }
+.c4 { --c: var(--p4); } .c5 { --c: var(--p5); } .c6 { --c: var(--p6); }
 
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; user-select: none; color: var(--text);
@@ -19,10 +20,16 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 #viewport { position: absolute; inset: 0; overflow: hidden; outline: none; background-color: var(--bg);
     background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.4px); }
 #viewport.panning, #viewport.panning * { cursor: grabbing !important; }
-#viewport.connecting, #viewport.connecting * { cursor: crosshair !important; }
+#viewport.connecting, #viewport.connecting *, #viewport.drawing, #viewport.drawing * { cursor: crosshair !important; }
+#viewport.connecting .edge .hit, #viewport.connecting .edge-label { pointer-events: none; }
 /* --inv：1 / 縮放比例，讓控制點與外框在任何縮放下維持相同的螢幕大小 */
 #world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --inv: 1; }
-#groups, #nodes, #labels { position: absolute; left: 0; top: 0; }
+#groups, #nodes, #labels, #handles { position: absolute; left: 0; top: 0; }
+/* 線畫在圖形上面，才不會被當成外框的大圖形蓋住；指著或選取中的節點，其端點與縮放邊再高一層 */
+#edges, #labels { z-index: 1; }
+#handles { z-index: 3; }
+.node:hover > .port, .node.selected > .port, .node.selected > .rs { z-index: 2; }
+.node.editing { z-index: 3; }
 #edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 #marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
@@ -49,6 +56,23 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 .node textarea { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; outline: 0;
     padding: 10px 16px; background: var(--card); color: var(--text); font: 15px/1.5 "Segoe UI", "Microsoft JhengHei UI", sans-serif; }
 
+/* ----- 圖形：外框是 SVG，文字是純文字 ----- */
+.node.shape { --w: 2px; --ink: var(--text); }
+.node.shape > .frame { border: 0; border-radius: 0; background: none; overflow: visible; }
+.node.shape svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.node.shape path { stroke: var(--stroke); stroke-width: var(--w); stroke-linejoin: round; stroke-linecap: round; fill: none; }
+.node.shape path.outline { fill: var(--fill, color-mix(in srgb, var(--c, var(--card)) 14%, var(--card))); }
+.node.shape .body, .node.shape textarea { font-size: var(--size, 15px); font-weight: var(--weight, 400); text-align: var(--align, center); line-height: 1.4; }
+.node.shape .body { display: flex; flex-direction: column; justify-content: var(--valign, center); overflow: visible; padding: 4px 8px;
+    box-sizing: border-box; white-space: pre-wrap; overflow-wrap: break-word; color: var(--ink); }
+.node.shape textarea { padding: 6px 8px; outline: calc(var(--inv) * 1px) solid var(--accent); }
+.node.shape.editing .body { visibility: hidden; }
+.node.shape.uml .body { padding: 0; justify-content: flex-start; }
+.node.shape.uml .body > div { flex: none; padding: 5px 10px; box-sizing: border-box; text-align: var(--align, left); min-height: calc(1.4em + 10px); }
+.node.shape.uml .body > div:first-child { text-align: center; font-weight: 700; }
+.node.shape.uml .body > div + div { border-top: var(--w) solid var(--stroke); }
+.node.shape.uml textarea { text-align: left; }
+
 /* 縮放邊與連線端點 */
 .rs { position: absolute; --g: calc(var(--inv) * 10px); --h: calc(var(--g) / -2); }
 .rs.n { top: var(--h); left: 0; right: 0; height: var(--g); cursor: ns-resize; }
@@ -69,11 +93,14 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 
 /* ----- 連線 ----- */
 .edge { --stroke: var(--c, var(--muted)); }
-.edge .line { fill: none; stroke: var(--stroke); stroke-width: 2.5; }
+.edge .line { fill: none; stroke: var(--stroke); stroke-width: var(--w, 2.5px); stroke-linejoin: round; }
+.edge.dotted .line { stroke-linecap: round; }
 .edge .head { fill: var(--stroke); }
 .edge .hit { fill: none; stroke: transparent; stroke-width: calc(var(--inv) * 16px); pointer-events: stroke; cursor: pointer; }
-.edge:hover .line, .edge.selected .line { stroke-width: 4; }
-.edge.selected { --stroke: var(--accent); }
+.edge:hover .line { stroke-width: calc(var(--w, 2.5px) + 1.5px); }
+.edge.selected .hit { stroke: color-mix(in srgb, var(--accent) 35%, transparent); stroke-width: calc(var(--w, 2.5px) + var(--inv) * 7px); }
+.handle { position: absolute; width: calc(var(--inv) * 12px); height: calc(var(--inv) * 12px); border-radius: 50%; box-sizing: border-box;
+    background: var(--bg); border: calc(var(--inv) * 2px) solid var(--accent); transform: translate(-50%, -50%); cursor: move; }
 .edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 6px; background: var(--bg);
     white-space: pre; font-size: 15px; cursor: pointer; }
 .inline-edit { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: 4px;
@@ -82,14 +109,40 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 /* ----- 工具列、選單、面板 ----- */
 .bar, .popup { position: absolute; z-index: 10; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .bar { display: flex; gap: 2px; padding: 3px; }
-.bar button { width: 32px; height: 32px; padding: 7px; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
-.bar button:hover, .menu-item:hover, .pick.active, .pick:hover { background: var(--hover); }
+.bar button, #style-panel button { width: 32px; height: 32px; padding: 6px; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
+.bar button:hover, #style-panel button:hover, .menu-item:hover, .pick.active, .pick:hover { background: var(--hover); }
 .bar button:disabled { opacity: .35; cursor: default; background: none; }
-.bar svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.bar .swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--c, var(--line)); }
-#add-bar { left: 50%; bottom: 14px; transform: translateX(-50%); }
-#view-bar { right: 12px; top: 12px; flex-direction: column; }
-#selection-bar { transform: translate(-50%, -100%); }
+.bar button.active, #style-panel .active { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.bar svg, #style-panel svg, #drag-ghost svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#style-panel svg { width: 18px; height: 18px; }
+.bar .swatch { margin: 1px; }
+.swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--c, var(--line)); }
+.swatch.none { box-sizing: border-box; border: 1px solid var(--muted); background: linear-gradient(to bottom right, transparent 46%, var(--p1) 46%, var(--p1) 54%, transparent 54%); }
+/* 位置由 canvas-bars.js 依工具列決定 */
+#style-panel { z-index: 12; width: 256px; overflow: auto; padding: 8px; box-sizing: border-box; }
+#style-panel .title { padding: 6px 4px 2px; font-size: 12px; color: var(--muted); }
+#style-panel .row { display: flex; flex-wrap: wrap; gap: 1px; align-items: center; }
+#style-panel button, #style-panel .custom { width: 25px; height: 28px; padding: 5px 3px; box-sizing: border-box; }
+#style-panel .custom { border-radius: 6px; cursor: pointer; }
+#style-panel input[type=color] { width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; display: block; }
+#style-panel select { height: 26px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+/* 尺寸與 canvas-docks.js 的 Pitch、Frame、Grip 一致 */
+.tool-bar { box-sizing: border-box; }
+.tool-bar.column { flex-direction: column; }
+.tool-bar.moving { opacity: .75; z-index: 25; }
+.tool-bar .cells { display: grid; grid-template-columns: repeat(var(--cols), 32px); gap: 2px; }
+.grip { flex: none; width: 12px; border-radius: 5px; cursor: grab; touch-action: none;
+    padding: 6px 2px; box-sizing: border-box; background: radial-gradient(circle, var(--muted) 1px, transparent 1.4px) center / 4px 5px content-box; }
+.tool-bar.column .grip { width: auto; height: 12px; padding: 1px 8px; }
+.grip:hover { background-color: var(--hover); }
+.tool-bar.moving .grip { cursor: grabbing; }
+.bar button.locked { box-shadow: inset 0 0 0 2px var(--accent); }
+#dock-zones { position: absolute; inset: 12px; z-index: 24; pointer-events: none; }
+#dock-zones div { position: absolute; width: 130px; height: 40px; box-sizing: border-box; border: 2px dashed var(--muted); border-radius: 8px; opacity: .55; }
+#dock-zones div.column { width: 40px; height: 110px; }
+#dock-zones div.active { opacity: 1; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 25%, transparent); }
+#drag-ghost { position: fixed; z-index: 40; transform: translate(-50%, -50%) scale(1.6); pointer-events: none; padding: 0; border: 0; background: none; color: var(--text); }
+#selection-bar { z-index: 11; transform: translate(-50%, -100%); }
 #menu { min-width: 170px; padding: 4px; z-index: 20; }
 .menu-item { padding: 6px 12px; border-radius: 5px; cursor: pointer; display: flex; justify-content: space-between; gap: 24px; }
 .menu-item span { color: var(--muted); }
@@ -104,3 +157,8 @@ html, body { height: 100%; overflow: hidden; user-select: none; color: var(--tex
 #hint { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: var(--muted); pointer-events: none; }
 #error { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; text-align: center;
     white-space: pre-wrap; padding: 32px; background: var(--bg); color: var(--muted); }
+
+/* ----- 匯出 PNG（canvas-export.js）：只留下內容，不受滑鼠停留影響 ----- */
+body.exporting * { pointer-events: none !important; }
+body.exporting > :not(#viewport), body.exporting :is(.port, .rs, .hit, #handles, #marquee) { display: none !important; }
+body.exporting #viewport { background-image: none; }
