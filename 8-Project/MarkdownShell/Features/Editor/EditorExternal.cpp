@@ -5,7 +5,8 @@
 #include "Ui/Dialog.h"
 #include "Ui/XamlHelpers.h"
 
-// Editor 的外部修改偵測：磁碟上的檔案被其他程式修改或刪除時，決定重新載入或保留目前版本。
+// Editor 的外部修改偵測：磁碟上的檔案被其他程式修改或刪除時，決定重新載入或保留目前版本；
+// 以及由其他檢視（畫布）提供內容的存檔。
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
@@ -93,6 +94,44 @@ namespace Features
             SetDirty(std::wstring_view(m_views.editor.Text()) != m_savedText);
             m_hooks.status(L"已保留目前版本，存檔時會覆蓋外部修改");
         }
+    }
+
+    bool Editor::SaveContent(fs::path const& file, std::wstring const& text)
+    {
+        auto content = text;
+        std::ranges::replace(content, L'\n', L'\r');   // 與 TextBox 的內部格式一致，之後才能直接比對
+        std::error_code ec;
+        bool exists = fs::is_regular_file(file, ec);   // 已被刪除或移走的檔案不要自動重建
+        auto name = file.filename().wstring();
+
+        int id = DocumentWith(file);
+        if (id != 0 && id == m_activeId)
+        {
+            m_views.editor.Text(content);
+            if (exists) return Save();
+            SetDirty(m_views.editor.Text() != m_savedText);
+            m_hooks.status(L"「" + name + L"」已不在磁碟上，按 Ctrl+S 可重新建立");
+            return false;
+        }
+
+        auto it = id != 0 ? m_stashed.find(id) : m_stashed.end();
+        if (it != m_stashed.end()) it->second.text = content;
+        std::wstring error = L"檔案已被刪除或移走";
+        auto format = it != m_stashed.end() ? it->second.format : exists ? Core::TextFile::Load(file).format : Core::TextFile::Format{};
+        bool saved = exists && Core::TextFile::Save(file, content, format, error);
+        if (!saved) m_hooks.status(L"無法儲存「" + name + L"」：" + error);
+        if (it != m_stashed.end())
+        {
+            auto& s = it->second;
+            if (saved)
+            {
+                s.savedText = content;
+                s.fileTime = Core::WriteTime(file);
+            }
+            s.dirty = !saved;
+            m_hooks.infoChanged(id, s.file, s.dirty);
+        }
+        return saved;
     }
 
     // 換成磁碟內容，盡量保留游標與捲動位置

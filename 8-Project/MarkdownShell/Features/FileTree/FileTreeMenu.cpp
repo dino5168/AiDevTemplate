@@ -119,14 +119,15 @@ namespace Features
         if (!isRoot && !info->isDirectory && Core::IsOpenable(target))
         {
             add(L"在新分頁開啟", L"\uE141", [target](FileTree& self) { self.m_hooks.openFile(target, true); }, L"Ctrl+點選");
-            if (Core::IsWebPage(target))
+            if (Core::IsWebPage(target) || Core::IsCanvas(target))
             {
                 add(L"以原始碼開啟", L"\uE206", [target](FileTree& self) { self.m_hooks.openSource(target); }, L"Ctrl+U");
             }
             menu.Items().Append(MenuFlyoutSeparator());
         }
-        add(L"新增檔案", L"\uE0CD", [folder](FileTree& self) { self.NewItem(folder, false); });
-        add(L"新增資料夾", L"\uE0DE", [folder](FileTree& self) { self.NewItem(folder, true); });
+        add(L"新增檔案", L"\uE0CD", [folder](FileTree& self) { self.NewItem(folder, ItemKind::File); });
+        add(L"新增畫布", L"\uE1C1", [folder](FileTree& self) { self.NewItem(folder, ItemKind::Canvas); });
+        add(L"新增資料夾", L"\uE0DE", [folder](FileTree& self) { self.NewItem(folder, ItemKind::Folder); });
         if (!isRoot)
         {
             menu.Items().Append(MenuFlyoutSeparator());

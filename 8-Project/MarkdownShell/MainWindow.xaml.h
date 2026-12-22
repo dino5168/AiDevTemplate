@@ -1,10 +1,11 @@
 #pragma once
 // 職責：主視窗。MainWindow.xaml.cpp：建立各 Feature、把 XAML 元素交給它們、接 Hooks；標題列、關閉確認。
-//       MainWindowTabs.cpp：分頁與文件的接線（開檔、關分頁、還原分頁）、套用設定、設定檔讀寫。
+//       MainWindowTabs.cpp：分頁與文件的接線（依類型顯示文件、畫布、開檔、關分頁、還原分頁）、套用設定、設定檔讀寫。
 // 依賴：Features/*、Platform/Settings、Ui/WebViewHost
 
 #include "MainWindow.g.h"
 #include "Features/Agent/Agent.h"
+#include "Features/CanvasView/CanvasView.h"
 #include "Features/Editor/Editor.h"
 #include "Features/FileTree/FileTree.h"
 #include "Features/ImageViewer/ImageViewer.h"
@@ -33,6 +34,8 @@ namespace winrt::MarkdownShell::implementation
         void ShowStatus(std::wstring const& text);
 
         // MainWindowTabs.cpp
+        void CreateCanvasView();
+        void ShowDocument(bool resetScroll);
         void OpenFile(std::filesystem::path const& path, bool newTab);
         winrt::fire_and_forget CloseTab(int id, bool isSettings);
         void RestoreTabs();
@@ -49,6 +52,7 @@ namespace winrt::MarkdownShell::implementation
         std::shared_ptr<Features::ImageViewer> m_imageViewer;
         std::shared_ptr<Features::PdfViewer> m_pdfViewer;
         std::shared_ptr<Features::WebViewer> m_webViewer;
+        std::shared_ptr<Features::CanvasView> m_canvas;
         std::shared_ptr<Features::Terminal> m_terminal;
         std::shared_ptr<Features::Layout> m_layout;
         std::shared_ptr<Features::Agent> m_agent;

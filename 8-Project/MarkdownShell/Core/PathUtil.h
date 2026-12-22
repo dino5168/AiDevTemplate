@@ -1,5 +1,5 @@
 #pragma once
-// 職責：路徑比較、樹狀檢視要隱藏的項目、檔名驗證、可開啟的檔案類型（文字／圖片／PDF／網頁）。
+// 職責：路徑比較、樹狀檢視要隱藏的項目、檔名驗證、可開啟的檔案類型（文字／圖片／PDF／網頁／畫布）。
 // 依賴：Core/Text
 
 #include <filesystem>
@@ -17,6 +17,7 @@ namespace Core
     bool IsImage(std::filesystem::path const& p);          // 可在圖片檢視開啟（png、jpg、gif、bmp、webp…）
     bool IsPdf(std::filesystem::path const& p);            // 可在 PDF 檢視開啟
     bool IsWebPage(std::filesystem::path const& p);        // .html／.htm：預設以網頁顯示（也是文字檔，可切到原始碼編輯）
+    bool IsCanvas(std::filesystem::path const& p);         // .canvas：預設以畫布顯示（也是文字檔，可切到原始碼編輯）
     bool IsViewOnly(std::filesystem::path const& p);       // 唯讀檢視、沒有文字內容的檔案：圖片或 PDF
     bool IsOpenable(std::filesystem::path const& p);       // 可在分頁開啟：文字檔、圖片或 PDF
 

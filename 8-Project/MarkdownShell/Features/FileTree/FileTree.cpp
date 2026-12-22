@@ -81,10 +81,8 @@ namespace Features
         tree.ItemInvoked(Ui::Weak(this, [](FileTree& self, auto&&, TreeViewItemInvokedEventArgs const& args) { self.OnItemInvoked(args); }));
 
         m_views.newFileButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&) { self.NewFile(); }));
-        m_views.newFolderButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&)
-        {
-            if (!self.m_root.empty()) self.NewItem(self.SelectedFolder(), true);
-        }));
+        m_views.newCanvasButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&) { self.NewCanvas(); }));
+        m_views.newFolderButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&) { self.NewSelected(ItemKind::Folder); }));
         m_views.refreshButton.Click(Ui::Weak(this, [](FileTree& self, auto&&, auto&&)
         {
             if (self.m_root.empty()) return;
@@ -117,7 +115,7 @@ namespace Features
         m_views.folderTitle.Text(Core::DisplayName(folder));
         ToolTipService::SetToolTip(m_views.folderTitle, box_value(folder.wstring()));
         m_views.emptyPanel.Visibility(Visibility::Collapsed);
-        for (auto const& button : { m_views.refreshButton, m_views.newFileButton, m_views.newFolderButton, m_views.collapseAllButton })
+        for (auto const& button : { m_views.refreshButton, m_views.newFileButton, m_views.newCanvasButton, m_views.newFolderButton, m_views.collapseAllButton })
         {
             button.IsEnabled(true);
         }
@@ -127,12 +125,22 @@ namespace Features
 
     void FileTree::NewFile()
     {
+        NewSelected(ItemKind::File);
+    }
+
+    void FileTree::NewCanvas()
+    {
+        NewSelected(ItemKind::Canvas);
+    }
+
+    void FileTree::NewSelected(ItemKind kind)
+    {
         if (m_root.empty())
         {
             m_hooks.status(L"請先開啟資料夾");
             return;
         }
-        NewItem(SelectedFolder(), false);
+        NewItem(SelectedFolder(), kind);
     }
 
     void FileTree::Stop()

@@ -1,0 +1,106 @@
+:root {
+    --bg: #ffffff; --card: #ffffff; --line: #c4c8ce; --text: #1f2328; --muted: #6e7781; --dot: #d5d9de;
+    --accent: #7c5cff; --bar: #ffffff; --hover: rgba(0, 0, 0, .07); --shadow: 0 2px 10px rgba(0, 0, 0, .16);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0d1117; --card: #161b22; --line: #4a515b; --text: #e6edf3; --muted: #8b949e; --dot: #2b323b;
+        --accent: #a48cff; --bar: #1c2128; --hover: rgba(255, 255, 255, .09); --shadow: 0 2px 12px rgba(0, 0, 0, .6);
+    }
+}
+/* Obsidian 的六個預設顏色 */
+.c1 { --c: #e5484d; } .c2 { --c: #e8853a; } .c3 { --c: #d9b32c; }
+.c4 { --c: #3fae5a; } .c5 { --c: #2aa7b8; } .c6 { --c: #9270e8; }
+
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; user-select: none; color: var(--text);
+    font: 14px "Segoe UI", "Microsoft JhengHei UI", sans-serif; }
+
+#viewport { position: absolute; inset: 0; overflow: hidden; outline: none; background-color: var(--bg);
+    background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.4px); }
+#viewport.panning, #viewport.panning * { cursor: grabbing !important; }
+#viewport.connecting, #viewport.connecting * { cursor: crosshair !important; }
+/* --inv：1 / 縮放比例，讓控制點與外框在任何縮放下維持相同的螢幕大小 */
+#world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; --inv: 1; }
+#groups, #nodes, #labels { position: absolute; left: 0; top: 0; }
+#edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+#marquee { position: absolute; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* ----- 節點 ----- */
+.node { position: absolute; box-sizing: border-box; --stroke: var(--c, var(--line)); }
+.node > .frame { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; border-radius: 8px;
+    border: 2px solid var(--stroke); background: color-mix(in srgb, var(--c, var(--card)) 8%, var(--card)); }
+.node.group > .frame { background: color-mix(in srgb, var(--c, var(--muted)) 10%, transparent); border-style: solid; }
+.node.selected > .frame { outline: calc(var(--inv) * 2px) solid var(--accent); outline-offset: calc(var(--inv) * 1px); }
+.node > .name { position: absolute; left: 0; bottom: 100%; max-width: 100%; padding: 0 2px 4px; box-sizing: border-box;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c, var(--muted));
+    font-size: calc(clamp(1, var(--inv), 4) * 13px); }
+.node.group > .name { font-weight: 600; font-size: calc(clamp(1, var(--inv), 4) * 15px); }
+.node .body { position: absolute; inset: 0; overflow: hidden; }
+.node.selected .body { overflow: auto; }
+.node .body.markdown-body { max-width: none; margin: 0; padding: 10px 16px; font-size: 15px; background: transparent; }
+.node .body.markdown-body > :first-child { margin-top: 0; }
+.node .body.markdown-body > :last-child { margin-bottom: 0; }
+.node .body.picture img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.node .body.plain { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 10px; text-align: center; word-break: break-all; color: var(--muted); }
+.node .body.plain a { color: var(--accent); }
+.node .body.plain b { color: var(--text); font-weight: 600; }
+.node textarea { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; outline: 0;
+    padding: 10px 16px; background: var(--card); color: var(--text); font: 15px/1.5 "Segoe UI", "Microsoft JhengHei UI", sans-serif; }
+
+/* 縮放邊與連線端點 */
+.rs { position: absolute; --g: calc(var(--inv) * 10px); --h: calc(var(--g) / -2); }
+.rs.n { top: var(--h); left: 0; right: 0; height: var(--g); cursor: ns-resize; }
+.rs.s { bottom: var(--h); left: 0; right: 0; height: var(--g); cursor: ns-resize; }
+.rs.w { left: var(--h); top: 0; bottom: 0; width: var(--g); cursor: ew-resize; }
+.rs.e { right: var(--h); top: 0; bottom: 0; width: var(--g); cursor: ew-resize; }
+.rs.nw, .rs.ne, .rs.sw, .rs.se { width: calc(var(--g) * 1.4); height: calc(var(--g) * 1.4); }
+.rs.nw { top: var(--h); left: var(--h); cursor: nwse-resize; } .rs.se { bottom: var(--h); right: var(--h); cursor: nwse-resize; }
+.rs.ne { top: var(--h); right: var(--h); cursor: nesw-resize; } .rs.sw { bottom: var(--h); left: var(--h); cursor: nesw-resize; }
+.port { position: absolute; width: calc(var(--inv) * 12px); height: calc(var(--inv) * 12px); border-radius: 50%; background: var(--accent);
+    transform: translate(-50%, -50%); cursor: crosshair; opacity: 0; }
+/* 透明的外圈放大可點擊範圍 */
+.port::after { content: ""; position: absolute; inset: calc(var(--inv) * -5px); border-radius: 50%; }
+.port.top { left: 50%; top: 0; } .port.right { left: 100%; top: 50%; } .port.bottom { left: 50%; top: 100%; } .port.left { left: 0; top: 50%; }
+.node:hover > .port, .node.selected > .port, .connecting .node.target > .port { opacity: 1; }
+.node.editing > .port, .node.editing > .rs { display: none; }
+.node.target > .frame { outline: calc(var(--inv) * 2px) dashed var(--accent); }
+
+/* ----- 連線 ----- */
+.edge { --stroke: var(--c, var(--muted)); }
+.edge .line { fill: none; stroke: var(--stroke); stroke-width: 2.5; }
+.edge .head { fill: var(--stroke); }
+.edge .hit { fill: none; stroke: transparent; stroke-width: calc(var(--inv) * 16px); pointer-events: stroke; cursor: pointer; }
+.edge:hover .line, .edge.selected .line { stroke-width: 4; }
+.edge.selected { --stroke: var(--accent); }
+.edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 6px; background: var(--bg);
+    white-space: pre; font-size: 15px; cursor: pointer; }
+.inline-edit { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: 4px;
+    padding: 1px 6px; outline: 0; min-width: 8em; }
+
+/* ----- 工具列、選單、面板 ----- */
+.bar, .popup { position: absolute; z-index: 10; background: var(--bar); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.bar { display: flex; gap: 2px; padding: 3px; }
+.bar button { width: 32px; height: 32px; padding: 7px; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
+.bar button:hover, .menu-item:hover, .pick.active, .pick:hover { background: var(--hover); }
+.bar button:disabled { opacity: .35; cursor: default; background: none; }
+.bar svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bar .swatch { width: 18px; height: 18px; border-radius: 50%; background: var(--c, var(--line)); }
+#add-bar { left: 50%; bottom: 14px; transform: translateX(-50%); }
+#view-bar { right: 12px; top: 12px; flex-direction: column; }
+#selection-bar { transform: translate(-50%, -100%); }
+#menu { min-width: 170px; padding: 4px; z-index: 20; }
+.menu-item { padding: 6px 12px; border-radius: 5px; cursor: pointer; display: flex; justify-content: space-between; gap: 24px; }
+.menu-item span { color: var(--muted); }
+.menu-line { height: 1px; margin: 4px 6px; background: var(--line); }
+#panel { left: 50%; top: 12%; transform: translateX(-50%); width: min(520px, 90%); padding: 10px; box-sizing: border-box; z-index: 20; }
+#panel input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; outline: 0; }
+#panel input:focus { border-color: var(--accent); }
+#panel .list { max-height: 320px; overflow: auto; margin-top: 8px; }
+.pick { padding: 6px 10px; border-radius: 5px; cursor: pointer; word-break: break-all; }
+#panel .note { padding: 8px 10px 2px; color: var(--muted); }
+#hint { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: var(--muted); pointer-events: none; }
+#error { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; text-align: center;
+    white-space: pre-wrap; padding: 32px; background: var(--bg); color: var(--muted); }

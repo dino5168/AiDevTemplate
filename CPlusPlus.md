@@ -215,14 +215,16 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `FileTree/FileTreeMenu.cpp` | 點選開檔、全部收合、右鍵選單、F2／Delete、拖曳搬移 |
 | `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀（圖片、PDF 也是一份文件，唯讀、沒有文字） |
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
-| `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入 |
+| `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`） |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
-| `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／新分頁／設定）、網頁／原始碼切換、分頁快捷鍵 |
+| `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、網頁與畫布的原始碼切換、分頁快捷鍵 |
 | `ImageViewer/ImageViewer.*` | 圖片分頁：背景讀檔、符合視窗／100%、Ctrl+滾輪縮放、尺寸與縮放資訊 |
 | `PdfViewer/PdfViewer.*` | PDF 分頁：WebView2 內建 PDF 檢視器（file:/// 導覽）、延遲初始化、網址連結交給瀏覽器 |
 | `WebViewer/WebViewer.*` | 網頁分頁：本機 .html（https://site.example/ 由 WebResourceRequested 提供、根目錄＝檔案所在資料夾）、站內換頁交給 App 開檔、站外交給瀏覽器、檔案變更自動重新載入、F5／F12 |
+| `CanvasView/CanvasView.*` | 畫布分頁（.canvas）：WebView2 載入 `Preview/canvas.html`、合併變更後自動存檔（經 Hook 交給 Editor）、從樹拖入檔案 |
+| `CanvasView/CanvasMessages.cpp` | 畫布頁的訊息：變更、檔案卡片內容、檔案清單、連結 |
 | `SettingsPage/SettingsPage.*` | 設定分頁的版面與控制項（左側分類、右側設定列），變更透過 Hook 通知 |
 | `SettingsPage/SettingsPageItems.cpp` | 各分類的設定項目（一般、編輯器、終端機、Claude Code） |
 | `Agent/Agent.*` | Claude Code 監控：產生 --settings 檔、啟動 pipe、處理 hook／statusLine 訊息、通知 |
@@ -261,8 +263,9 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | 檔案 | 職責 |
 |---|---|
 | `Core/Text.*` | 大小寫、去空白、換行正規化、UTF-8 轉換 |
-| `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可開啟的副檔名（`IsEditableText`／`IsImage`／`IsPdf`／`IsWebPage`／`IsViewOnly`／`IsOpenable`） |
+| `Core/PathUtil.*` | 路徑比較、隱藏項目、檔名驗證、可開啟的副檔名（`IsEditableText`／`IsImage`／`IsPdf`／`IsWebPage`／`IsCanvas`／`IsViewOnly`／`IsOpenable`） |
 | `Core/SiteUrl.*` | 網頁分頁的 `https://site.example/<相對路徑>` ↔ 網站根目錄下的檔案（擋 `..`）、取 `#錨點` |
+| `Core/CanvasFiles.*` | 畫布內檔案路徑的規則：基準資料夾（Obsidian vault）、解析、可加入的檔案清單 |
 | `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔） |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、`file:///` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |

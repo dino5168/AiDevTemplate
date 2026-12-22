@@ -40,7 +40,7 @@ namespace winrt::MarkdownShell::implementation
         m_tabs = Features::Tabs::Create({
             .tabView = ContentTabs(), .backButton = BackButton(), .forwardButton = ForwardButton(),
             .documentPanel = EditorArea(), .imagePanel = ImageArea(), .pdfPanel = PdfArea(),
-            .webPanel = SiteArea(), .webButtons = SiteButtons(), .sourceButton = SourceButton(),
+            .webPanel = SiteArea(), .canvasPanel = CanvasArea(), .webButtons = SiteButtons(), .sourceButton = SourceButton(),
             .newTabPanel = NewTabPanel(), .settingsPanel = SettingsHost(),
             .documentHeader = DocumentHeader(), .modeButtons = ModeButtons(), .pageTitle = PageTitle(),
             .closeTabButton = NewTabCloseButton(), .acceleratorHost = RootGrid() }, {
@@ -54,6 +54,8 @@ namespace winrt::MarkdownShell::implementation
         m_webViewer = Features::WebViewer::Create({ SiteView(), SiteMessage(), SiteReloadButton(), SiteDevToolsButton() }, {
             .status = status,
             .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); } });
+
+        CreateCanvasView();
 
         m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
@@ -70,19 +72,12 @@ namespace winrt::MarkdownShell::implementation
                 Title(title);
                 AppTitleText().Text(title);
             },
-            .documentChanged = [this](bool resetScroll)
+            .documentChanged = [this](bool resetScroll) { ShowDocument(resetScroll); },
+            .textEdited = [this]
             {
-                // 圖片交給圖片檢視、PDF 交給 PDF 檢視、.html 交給網頁檢視；resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
-                auto const& file = m_editor->CurrentFile();
-                if (Core::IsImage(file)) m_imageViewer->Show(file, !resetScroll);
-                else m_imageViewer->Clear();
-                if (Core::IsPdf(file)) m_pdfViewer->Show(file, !resetScroll);
-                else m_pdfViewer->Clear();
-                if (Core::IsWebPage(file)) m_webViewer->Show(file, !resetScroll);
-                else m_webViewer->Clear();
-                m_preview->Update(resetScroll);
+                m_preview->Schedule();
+                m_canvas->SyncText(m_editor->CurrentFile(), Core::CrToLf(m_editor->Text()));
             },
-            .textEdited = [this] { m_preview->Schedule(); },
             .scrolled = [this] { m_preview->SyncScroll(); },
             .infoChanged = [this](int id, fs::path const& file, bool dirty) { m_tabs->SetDocumentInfo(id, file, dirty); },
             .historyChanged = [this](bool canBack, bool canForward) { m_tabs->SetHistory(canBack, canForward); },
@@ -147,7 +142,7 @@ namespace winrt::MarkdownShell::implementation
 
         m_fileTree = Features::FileTree::Create({
             .tree = FolderTree(), .overlay = TreeOverlay(), .folderTitle = FolderTitle(), .emptyPanel = EmptyFolderPanel(),
-            .newFileButton = NewFileButton(), .newFolderButton = NewFolderButton(),
+            .newFileButton = NewFileButton(), .newCanvasButton = NewCanvasButton(), .newFolderButton = NewFolderButton(),
             .refreshButton = RefreshButton(), .collapseAllButton = CollapseAllButton(),
             .owner = Microsoft::UI::GetWindowFromWindowId(AppWindow().Id()) }, {
             .openFile = [this](fs::path const& path, bool newTab) { OpenFile(path, newTab); },
@@ -160,12 +155,14 @@ namespace winrt::MarkdownShell::implementation
             .folderOpened = [this](fs::path const& root, bool changed)
             {
                 m_preview->SetRoot(root);
+                m_canvas->SetRoot(root);
                 m_mcp->SetRoot(root);
                 if (changed && m_terminal->IsRunning()) m_terminal->SetLocation(root);
             },
             .filesChanged = [this](bool manual)
             {
                 m_preview->ClearCache();
+                m_canvas->RefreshFiles();
                 if (manual) m_preview->Update();
                 else m_editor->CheckExternalChange();
             },
@@ -186,8 +183,16 @@ namespace winrt::MarkdownShell::implementation
                 m_terminal->SetLocation(folder);
                 m_terminal->Focus();
             },
-            .dragStarted = [this](fs::path const& path) { m_terminal->BeginFileDrag(path); },
-            .dragEnded = [this] { m_terminal->EndFileDrag(); } });
+            .dragStarted = [this](fs::path const& path)
+            {
+                m_terminal->BeginFileDrag(path);
+                m_canvas->BeginFileDrag(path);
+            },
+            .dragEnded = [this]
+            {
+                m_terminal->EndFileDrag();
+                m_canvas->EndFileDrag();
+            } });
 
         m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {
             .changed = [this](Platform::Settings const& preferences) { ApplySettings(preferences, true); },
@@ -199,7 +204,12 @@ namespace winrt::MarkdownShell::implementation
         EmptyOpenFolderButton().Click(pickFolder);
         NewTabOpenFolderButton().Click(pickFolder);
         NewTabNewFileButton().Click([this](auto&&, auto&&) { m_fileTree->NewFile(); });
-        SaveButton().Click([this](auto&&, auto&&) { m_editor->Save(); });
+        NewTabNewCanvasButton().Click([this](auto&&, auto&&) { m_fileTree->NewCanvas(); });
+        SaveButton().Click([this](auto&&, auto&&)
+        {
+            m_canvas->Flush();   // 先取回畫布上還沒存的變更
+            m_editor->Save();
+        });
         SettingsButton().Click([this](auto&&, auto&&) { m_tabs->ShowSettings(); });
     }
 
@@ -236,6 +246,7 @@ namespace winrt::MarkdownShell::implementation
         appWindow.Closing([weak = get_weak()](auto&&, AppWindowClosingEventArgs const& args)
         {
             auto self = weak.get();
+            if (self) self->m_canvas->Flush();
             if (self && self->m_editor->AnyDirty() && !self->m_forceClose)
             {
                 args.Cancel(true);

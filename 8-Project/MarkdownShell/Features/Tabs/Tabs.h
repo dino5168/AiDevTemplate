@@ -1,5 +1,5 @@
 #pragma once
-// 職責：Content 區的分頁（Obsidian 風格）：分頁列（TabView）、← →、依分頁種類切換內容面板（文字檔／圖片／PDF／網頁／新分頁／設定）、分頁快捷鍵；網頁分頁可切換「網頁／原始碼」（每個分頁各自記住）。
+// 職責：Content 區的分頁（Obsidian 風格）：分頁列（TabView）、← →、依分頁種類切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、分頁快捷鍵；網頁與畫布分頁可切換到原始碼（每個分頁各自記住）。
 //       只管分頁與 UI；文件內容由 Editor 管理，彼此透過 App 接線。
 // 依賴：Core/PathUtil、Ui/XamlHelpers
 // 執行緒：UI 執行緒
@@ -24,8 +24,9 @@ namespace Features
             winrt::Microsoft::UI::Xaml::UIElement imagePanel{ nullptr };      // 圖片檢視
             winrt::Microsoft::UI::Xaml::UIElement pdfPanel{ nullptr };        // PDF 檢視
             winrt::Microsoft::UI::Xaml::UIElement webPanel{ nullptr };        // 網頁檢視
+            winrt::Microsoft::UI::Xaml::UIElement canvasPanel{ nullptr };     // 畫布
             winrt::Microsoft::UI::Xaml::UIElement webButtons{ nullptr };      // 網頁的重新載入、開發人員工具
-            winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton sourceButton{ nullptr };   // 網頁／原始碼切換
+            winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton sourceButton{ nullptr };   // 網頁或畫布／原始碼切換
             winrt::Microsoft::UI::Xaml::UIElement newTabPanel{ nullptr };     // 空白分頁的捷徑
             winrt::Microsoft::UI::Xaml::UIElement settingsPanel{ nullptr };
             winrt::Microsoft::UI::Xaml::UIElement documentHeader{ nullptr };  // 檔名與未儲存標記
@@ -52,7 +53,7 @@ namespace Features
         void RequestClose(int id);    // 等同按分頁上的 ✕
         void SetDocumentInfo(int id, std::filesystem::path const& file, bool dirty);
         void SetHistory(bool canBack, bool canForward);
-        void ShowSource(int id, bool source);   // 網頁分頁切到原始碼（true）或網頁（false）
+        void ShowSource(int id, bool source);   // 網頁、畫布分頁切到原始碼（true）或檢視（false）
 
         int ActiveId() const { return m_activeId; }
         bool IsSettings(int id) const;
@@ -65,7 +66,7 @@ namespace Features
             bool isSettings{ false };
             std::filesystem::path file;
             bool dirty{ false };
-            bool showSource{ false };   // 網頁分頁目前顯示原始碼
+            bool showSource{ false };   // 網頁、畫布分頁目前顯示原始碼
             winrt::Microsoft::UI::Xaml::Controls::TabViewItem item{ nullptr };
         };
 

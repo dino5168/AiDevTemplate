@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "Core/PathUtil.h"
+#include "Core/Text.h"
 #include "Ui/WebViewHost.h"
 
 // MainWindow 的分頁接線與設定套用（建立 Feature 與視窗事件在 MainWindow.xaml.cpp）。
@@ -10,6 +12,31 @@ namespace fs = std::filesystem;
 
 namespace winrt::MarkdownShell::implementation
 {
+    void MainWindow::CreateCanvasView()
+    {
+        m_canvas = Features::CanvasView::Create({ CanvasWebView(), CanvasMessage(), CanvasDropZone(), CanvasDropText() }, {
+            .status = [this](std::wstring const& text) { ShowStatus(text); },
+            .save = [this](fs::path const& file, std::wstring const& text) { return m_editor->SaveContent(file, text); },
+            .openFile = [this](fs::path const& path) { OpenFile(path, true); },   // 開新分頁，畫布留在原本的分頁
+            .showSource = [this] { m_tabs->ShowSource(m_tabs->ActiveId(), true); } });
+    }
+
+    // 目前文件改變：圖片、PDF、網頁、畫布各交給自己的檢視，其他檢視清除。
+    // resetScroll＝false 是重新載入或路徑改變，同一路徑也要重讀
+    void MainWindow::ShowDocument(bool resetScroll)
+    {
+        auto const& file = m_editor->CurrentFile();
+        if (Core::IsImage(file)) m_imageViewer->Show(file, !resetScroll);
+        else m_imageViewer->Clear();
+        if (Core::IsPdf(file)) m_pdfViewer->Show(file, !resetScroll);
+        else m_pdfViewer->Clear();
+        if (Core::IsWebPage(file)) m_webViewer->Show(file, !resetScroll);
+        else m_webViewer->Clear();
+        if (Core::IsCanvas(file)) m_canvas->Show(file, Core::CrToLf(m_editor->Text()), !resetScroll);
+        else m_canvas->Clear();
+        m_preview->Update(resetScroll);
+    }
+
     // 樹、預覽連結、新增檔案都從這裡開檔。已開在其他分頁就切過去；設定分頁不能放文件，改開新分頁。
     void MainWindow::OpenFile(fs::path const& path, bool newTab)
     {
@@ -28,6 +55,7 @@ namespace winrt::MarkdownShell::implementation
         auto strong = get_strong();
         if (!isSettings)
         {
+            m_canvas->Flush();
             if (!co_await m_editor->ConfirmCloseAsync(id)) co_return;
             m_editor->Drop(id);   // 要在 Remove 之前：Remove 會切到相鄰分頁
         }
@@ -86,7 +114,7 @@ namespace winrt::MarkdownShell::implementation
         bool light = theme == L"light";
         bool dark = theme == L"dark";
         RootGrid().RequestedTheme(light ? ElementTheme::Light : dark ? ElementTheme::Dark : ElementTheme::Default);
-        Ui::SetColorScheme(theme, { Preview(), TerminalView(), PdfView(), SiteView() });
+        Ui::SetColorScheme(theme, { Preview(), TerminalView(), PdfView(), SiteView(), CanvasWebView() });
 
         // 標題列的系統按鈕（最小化／最大化／關閉）不在 XAML 樹內，要另外設定；null＝跟隨系統
         using ColorRef = winrt::Windows::Foundation::IReference<winrt::Windows::UI::Color>;

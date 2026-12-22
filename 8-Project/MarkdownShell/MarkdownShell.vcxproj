@@ -146,6 +146,8 @@
     <ClInclude Include="Features\ImageViewer\ImageViewer.h" />
     <ClInclude Include="Features\PdfViewer\PdfViewer.h" />
     <ClInclude Include="Features\WebViewer\WebViewer.h" />
+    <ClInclude Include="Features\CanvasView\CanvasView.h" />
+    <ClInclude Include="Core\CanvasFiles.h" />
     <ClInclude Include="Features\SettingsPage\SettingsPage.h" />
     <ClInclude Include="Features\Agent\Agent.h" />
   </ItemGroup>
@@ -210,6 +212,9 @@
     <ClCompile Include="Features\ImageViewer\ImageViewer.cpp" />
     <ClCompile Include="Features\PdfViewer\PdfViewer.cpp" />
     <ClCompile Include="Features\WebViewer\WebViewer.cpp" />
+    <ClCompile Include="Features\CanvasView\CanvasView.cpp" />
+    <ClCompile Include="Features\CanvasView\CanvasMessages.cpp" />
+    <ClCompile Include="Core\CanvasFiles.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPage.cpp" />
     <ClCompile Include="Features\SettingsPage\SettingsPageItems.cpp" />
     <ClCompile Include="Features\Agent\Agent.cpp" />

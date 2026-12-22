@@ -16,10 +16,12 @@ namespace fs = std::filesystem;
 
 namespace Features
 {
-    void FileTree::NewItem(fs::path const& folder, bool isDirectory)
+    void FileTree::NewItem(fs::path const& folder, ItemKind kind)
     {
         EndRename(false);
-        auto path = isDirectory ? Core::UniqueName(folder, L"新資料夾", L"") : Core::UniqueName(folder, L"未命名", L".md");
+        bool isDirectory = kind == ItemKind::Folder;
+        auto path = isDirectory ? Core::UniqueName(folder, L"新資料夾", L"")
+            : Core::UniqueName(folder, L"未命名", kind == ItemKind::Canvas ? L".canvas" : L".md");
         auto created = isDirectory ? Platform::CreateFolder(path) : Platform::CreateEmptyFile(path);
         if (!created)
         {
@@ -173,7 +175,7 @@ namespace Features
         if (auto err = Core::ValidateName(name); !err.empty()) return err;
         std::error_code ec;
         bool isDir = fs::is_directory(path, ec);
-        if (isNew && !isDir && fs::path(name).extension().empty()) name += L".md";
+        if (isNew && !isDir && fs::path(name).extension().empty()) name += path.extension().wstring();   // 沒打副檔名：.md 或 .canvas
         if (name == path.filename().wstring()) return {};
         auto target = path.parent_path() / name;
         if (!Core::SamePath(target, path) && fs::exists(target, ec)) return L"已有同名的檔案或資料夾";

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src https://preview.example 'unsafe-eval'; style-src https://preview.example 'unsafe-inline'; font-src https://preview.example data:; img-src https: data: blob:; media-src https: data:">
+<title>Canvas</title>
+<link rel="stylesheet" href="lib/github-markdown.css">
+<link rel="stylesheet" href="lib/hljs-github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="lib/hljs-github-dark.min.css" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="lib/katex/katex.min.css">
+<link rel="stylesheet" href="lib/texmath.css">
+<link rel="stylesheet" href="preview.css">
+<link rel="stylesheet" href="canvas.css">
+</head>
+<body>
+<div id="viewport" tabindex="-1">
+    <div id="world">
+        <div id="groups"></div>
+        <svg id="edges"></svg>
+        <div id="nodes"></div>
+        <div id="labels"></div>
+    </div>
+    <div id="marquee" hidden></div>
+</div>
+<div id="hint" hidden>雙擊空白處新增卡片，或從左側資料夾樹拖曳檔案進來</div>
+<div id="selection-bar" class="bar" hidden></div>
+<div id="add-bar" class="bar"></div>
+<div id="view-bar" class="bar"></div>
+<div id="menu" class="popup" hidden></div>
+<div id="panel" class="popup" hidden></div>
+<div id="error" hidden></div>
+<script src="lib/markdown-it.min.js"></script>
+<script src="lib/highlight.min.js"></script>
+<script src="lib/hljs-powershell.min.js"></script>
+<script src="lib/hljs-dos.min.js"></script>
+<script src="lib/katex/katex.min.js"></script>
+<script src="lib/texmath.js"></script>
+<script src="lib/mermaid.min.js"></script>
+<script src="markdown.js"></script>
+<script src="canvas-model.js"></script>
+<script src="canvas-view.js"></script>
+<script src="canvas-ui.js"></script>
+<script src="canvas.js"></script>
+</body>
+</html>

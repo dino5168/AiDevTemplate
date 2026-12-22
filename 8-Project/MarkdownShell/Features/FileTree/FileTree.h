@@ -25,6 +25,7 @@ namespace Features
             winrt::Microsoft::UI::Xaml::Controls::TextBlock folderTitle{ nullptr };
             winrt::Microsoft::UI::Xaml::UIElement emptyPanel{ nullptr };          // 尚未開啟資料夾時的提示
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase newFileButton{ nullptr };
+            winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase newCanvasButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase newFolderButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase refreshButton{ nullptr };
             winrt::Microsoft::UI::Xaml::Controls::Primitives::ButtonBase collapseAllButton{ nullptr };
@@ -34,7 +35,7 @@ namespace Features
         struct Hooks
         {
             std::function<void(std::filesystem::path const&, bool newTab)> openFile;   // newTab：Ctrl+點選或右鍵「在新分頁開啟」
-            std::function<void(std::filesystem::path const&)> openSource;              // 右鍵「以原始碼開啟」（.html）
+            std::function<void(std::filesystem::path const&)> openSource;              // 右鍵「以原始碼開啟」（.html、.canvas）
             std::function<void(std::wstring const&)> status;
             std::function<void(std::filesystem::path const& root, bool changed)> folderOpened;
             std::function<void(bool manual)> filesChanged;   // 樹已依磁碟同步；manual＝使用者按重新整理
@@ -52,6 +53,7 @@ namespace Features
         void OpenFolder(std::filesystem::path const& folder);
         winrt::fire_and_forget PickFolder();
         void NewFile();   // 在選取的資料夾（沒有就根目錄）新增檔案並就地命名
+        void NewCanvas();   // 同上，新增畫布（.canvas）
         void Stop();   // 停止監看（視窗關閉時）
 
     private:
@@ -79,7 +81,9 @@ namespace Features
         void StartWatcher();
 
         // FileTreeEdit.cpp
-        void NewItem(std::filesystem::path const& folder, bool isDirectory);
+        enum class ItemKind { File, Canvas, Folder };
+        void NewSelected(ItemKind kind);
+        void NewItem(std::filesystem::path const& folder, ItemKind kind);
         void BeginRename(std::filesystem::path const& path, bool isNew);
         void ShowRenameBox(std::filesystem::path const& path, bool isNew);
         void CommitRename(bool keepOnError);

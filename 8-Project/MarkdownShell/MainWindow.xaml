@@ -122,6 +122,10 @@
                             <KeyboardAccelerator Modifiers="Control" Key="N" />
                         </Button.KeyboardAccelerators>
                     </Button>
+                    <Button x:Name="NewCanvasButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
+                            ToolTipService.ToolTip="新增畫布" AutomationProperties.Name="新增畫布">
+                        <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE1C1;" />
+                    </Button>
                     <Button x:Name="NewFolderButton" Style="{StaticResource IconButtonStyle}" IsEnabled="False"
                             ToolTipService.ToolTip="新增資料夾" AutomationProperties.Name="新增資料夾">
                         <FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE0DE;" />
@@ -263,6 +267,7 @@
                     <!-- 空白分頁：捷徑（Obsidian 的「新分頁」） -->
                     <StackPanel x:Name="NewTabPanel" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
                         <HyperlinkButton x:Name="NewTabNewFileButton" Content="新增檔案 (Ctrl+N)" HorizontalAlignment="Center" />
+                        <HyperlinkButton x:Name="NewTabNewCanvasButton" Content="新增畫布" HorizontalAlignment="Center" />
                         <HyperlinkButton x:Name="NewTabOpenFolderButton" Content="開啟資料夾 (Ctrl+O)" HorizontalAlignment="Center" />
                         <HyperlinkButton x:Name="NewTabCloseButton" Content="關閉分頁 (Ctrl+W)" HorizontalAlignment="Center" />
                     </StackPanel>
@@ -298,6 +303,19 @@
                         <TextBlock x:Name="SiteMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                    <!-- 畫布分頁（Features/CanvasView）：Preview/canvas.html；拖曳檔案時才顯示放置區 -->
+                    <Grid x:Name="CanvasArea" Grid.Row="2" Margin="8,0,8,8" Visibility="Collapsed" CornerRadius="4" BorderThickness="1"
+                          BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                        <WebView2 x:Name="CanvasWebView" />
+                        <TextBlock x:Name="CanvasMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Border x:Name="CanvasDropZone" Visibility="Collapsed" AllowDrop="True" Background="Transparent"
+                                BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
+                            <TextBlock x:Name="CanvasDropText" HorizontalAlignment="Center" VerticalAlignment="Top"
+                                       TextWrapping="Wrap" Margin="16" FontWeight="SemiBold" />
+                        </Border>
                     </Grid>
                     <Grid x:Name="EditorArea" Grid.Row="2" Margin="8,0,8,8">
                         <Grid.ColumnDefinitions>

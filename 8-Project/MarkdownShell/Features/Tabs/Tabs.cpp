@@ -166,7 +166,8 @@ namespace Features
         auto tab = Find(id);
         if (!tab || tab->isSettings) return;
         bool kindChanged = tab->file.empty() != file.empty() || Core::IsImage(tab->file) != Core::IsImage(file)
-            || Core::IsPdf(tab->file) != Core::IsPdf(file) || Core::IsWebPage(tab->file) != Core::IsWebPage(file);
+            || Core::IsPdf(tab->file) != Core::IsPdf(file) || Core::IsWebPage(tab->file) != Core::IsWebPage(file)
+            || Core::IsCanvas(tab->file) != Core::IsCanvas(file);
         tab->file = file;
         tab->dirty = dirty;
         UpdateHeader(*tab);
@@ -249,22 +250,24 @@ namespace Features
         bool image = document && Core::IsImage(tab->file);
         bool pdf = document && Core::IsPdf(tab->file);
         bool web = document && Core::IsWebPage(tab->file);
-        bool page = web && !tab->showSource;   // 網頁分頁顯示網頁；顯示原始碼時跟一般文字檔一樣
-        bool text = document && !image && !pdf && !page;
+        bool canvas = document && Core::IsCanvas(tab->file);
+        bool source = (web || canvas) && tab->showSource;   // 顯示原始碼時跟一般文字檔一樣
+        bool text = document && !image && !pdf && (source || !(web || canvas));
         bool newTab = !settings && tab->file.empty();
         auto show = [](UIElement const& element, bool visible) { element.Visibility(visible ? Visibility::Visible : Visibility::Collapsed); };
 
         show(m_views.documentPanel, text);
         show(m_views.imagePanel, image);
         show(m_views.pdfPanel, pdf);
-        show(m_views.webPanel, page);
+        show(m_views.webPanel, web && !source);
+        show(m_views.canvasPanel, canvas && !source);
         show(m_views.newTabPanel, newTab);
         show(m_views.settingsPanel, settings);
         show(m_views.documentHeader, document);
         show(m_views.modeButtons, text);
-        show(m_views.webButtons, page);
-        show(m_views.sourceButton, web);
-        m_views.sourceButton.IsChecked(web && tab->showSource);
+        show(m_views.webButtons, web && !source);
+        show(m_views.sourceButton, web || canvas);
+        m_views.sourceButton.IsChecked(source);
         show(m_views.pageTitle, !document);
         m_views.pageTitle.Text(settings ? L"設定" : L"新分頁");
         m_views.backButton.IsEnabled(!settings && m_canBack);

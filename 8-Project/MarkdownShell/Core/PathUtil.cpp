@@ -37,7 +37,7 @@ namespace Core
         static const std::set<std::wstring> exts = {
             L".md", L".markdown", L".txt", L".json", L".yaml", L".yml", L".xml", L".ini", L".csv", L".log",
             L".ps1", L".psm1", L".bat", L".cmd", L".py", L".js", L".mjs", L".ts", L".html", L".htm", L".css",
-            L".c", L".cpp", L".h", L".hpp", L".cs", L".rs", L".toml", L".gitignore" };
+            L".c", L".cpp", L".h", L".hpp", L".cs", L".rs", L".toml", L".gitignore", L".canvas" };
         auto ext = Lower(p.extension().wstring());
         if (ext.empty()) ext = Lower(p.filename().wstring());
         return exts.contains(ext);
@@ -60,6 +60,11 @@ namespace Core
     {
         auto ext = Lower(p.extension().wstring());
         return ext == L".html" || ext == L".htm";
+    }
+
+    bool IsCanvas(fs::path const& p)
+    {
+        return Lower(p.extension().wstring()) == L".canvas";
     }
 
     bool IsViewOnly(fs::path const& p)

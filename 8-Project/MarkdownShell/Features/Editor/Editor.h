@@ -1,6 +1,6 @@
 #pragma once
 // 職責：編輯中的文件（每個分頁一份，共用一個 TextBox；圖片、PDF 也是一份文件，但沒有文字、不能編輯，畫面由 App 交給圖片／PDF 檢視）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
-//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測。
+//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔。
 // 依賴：Core/TextFile、Core/PathUtil、Core/Text、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
@@ -48,6 +48,8 @@ namespace Features
         winrt::fire_and_forget CheckExternalChange();   // 磁碟上的檔案被修改或刪除時處理
         void SetAppearance(std::wstring const& fontFamily, double fontSize, bool wrap);
         bool ReplaceText(std::wstring const& text);   // 取代目前文件的全部文字（會標成未儲存）；沒有可編輯的文字文件回傳 false
+
+        bool SaveContent(std::filesystem::path const& file, std::wstring const& text);   // 畫布等檢視自動存檔：更新 file 的內容並寫入（不論是否為目前文件）
 
         std::filesystem::path const& CurrentFile() const { return m_currentFile; }
         bool IsDirty() const { return m_dirty; }
