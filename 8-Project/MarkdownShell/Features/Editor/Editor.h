@@ -1,7 +1,7 @@
 #pragma once
 // 職責：編輯中的文件（每個分頁一份，共用一個 TextBox；圖片、PDF 也是一份文件，但沒有文字、不能編輯，畫面由 App 交給圖片／PDF 檢視）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
-//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔。
-// 依賴：Core/TextFile、Core/PathUtil、Core/Text、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
+//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔；EditorPaste.cpp：貼上剪貼簿的圖片。
+// 依賴：Core/TextFile、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
 #include "Core/TextFile.h"
@@ -101,6 +101,8 @@ namespace Features
         winrt::fire_and_forget Navigate(std::filesystem::path path, HistoryMove move);
         void Load(std::filesystem::path const& path, Core::TextFile::LoadResult const& result);
         void ShowEmpty();
+        void OnPreviewKeyDown(winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args);
+        winrt::fire_and_forget PasteImage();
         Stash TakeActive();
         void RestoreActive(Stash stash);
         void NotifyInfo();

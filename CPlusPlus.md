@@ -216,7 +216,9 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀（圖片、PDF 也是一份文件，唯讀、沒有文字） |
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`）、預覽直接編輯的存檔（`SaveEdited`，磁碟版本已變時先詢問） |
-| `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理；預覽模式直接編輯的內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`） |
+| `Editor/EditorPaste.cpp` | 編輯框 Ctrl+V 貼上剪貼簿的圖片 |
+| `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
+| `Preview/PreviewEdit.cpp` | 預覽模式直接編輯：內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`）、貼上圖片 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
 | `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、網頁與畫布的原始碼切換、分頁快捷鍵 |
@@ -244,6 +246,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | 檔案 | 職責 |
 |---|---|
 | `Platform/Shell.*` | Shell／檔案系統操作：選資料夾、選存檔位置、建立／搬移／回收、開啟檔案或網址、剪貼簿、特殊資料夾 |
+| `Platform/ClipboardImage.*` | 剪貼簿是否有圖片、讀成 PNG |
 | `Platform/FolderWatcher.*` | `ReadDirectoryChangesW` 監看（回呼在背景執行緒） |
 | `Platform/PseudoTerminal.*` | ConPTY 執行 PowerShell（回呼在背景執行緒） |
 | `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫（新增設定：欄位＋Load／Save／AssignPreferences） |
@@ -268,6 +271,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/SiteUrl.*` | 網頁分頁的 `https://site.example/<相對路徑>` ↔ 網站根目錄下的檔案（擋 `..`）、取 `#錨點` |
 | `Core/CanvasFiles.*` | 畫布內檔案路徑的規則：基準資料夾（Obsidian vault）、解析、可加入的檔案清單 |
 | `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔）、寫入二進位檔 |
+| `Core/PastedImage.*` | 貼上的圖片存到文件旁的 `images/` 並產生 Markdown |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、`file:///` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |

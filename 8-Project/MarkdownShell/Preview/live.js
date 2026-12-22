@@ -10,7 +10,7 @@ window.ShellLive = (function () {
     const host = document.getElementById('live');
     const fromHost = Annotation.define();   // 主程式送來的內容，不必再送回去
     const saved = new Map();                // 路徑 → { state, scroll }：切換分頁回來時保留復原紀錄、游標與捲動
-    let hooks = { edited() { }, openLink() { } };
+    let hooks = { edited() { }, openLink() { }, pasteImage() { } };
     let view = null;
     let current = null;   // 顯示中的檔案路徑；null＝沒有在即時編輯
 
@@ -140,6 +140,27 @@ window.ShellLive = (function () {
             return true;
         }
     }));
+
+    // ------------------------------------------------------------------
+    // 貼上圖片：主程式讀剪貼簿、存檔，再以 insertText 送回要插入的 Markdown
+    // ------------------------------------------------------------------
+
+    // capture 階段：文字與表格儲存格都由這裡先處理；剪貼簿同時有文字（Word、Excel）時照常貼文字
+    host.addEventListener('paste', e => {
+        const data = e.clipboardData;
+        if (current === null || !data || e.target.closest('.cm-panels')) return;
+        if (data.getData('text/plain') || ![...data.files].some(f => f.type.startsWith('image/'))) return;
+        e.preventDefault();
+        e.stopPropagation();
+        hooks.pasteImage(current);
+    }, true);
+
+    function insertText(path, text) {
+        if (path !== current) return;
+        const active = document.activeElement;
+        if (active && active.closest('.lp-table [data-r]')) document.execCommand('insertText', false, text);   // 觸發 input，由表格寫回原文
+        else view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.paste', scrollIntoView: true });
+    }
 
     // ------------------------------------------------------------------
     // 緊接在表格下一行的文字會被 Markdown 當成表格的新列：在空白行開始打字時補一個空行隔開
@@ -280,7 +301,7 @@ window.ShellLive = (function () {
     }
 
     return {
-        show, hide, setContext, themeChanged, scrollRatio, scrollTo,
+        show, hide, setContext, insertText, themeChanged, scrollRatio, scrollTo,
         setHooks: h => { hooks = h; },
         isActive: () => current !== null,
         get view() { return view; }

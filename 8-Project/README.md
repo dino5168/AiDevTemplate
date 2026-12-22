@@ -51,6 +51,11 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 - Ctrl+B 粗體、Ctrl+I 斜體、Ctrl+K 連結、Ctrl+F 尋找取代、Tab／Shift+Tab 調整清單層級、Ctrl+Z／Ctrl+Y。
 - 編輯器核心是 CodeMirror 6（`Preview/lib/codemirror.min.js`）。更新版本或增加匯出：在 `tools/codemirror` 執行 `pnpm install`、`pnpm build`。
 
+### 貼上圖片
+
+- 截圖後在 Markdown 的編輯框或預覽模式按 Ctrl+V（預覽模式的表格儲存格也可以）：圖片存成筆記所在資料夾的 `images\Pasted image 20261222171530.png`（資料夾不存在會自動建立），並插入 `![](images/Pasted%20image%2020261222171530.png)`。
+- 剪貼簿同時有文字和圖片時（從 Word、Excel 複製）貼上文字。復原只會拿掉插入的文字，圖檔會留著。
+
 ## 圖片檢視
 
 - 在樹上點 `.png`、`.jpg`、`.jpeg`、`.jfif`、`.gif`、`.bmp`、`.webp`、`.ico`、`.tif`、`.tiff`，會在分頁中顯示（唯讀）；分頁、← → 歷史、還原分頁、改名／搬移／刪除跟文字檔一樣。

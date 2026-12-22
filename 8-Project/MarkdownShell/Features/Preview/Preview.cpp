@@ -188,32 +188,6 @@ namespace Features
         message.SetNamedValue(L"docBase", JsonValue::CreateStringValue(Core::FileToUrl(m_docFolder) + L"/"));
     }
 
-    void Preview::OnEdit(JsonObject const& message)
-    {
-        // 可能是剛切走的那份文件送來的，所以依訊息的路徑存檔
-        fs::path file{ std::wstring(message.GetNamedString(L"path", L"")) };
-        if (!Core::IsMarkdown(file)) return;
-        bool current = file == m_liveFile;
-        if (current && static_cast<int>(message.GetNamedNumber(L"seq", 0)) != m_seq) return;   // 送出後內容已被外部版本取代
-        if (!m_pendingFile.empty() && m_pendingFile != file) Flush();
-        m_pendingFile = file;
-        m_pendingText = message.GetNamedString(L"text", L"");
-        m_saveTimer.Stop();
-        if (current) m_saveTimer.Start();
-        else Flush();
-    }
-
-    bool Preview::Flush()
-    {
-        if (m_saveTimer) m_saveTimer.Stop();
-        if (m_pendingFile.empty()) return false;
-        auto file = std::exchange(m_pendingFile, {});
-        auto text = std::exchange(m_pendingText, {});
-        if (file == m_liveFile) m_liveText = text;
-        m_hooks.saveText(file, text);
-        return true;
-    }
-
     void Preview::SyncScroll()
     {
         if (m_viewMode == 1) PostScroll();
@@ -240,6 +214,7 @@ namespace Features
             Update(true);
         }
         else if (type == L"edit") OnEdit(msg);
+        else if (type == L"pasteImage") PasteImage(std::wstring(msg.GetNamedString(L"path", L"")));
         else if (type == L"link")
         {
             OnLink(std::wstring(msg.GetNamedString(L"href", L"")));

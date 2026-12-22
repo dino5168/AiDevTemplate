@@ -71,7 +71,8 @@
 
     live.setHooks({
         edited: (path, text) => post({ type: 'edit', path, seq: state.seq, text }),
-        openLink: href => post({ type: 'link', href })
+        openLink: href => post({ type: 'link', href }),
+        pasteImage: path => post({ type: 'pasteImage', path })
     });
 
     if (host) {
@@ -99,6 +100,8 @@
                 else if (samePath && wasLive !== isLive()) scrollToRatio(ratio);   // 切換預覽與分割：停在差不多的位置
             } else if (msg.type === 'context') {
                 live.setContext(msg.embeds || {}, msg.docBase || 'about:blank');
+            } else if (msg.type === 'insertText') {
+                live.insertText(msg.path, msg.text);
             } else if (msg.type === 'scroll') {
                 scrollToRatio(msg.ratio);
             }

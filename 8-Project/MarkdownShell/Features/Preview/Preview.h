@@ -1,7 +1,7 @@
 #pragma once
 // 職責：Markdown 預覽（WebView2 + Preview/index.html）：繪製、延遲更新、捲動同步、提供本機圖片、處理連結。
-//       預覽模式（2）的 Markdown 可直接編輯（Preview/live.js）：收到的內容合併後自動存檔，經 save Hook 交給 Editor。
-// 依賴：Core/Embeds、Core/FileUrl、Core/PathUtil、Core/Text、Platform/Shell、Ui/WebViewHost、Ui/XamlHelpers
+//       預覽模式（2）的 Markdown 可直接編輯（Preview/live.js）：收到的內容合併後自動存檔，經 saveText Hook 交給 Editor（PreviewEdit.cpp，含貼上圖片）。
+// 依賴：Core/Embeds、Core/FileUrl、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/WebViewHost、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
 #include "Core/Embeds.h"
@@ -56,6 +56,7 @@ namespace Features
         void Attach();
         void OnMessage(winrt::hstring const& json);
         void OnEdit(winrt::Windows::Data::Json::JsonObject const& message);
+        winrt::fire_and_forget PasteImage(std::filesystem::path file);   // 直接編輯時貼上圖片：存檔後請頁面插入 Markdown
         void AddContext(winrt::Windows::Data::Json::JsonObject const& message, std::wstring const& text);
         void PostScroll();
         void OnLink(std::wstring const& url);

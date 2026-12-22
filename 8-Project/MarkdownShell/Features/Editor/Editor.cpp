@@ -32,6 +32,7 @@ namespace Features
             self.SetDirty(self.m_views.editor.Text() != self.m_savedText);
             self.m_hooks.textEdited();
         }));
+        m_views.editor.PreviewKeyDown(Ui::Weak(this, [](Editor& self, auto&&, Input::KeyRoutedEventArgs const& args) { self.OnPreviewKeyDown(args); }));
         m_views.editor.Loaded(Ui::Weak(this, [](Editor& self, auto&&, auto&&)
         {
             if (self.m_scroller) return;
