@@ -1,11 +1,13 @@
 #pragma once
 // 職責：編輯中的文件（每個分頁一份，共用一個 TextBox；圖片、PDF 也是一份文件，但沒有文字、不能編輯，畫面由 App 交給圖片／PDF 檢視）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
-//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔；EditorPaste.cpp：貼上剪貼簿的圖片。
-// 依賴：Core/TextFile、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
+//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔；EditorPaste.cpp：貼上剪貼簿的圖片；EditorLinks.cpp：改名／搬移後更新 Markdown 內的連結。
+// 依賴：Core/TextFile、Core/LinkUpdate、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
+#include "Core/LinkUpdate.h"
 #include "Core/TextFile.h"
 
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -72,6 +74,7 @@ namespace Features
         void GoForward();
 
         void OnPathMoved(std::filesystem::path const& from, std::filesystem::path const& to);
+        winrt::fire_and_forget UpdateLinks(std::filesystem::path root, std::filesystem::path from, std::filesystem::path to);   // 接在 OnPathMoved 之後：改寫開啟中與 root 底下的 Markdown 指向 from 的連結
         void OnPathDeleted(std::filesystem::path const& path);
         std::wstring UnsavedFileUnder(std::filesystem::path const& path) const;   // 有未儲存的文件在 path（含）底下時回傳檔名
 
@@ -91,6 +94,12 @@ namespace Features
             std::vector<std::filesystem::path> history;
             size_t historyIndex{ 0 };
         };
+        struct LinkJob
+        {
+            Core::LinkMove move;
+            std::vector<std::filesystem::path> handled;   // 開啟中、已直接改好的檔案
+            Core::LinkUpdateResult result;
+        };
         enum class HistoryMove { Push, Back, Forward };
 
         Editor(Views views, Hooks hooks);
@@ -105,6 +114,10 @@ namespace Features
         winrt::fire_and_forget PasteImage();
         Stash TakeActive();
         void RestoreActive(Stash stash);
+        bool SaveLinks(std::filesystem::path const& file, std::wstring& saved, std::optional<std::filesystem::file_time_type>& time,
+            Core::TextFile::Format const& format, Core::LinkMove const& move, Core::LinkUpdateResult& result);
+        bool UpdateActiveLinks(Core::LinkMove const& move, Core::LinkUpdateResult& result);
+        bool UpdateStashLinks(int id, Stash& stash, Core::LinkMove const& move, Core::LinkUpdateResult& result);
         void NotifyInfo();
         void NotifyHistory();
         winrt::Windows::Foundation::IAsyncOperation<bool> ConfirmStashAsync(int id);
@@ -126,5 +139,6 @@ namespace Features
         size_t m_historyIndex{ 0 };
 
         std::map<int, Stash> m_stashed;
+        std::deque<LinkJob> m_linkJobs;   // 等待在背景改寫連結的改名；第一個正在處理
     };
 }

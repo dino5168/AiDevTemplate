@@ -10,6 +10,7 @@ namespace Core
 {
     bool SamePath(std::filesystem::path const& a, std::filesystem::path const& b);      // 不分大小寫
     bool IsUnder(std::filesystem::path const& file, std::filesystem::path const& base); // file 在 base 底下（不含 base 本身）
+    std::filesystem::path MovedPath(std::filesystem::path const& file, std::filesystem::path const& from, std::filesystem::path const& to);   // from 改名或搬移成 to 之後 file 的新位置；不受影響時回傳原值
     std::wstring DisplayName(std::filesystem::path const& p);                            // 檔名；磁碟根目錄回傳完整路徑
 
     bool IsMarkdown(std::filesystem::path const& p);

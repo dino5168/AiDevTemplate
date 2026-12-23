@@ -203,7 +203,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 |---|---|
 | `App.xaml.*` | 程式進入點，建立 MainWindow |
 | `MainWindow.xaml(.h/.cpp)` | 版面（XAML）；建立各 Feature、接 Hooks、視窗標題列／關閉確認 |
-| `MainWindowTabs.cpp` | 分頁與文件的接線（開檔、關分頁、還原／儲存分頁）、套用設定（外觀、編輯器、終端機、Agent） |
+| `MainWindowTabs.cpp` | 分頁與文件的接線（開檔、關分頁、切換資料夾、還原／儲存各資料夾的分頁）、套用設定（外觀、編輯器、終端機、Agent） |
 | `SplitterBar.*` | 分隔條控制項（只設定滑鼠游標，拖曳邏輯在 `Features/Layout`） |
 | `pch.h` | 預先編譯標頭 |
 
@@ -217,6 +217,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`）、預覽直接編輯的存檔（`SaveEdited`，磁碟版本已變時先詢問） |
 | `Editor/EditorPaste.cpp` | 編輯框 Ctrl+V 貼上剪貼簿的圖片 |
+| `Editor/EditorLinks.cpp` | 改名／搬移後更新 Markdown 內的連結（開啟中的直接改，其餘在背景改寫） |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Preview/PreviewEdit.cpp` | 預覽模式直接編輯：內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`）、貼上圖片 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
@@ -274,6 +275,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/PastedImage.*` | 貼上的圖片存到文件旁的 `images/` 並產生 Markdown |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、`file:///` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
+| `Core/LinkUpdate.*` | 改名／搬移後改寫 Markdown 的相對連結與 `![[嵌入]]`（單一文字、整個資料夾） |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |
 | `Core/AgentEvent.*` | 解析 Claude Code hook／statusLine 的 JSON |
 | `Core/AgentState.*` | Agent 狀態機（Off／Idle／Working／NeedsYou／Done）與是否通知 |

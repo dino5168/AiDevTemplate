@@ -117,6 +117,7 @@
     <ClInclude Include="Core\SiteUrl.h" />
     <ClInclude Include="Core\Embeds.h" />
     <ClInclude Include="Core\BinaryFile.h" />
+    <ClInclude Include="Core\LinkUpdate.h" />
     <ClInclude Include="Core\PastedImage.h" />
     <ClInclude Include="Core\TextFile.h" />
     <ClInclude Include="Core\AgentEvent.h" />
@@ -179,6 +180,7 @@
     <ClCompile Include="Core\SiteUrl.cpp" />
     <ClCompile Include="Core\Embeds.cpp" />
     <ClCompile Include="Core\BinaryFile.cpp" />
+    <ClCompile Include="Core\LinkUpdate.cpp" />
     <ClCompile Include="Core\PastedImage.cpp" />
     <ClCompile Include="Core\TextFile.cpp" />
     <ClCompile Include="Core\AgentEvent.cpp" />
@@ -208,6 +210,7 @@
     <ClCompile Include="Features\FileTree\FileTreeMenu.cpp" />
     <ClCompile Include="Features\Editor\Editor.cpp" />
     <ClCompile Include="Features\Editor\EditorExternal.cpp" />
+    <ClCompile Include="Features\Editor\EditorLinks.cpp" />
     <ClCompile Include="Features\Editor\EditorPaste.cpp" />
     <ClCompile Include="Features\Editor\EditorDocuments.cpp" />
     <ClCompile Include="Features\Preview\Preview.cpp" />

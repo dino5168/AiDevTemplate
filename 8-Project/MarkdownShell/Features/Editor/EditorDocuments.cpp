@@ -20,15 +20,6 @@ namespace Features
         {
             return !file.empty() && (Core::SamePath(file, path) || Core::IsUnder(file, path));
         }
-
-        // path 被搬到 to 之後，file 的新位置；不受影響時回傳原值
-        fs::path Remap(fs::path const& file, fs::path const& from, fs::path const& to)
-        {
-            if (file.empty()) return file;
-            if (Core::SamePath(file, from)) return to;
-            if (Core::IsUnder(file, from)) return to / file.lexically_relative(from);
-            return file;
-        }
     }
 
     void Editor::SwitchTo(int id)
@@ -216,15 +207,15 @@ namespace Features
     {
         for (auto& [id, s] : m_stashed)
         {
-            for (auto& entry : s.history) entry = Remap(entry, from, to);
-            auto moved = Remap(s.file, from, to);
+            for (auto& entry : s.history) entry = Core::MovedPath(entry, from, to);
+            auto moved = Core::MovedPath(s.file, from, to);
             if (moved == s.file) continue;
             s.file = moved;
             m_hooks.infoChanged(id, s.file, s.dirty);
         }
-        for (auto& entry : m_history) entry = Remap(entry, from, to);
+        for (auto& entry : m_history) entry = Core::MovedPath(entry, from, to);
 
-        auto moved = Remap(m_currentFile, from, to);
+        auto moved = Core::MovedPath(m_currentFile, from, to);
         if (moved == m_currentFile) return;
         m_currentFile = moved;
         m_views.title.Text(m_currentFile.filename().wstring());
