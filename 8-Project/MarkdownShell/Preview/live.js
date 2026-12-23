@@ -155,8 +155,10 @@ window.ShellLive = (function () {
         hooks.pasteImage(current);
     }, true);
 
-    function insertText(path, text) {
+    // point：拖放的位置；沒有時插在游標處
+    function insertText(path, text, point) {
         if (path !== current) return;
+        if (point) return window.LiveDrop.insertAt(view, text, point);
         const active = document.activeElement;
         if (active && active.closest('.lp-table [data-r]')) document.execCommand('insertText', false, text);   // 觸發 input，由表格寫回原文
         else view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.paste', scrollIntoView: true });
@@ -300,8 +302,12 @@ window.ShellLive = (function () {
         s.scrollTop = ratio * (s.scrollHeight - s.clientHeight);
     }
 
+    function showDropCursor(point) {
+        if (current !== null) window.LiveDrop.showCursor(view, point);
+    }
+
     return {
-        show, hide, setContext, insertText, themeChanged, scrollRatio, scrollTo,
+        show, hide, showDropCursor, setContext, insertText, themeChanged, scrollRatio, scrollTo,
         setHooks: h => { hooks = h; },
         isActive: () => current !== null,
         get view() { return view; }

@@ -300,3 +300,16 @@
 
 #live .cm-searchMatch { background: var(--bgColor-attention-muted); }
 #live .cm-searchMatch-selected { outline: 2px solid var(--borderColor-attention-emphasis); }
+
+/* 拖入圖檔時的插入點 */
+.lp-drop-cursor {
+    position: fixed;
+    z-index: 10;
+    width: 2px;
+    background: var(--fgColor-accent);
+    pointer-events: none;
+}
+
+.lp-drop-cursor[hidden] {
+    display: none;
+}

@@ -32,22 +32,6 @@ namespace Core
             }
         }
 
-        // 只編碼會破壞連結的字元，中文保持可讀（與貼上圖片的寫法一致）；angled＝<網址> 寫法，可以有空白與括號
-        std::wstring Encode(std::wstring const& path, bool angled)
-        {
-            std::wstring url;
-            for (wchar_t c : path)
-            {
-                if (c == L'%') url += L"%25";
-                else if (c == L'#') url += L"%23";
-                else if (!angled && c == L' ') url += L"%20";
-                else if (!angled && c == L'(') url += L"%28";
-                else if (!angled && c == L')') url += L"%29";
-                else url += c;
-            }
-            return url;
-        }
-
         class LinkRewriter
         {
         public:
@@ -148,7 +132,7 @@ namespace Core
                 if (auto updated = Relocate(Decode(path), m_oldFolder, m_folder))
                 {
                     if (path.starts_with(L"./") && !updated->starts_with(L"../")) *updated = L"./" + *updated;
-                    Replace(pos, pos + suffix, Encode(*updated, angled));
+                    Replace(pos, pos + suffix, EncodeLinkPath(*updated, angled));
                 }
                 return stop;
             }
@@ -213,6 +197,21 @@ namespace Core
             wchar_t m_fence{ L'\0' };
             size_t m_fenceLength{ 0 };
         };
+    }
+
+    std::wstring EncodeLinkPath(std::wstring const& path, bool angled)
+    {
+        std::wstring url;
+        for (wchar_t c : path)
+        {
+            if (c == L'%') url += L"%25";
+            else if (c == L'#') url += L"%23";
+            else if (!angled && c == L' ') url += L"%20";
+            else if (!angled && c == L'(') url += L"%28";
+            else if (!angled && c == L')') url += L"%29";
+            else url += c;
+        }
+        return url;
     }
 
     std::optional<std::wstring> UpdateLinks(std::wstring const& text, fs::path const& document, LinkMove const& move)

@@ -22,6 +22,9 @@ namespace Core
     // 程式碼區塊與行內程式碼、網址、絕對路徑不處理；其餘文字與換行原樣保留
     std::optional<std::wstring> UpdateLinks(std::wstring const& text, std::filesystem::path const& document, LinkMove const& move);
 
+    // 相對路徑 → 連結網址：只編碼會破壞連結的字元，中文保持可讀；angled＝<網址> 寫法，可以有空白與括號
+    std::wstring EncodeLinkPath(std::wstring const& path, bool angled = false);
+
     struct LinkUpdateResult
     {
         int updated{ 0 };

@@ -213,7 +213,7 @@ pwsh -NoProfile -File 8-Project\tools\Check-CppRules.ps1
 ### Ui
 | 檔案 | 職責 |
 |---|---|
-| `Ui/XamlHelpers.*` | `Weak()` 回呼包裝、`MakeIcon()`、在視覺樹中找元素 |
+| `Ui/XamlHelpers.*` | `Weak()` 回呼包裝、`MakeIcon()`、在視覺樹中找元素、`DroppedFilesAsync()` 讀取拖入的檔案 |
 | `Ui/Dialog.*` | `ShowDialogAsync()` 與「對話框開啟中」旗標 |
 | `Ui/WebViewHost.*` | WebView2 共用初始化、網頁深淺色、本機檔案回應（骨架尚未使用） |
 

@@ -62,7 +62,7 @@ namespace Core
     std::wstring ContentTypeFor(fs::path const& file)
     {
         static const std::unordered_map<std::wstring, std::wstring> types = {
-            { L".png", L"image/png" }, { L".jpg", L"image/jpeg" }, { L".jpeg", L"image/jpeg" }, { L".gif", L"image/gif" },
+            { L".png", L"image/png" }, { L".jpg", L"image/jpeg" }, { L".jpeg", L"image/jpeg" }, { L".jfif", L"image/jpeg" }, { L".gif", L"image/gif" },
             { L".bmp", L"image/bmp" }, { L".webp", L"image/webp" }, { L".svg", L"image/svg+xml" }, { L".ico", L"image/x-icon" },
             { L".avif", L"image/avif" }, { L".mp4", L"video/mp4" }, { L".webm", L"video/webm" }, { L".mp3", L"audio/mpeg" },
             // 網頁分頁用：文字類一律宣告 UTF-8；js 要正確的 MIME 才能當 ES module 載入

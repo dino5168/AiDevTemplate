@@ -26,7 +26,14 @@ namespace Features
     {
         bool ctrl = IsDown(VirtualKey::Control), shift = IsDown(VirtualKey::Shift), alt = IsDown(VirtualKey::Menu);
         bool paste = (args.Key() == VirtualKey::V && ctrl && !shift && !alt) || (args.Key() == VirtualKey::Insert && shift && !ctrl && !alt);
-        if (!paste || !Core::IsMarkdown(m_currentFile) || !Platform::ClipboardHasImage()) return;
+        if (!paste || !Core::IsMarkdown(m_currentFile)) return;
+        if (auto files = Platform::ClipboardFiles(); !files.empty())
+        {
+            args.Handled(true);
+            if (!args.KeyStatus().WasKeyDown) InsertImages(files);
+            return;
+        }
+        if (!Platform::ClipboardHasImage()) return;
         args.Handled(true);
         if (!args.KeyStatus().WasKeyDown) PasteImage();   // 按住不放時只貼一張
     }

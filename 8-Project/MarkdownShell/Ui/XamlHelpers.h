@@ -1,5 +1,5 @@
 #pragma once
-// 職責：Feature 共用的 WinUI 小工具：weak 回呼包裝、Lucide 圖示、在視覺樹中找元素。
+// 職責：Feature 共用的 WinUI 小工具：weak 回呼包裝、Lucide 圖示、在視覺樹中找元素、讀取拖入的檔案。
 // 依賴：無
 // 執行緒：UI 執行緒
 
@@ -21,6 +21,9 @@ namespace Ui
 
     // 圖示一律用 Lucide 字型（與 XAML 的 IconFont 相同），字碼見 lucide-static 的 lucide.css
     winrt::Microsoft::UI::Xaml::Controls::FontIcon MakeIcon(wchar_t const* glyph);
+
+    // 從檔案總管等外部程式拖入的檔案；要在 Drop 事件中直接 co_await（args 的 deferral 由這裡處理），回傳完整路徑；讀不到時回傳空的
+    winrt::Windows::Foundation::IAsyncOperation<winrt::Windows::Foundation::Collections::IVectorView<winrt::hstring>> DroppedFilesAsync(winrt::Microsoft::UI::Xaml::DragEventArgs args);
 
     // 深度優先找第一個 T 型別的子孫元素
     template <typename T>

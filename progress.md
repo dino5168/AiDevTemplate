@@ -27,11 +27,13 @@
 - [x] 2-Tasks/功能/1-複製貼上：Markdown 貼上截圖（2026-12-22）→ `History/2026-12-22-貼上圖片.md`
 - [x] 每個資料夾記住自己的分頁（2026-12-24）→ `History/2026-12-24-各資料夾的分頁.md`
 - [x] 改名／搬移時更新 Markdown 內的連結（2026-12-24）→ `History/2026-12-24-改名更新連結.md`
+- [x] 7-拖曳圖片到Markdown（2026-12-24）→ `History/2026-12-24-拖曳圖片到Markdown.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
 - 預覽模式（Ctrl+3）可直接編輯 Markdown：CodeMirror 6，游標碰到的元素才顯示符號；表格就地編輯、核取方塊可勾；停止輸入約 1 秒自動存檔（`Preview/live*.js`）。
 - 貼上圖片：編輯框與預覽模式（含表格儲存格）按 Ctrl+V，截圖存成筆記旁的 `images/Pasted image 日期時間.png`，插入 `![](images/...)`。
+- 拖入圖片：從資料夾樹或檔案總管拖圖檔到編輯框或預覽模式（含表格儲存格），在放開處插入連結；資料夾外的圖檔先複製到筆記旁的 `images/`；檔案總管複製圖檔後 Ctrl+V 相同（`Core/ImageLink`、`EditorDrop.cpp`、`PreviewDrop.cpp`）。
 - Markdown 預覽：編輯／分割／預覽三種模式（Ctrl+1/2/3），使用 markdown-it、highlight.js、Mermaid、KaTeX，GitHub 風格並跟隨系統深淺色，不需網路。
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
 - 改名／搬移檔案或資料夾時，自動更新開啟的資料夾內所有 `.md` 的相對連結與 `![[嵌入]]`（`Core/LinkUpdate`、`EditorLinks.cpp`）。
@@ -50,6 +52,7 @@
 - 專案產生器：`4-C++Framework/createWinUI3.ps1 <目錄> [-Name 名稱]` 產生乾淨骨架＋示範 Feature；共用層與 vcxproj 取自 `8-Project`，其餘在 `4-C++Framework/template/`。
 
 ## 下一步
+- 使用者從真正的檔案總管拖圖片到編輯框與預覽模式試手感（Debug、Release 都已含；已安裝的 2026.12.24 版不含，需重新製作安裝程式）。
 - 使用者試切換資料夾時的分頁還原、改名時更新連結；已安裝版本為 2026.12.24（2026-12-24 重新製作並安裝，舊版 2026.12.23 已移除），含這兩個功能。
 - 使用者用真正的截圖工具（Win+Shift+S）試貼上圖片（Debug、Release 都已含）。
 - 分支 `canvas-connectors-winui3-generator` 已 push（2026-12-22，含畫布連接點、WinUI 3 專案產生器、即時編輯），尚未開 PR 合併到 `main`。

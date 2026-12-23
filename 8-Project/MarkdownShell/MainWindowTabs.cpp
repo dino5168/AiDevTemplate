@@ -24,7 +24,7 @@ namespace winrt::MarkdownShell::implementation
 
     void MainWindow::CreatePreview()
     {
-        m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
+        m_preview = Features::Preview::Create({ Preview(), PreviewMessage(), PreviewDropHost(), PreviewDropZone() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
             .scrollRatio = [this] { return m_editor->ScrollRatio(); },
             .openFile = [this](fs::path const& path) { OpenFile(path, false); },

@@ -74,6 +74,7 @@ namespace winrt::MarkdownShell::implementation
             .scrolled = [this] { m_preview->SyncScroll(); },
             .infoChanged = [this](int id, fs::path const& file, bool dirty) { m_tabs->SetDocumentInfo(id, file, dirty); },
             .historyChanged = [this](bool canBack, bool canForward) { m_tabs->SetHistory(canBack, canForward); },
+            .rootFolder = [this] { return m_fileTree->Root(); },
             .showDocument = [this](int id) { m_tabs->Select(id); } });
 
         m_layout = Features::Layout::Create({
@@ -193,11 +194,15 @@ namespace winrt::MarkdownShell::implementation
             {
                 m_terminal->BeginFileDrag(path);
                 m_canvas->BeginFileDrag(path);
+                m_editor->BeginFileDrag(path);
+                m_preview->BeginFileDrag(path);
             },
             .dragEnded = [this]
             {
                 m_terminal->EndFileDrag();
                 m_canvas->EndFileDrag();
+                m_editor->EndFileDrag();
+                m_preview->EndFileDrag();
             } });
 
         m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {

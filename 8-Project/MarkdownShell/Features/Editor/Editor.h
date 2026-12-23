@@ -1,7 +1,7 @@
 #pragma once
 // 職責：編輯中的文件（每個分頁一份，共用一個 TextBox；圖片、PDF 也是一份文件，但沒有文字、不能編輯，畫面由 App 交給圖片／PDF 檢視）。Editor.cpp：開啟、儲存、未儲存標記、視窗標題、外觀；
-//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔；EditorPaste.cpp：貼上剪貼簿的圖片；EditorLinks.cpp：改名／搬移後更新 Markdown 內的連結。
-// 依賴：Core/TextFile、Core/LinkUpdate、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
+//       EditorDocuments.cpp：切換／關閉文件、← → 歷史、路徑搬移與刪除；EditorExternal.cpp：外部修改偵測、由其他檢視存檔；EditorPaste.cpp：貼上剪貼簿的圖片或圖檔；EditorDrop.cpp：拖入圖檔；EditorLinks.cpp：改名／搬移後更新 Markdown 內的連結。
+// 依賴：Core/TextFile、Core/ImageLink、Core/LinkUpdate、Core/PastedImage、Core/PathUtil、Core/Text、Platform/ClipboardImage、Platform/Shell、Ui/Dialog、Ui/XamlHelpers
 // 執行緒：UI 執行緒
 
 #include "Core/LinkUpdate.h"
@@ -38,6 +38,7 @@ namespace Features
             std::function<void()> scrolled;
             std::function<void(int id, std::filesystem::path const& file, bool dirty)> infoChanged;   // 分頁標題用
             std::function<void(bool canBack, bool canForward)> historyChanged;                      // 目前文件的 ← →
+            std::function<std::filesystem::path()> rootFolder;        // 開啟的資料夾（其下的圖檔直接連結，不複製）
             std::function<void(int id)> showDocument;                 // 要開的檔案已在其他分頁：切到那個分頁
         };
 
@@ -60,6 +61,9 @@ namespace Features
         bool IsViewOnly() const;                     // 目前文件是圖片或 PDF（唯讀、沒有文字）
         std::wstring Text() const;
         std::optional<double> ScrollRatio() const;   // 0～1；還沒有捲軸時回傳 nullopt
+
+        void BeginFileDrag(std::filesystem::path const& path);   // 資料夾樹開始拖曳 path（EditorDrop.cpp）
+        void EndFileDrag();
 
         // ----- 多文件（EditorDocuments.cpp） -----
         void SwitchTo(int id);                        // 切到文件 id（沒有就建立空白文件）
@@ -112,6 +116,10 @@ namespace Features
         void ShowEmpty();
         void OnPreviewKeyDown(winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args);
         winrt::fire_and_forget PasteImage();
+        void OnDragOver(winrt::Microsoft::UI::Xaml::DragEventArgs const& args);
+        winrt::fire_and_forget OnDrop(winrt::Microsoft::UI::Xaml::DragEventArgs args);
+        void InsertImages(std::vector<std::filesystem::path> const& files);   // 在選取處插入圖檔的連結
+        int IndexAt(winrt::Windows::Foundation::Point point) const;           // 編輯框座標 → 字元位置
         Stash TakeActive();
         void RestoreActive(Stash stash);
         bool SaveLinks(std::filesystem::path const& file, std::wstring& saved, std::optional<std::filesystem::file_time_type>& time,
@@ -126,6 +134,8 @@ namespace Features
         Hooks m_hooks;
         winrt::Microsoft::UI::Xaml::Controls::ScrollViewer m_scroller{ nullptr };
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_recheckTimer{ nullptr };   // 對話框開著時延後檢查外部修改
+
+        std::filesystem::path m_dragPath;   // 正從資料夾樹拖曳的項目；空＝沒有
 
         // 作用中的文件
         int m_activeId{ 0 };

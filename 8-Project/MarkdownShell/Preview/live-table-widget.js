@@ -246,5 +246,5 @@ window.LiveTableWidget = (function () {
         return false;
     }
 
-    return { TableWidget, enter };
+    return { TableWidget, enter, editCell };
 })();
