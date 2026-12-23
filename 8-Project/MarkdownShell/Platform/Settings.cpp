@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Platform/Settings.h"
+#include "Core/PathUtil.h"
 #include "Core/TextFile.h"
 
 #include <ShlObj.h>
@@ -9,6 +10,8 @@ namespace Platform
 {
     namespace
     {
+        constexpr size_t MaxFolderTabs = 50;   // 太久沒開的資料夾就忘掉
+
         std::filesystem::path SettingsPath()
         {
             wil::unique_cotaskmem_string localAppData;
@@ -72,9 +75,24 @@ namespace Platform
         mcpEnabled = o.mcpEnabled;
     }
 
+    FolderTabs Settings::TabsOf(std::filesystem::path const& folder) const
+    {
+        auto it = std::ranges::find_if(folderTabs, [&](FolderTabs const& t) { return Core::SamePath(t.folder, folder); });
+        return it == folderTabs.end() ? FolderTabs{ .folder = folder.wstring() } : *it;
+    }
+
+    void Settings::RememberTabs(FolderTabs tabs)
+    {
+        std::erase_if(folderTabs, [&](FolderTabs const& t) { return Core::SamePath(t.folder, tabs.folder); });
+        if (tabs.folder.empty() || tabs.files.empty()) return;
+        folderTabs.insert(folderTabs.begin(), std::move(tabs));
+        if (folderTabs.size() > MaxFolderTabs) folderTabs.resize(MaxFolderTabs);
+    }
+
     Settings Settings::Load()
     {
         Settings s;
+        FolderTabs legacy;   // 舊版只記一組分頁（openTabs、activeTab），歸給上次的資料夾
         auto path = SettingsPath();
         std::error_code ec;
         if (path.empty() || !std::filesystem::exists(path, ec)) return s;
@@ -102,8 +120,14 @@ namespace Platform
             else if (key == L"appTheme") s.appTheme = value;
             else if (key == L"restoreLastFolder") s.restoreLastFolder = ToBool(value, s.restoreLastFolder);
             else if (key == L"restoreTabs") s.restoreTabs = ToBool(value, s.restoreTabs);
-            else if (key == L"openTabs") s.openTabs = SplitPaths(value);   // '|' 不會出現在 Windows 路徑中
-            else if (key == L"activeTab") s.activeTab = std::max(0, static_cast<int>(ToDouble(value, 0)));
+            else if (key == L"openTabs") legacy.files = SplitPaths(value);
+            else if (key == L"activeTab") legacy.active = std::max(0, static_cast<int>(ToDouble(value, 0)));
+            else if (key == L"folderTabs")   // 每個資料夾一行：資料夾|作用中索引|檔案|檔案…（'|' 不會出現在 Windows 路徑中）
+            {
+                auto parts = SplitPaths(value);
+                if (parts.size() < 3) continue;
+                s.folderTabs.push_back({ parts[0], { parts.begin() + 2, parts.end() }, std::max(0, static_cast<int>(ToDouble(parts[1], 0))) });
+            }
             else if (key == L"editorFontFamily") { if (!value.empty()) s.editorFontFamily = value; }
             else if (key == L"editorFontSize") s.editorFontSize = std::clamp(ToDouble(value, s.editorFontSize), 6.0, 48.0);
             else if (key == L"editorWrap") s.editorWrap = ToBool(value, s.editorWrap);
@@ -112,6 +136,11 @@ namespace Platform
             else if (key == L"agentFlash") s.agentFlash = ToBool(value, s.agentFlash);
             else if (key == L"agentShowUsage") s.agentShowUsage = ToBool(value, s.agentShowUsage);
             else if (key == L"mcpEnabled") s.mcpEnabled = ToBool(value, s.mcpEnabled);
+        }
+        if (!legacy.files.empty() && !s.lastFolder.empty() && s.TabsOf(s.lastFolder).files.empty())
+        {
+            legacy.folder = s.lastFolder;
+            s.RememberTabs(std::move(legacy));
         }
         return s;
     }
@@ -134,13 +163,15 @@ namespace Platform
         text += L"terminalTheme=" + terminalTheme + L"\r";
         text += L"terminalColors=" + terminalColors + L"\r";
         auto flag = [](bool b) { return std::wstring(b ? L"1" : L"0"); };
-        std::wstring tabs;
-        for (auto const& tab : openTabs) tabs += (tabs.empty() ? L"" : L"|") + tab;
         text += L"appTheme=" + appTheme + L"\r";
         text += L"restoreLastFolder=" + flag(restoreLastFolder) + L"\r";
         text += L"restoreTabs=" + flag(restoreTabs) + L"\r";
-        text += L"openTabs=" + tabs + L"\r";
-        text += L"activeTab=" + std::to_wstring(activeTab) + L"\r";
+        for (auto const& tabs : folderTabs)
+        {
+            text += L"folderTabs=" + tabs.folder + L"|" + std::to_wstring(tabs.active);
+            for (auto const& file : tabs.files) text += L"|" + file;
+            text += L"\r";
+        }
         text += L"editorFontFamily=" + editorFontFamily + L"\r";
         text += L"editorFontSize=" + std::to_wstring(static_cast<int>(editorFontSize)) + L"\r";
         text += L"editorWrap=" + flag(editorWrap) + L"\r";

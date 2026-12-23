@@ -203,7 +203,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 |---|---|
 | `App.xaml.*` | 程式進入點，建立 MainWindow |
 | `MainWindow.xaml(.h/.cpp)` | 版面（XAML）；建立各 Feature、接 Hooks、視窗標題列／關閉確認 |
-| `MainWindowTabs.cpp` | 分頁與文件的接線（開檔、關分頁、還原／儲存分頁）、套用設定（外觀、編輯器、終端機、Agent） |
+| `MainWindowTabs.cpp` | 分頁與文件的接線（開檔、關分頁、切換資料夾、還原／儲存各資料夾的分頁）、套用設定（外觀、編輯器、終端機、Agent） |
 | `SplitterBar.*` | 分隔條控制項（只設定滑鼠游標，拖曳邏輯在 `Features/Layout`） |
 | `pch.h` | 預先編譯標頭 |
 
@@ -216,9 +216,12 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Editor/Editor.*` | 目前文件：開啟、儲存、未儲存標記、視窗標題、字型外觀（圖片、PDF 也是一份文件，唯讀、沒有文字） |
 | `Editor/EditorDocuments.cpp` | 多文件（每個分頁一份，共用一個 TextBox）：切換、關閉確認、← → 歷史、路徑搬移／刪除 |
 | `Editor/EditorExternal.cpp` | 外部修改／刪除偵測與重新載入、由畫布提供內容的存檔（`SaveContent`）、預覽直接編輯的存檔（`SaveEdited`，磁碟版本已變時先詢問） |
-| `Editor/EditorPaste.cpp` | 編輯框 Ctrl+V 貼上剪貼簿的圖片 |
+| `Editor/EditorPaste.cpp` | 編輯框 Ctrl+V 貼上剪貼簿的圖片，或從檔案總管複製的圖檔 |
+| `Editor/EditorDrop.cpp` | 把圖檔拖進編輯框（資料夾樹、檔案總管）：座標換算字元位置、插入連結 |
+| `Editor/EditorLinks.cpp` | 改名／搬移後更新 Markdown 內的連結（開啟中的直接改，其餘在背景改寫） |
 | `Preview/Preview.*` | Markdown 預覽（WebView2）：繪製、捲動同步、本機檔案提供、連結處理 |
 | `Preview/PreviewEdit.cpp` | 預覽模式直接編輯：內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`）、貼上圖片 |
+| `Preview/PreviewDrop.cpp` | 把圖檔拖進預覽模式：XAML 接收拖放，位置交給頁面（`Preview/live-drop.js`）顯示插入線與插入 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
 | `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
 | `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、網頁與畫布的原始碼切換、分頁快捷鍵 |
@@ -238,7 +241,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 ### Ui
 | 檔案 | 職責 |
 |---|---|
-| `Ui/XamlHelpers.h` | `Weak()` 回呼包裝、`MakeIcon()`、在視覺樹中找元素 |
+| `Ui/XamlHelpers.*` | `Weak()` 回呼包裝、`MakeIcon()`、在視覺樹中找元素、`DroppedFilesAsync()` 讀取拖入的檔案 |
 | `Ui/Dialog.*` | `ShowDialogAsync()` 與「對話框開啟中」旗標 |
 | `Ui/WebViewHost.*` | WebView2 共用初始化（設定、虛擬主機、攔截站外導覽；可不帶本機頁面、自訂允許的網址開頭、Release 開放 DevTools）、網頁深淺色、本機檔案回應（`FileResponse`） |
 
@@ -246,7 +249,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | 檔案 | 職責 |
 |---|---|
 | `Platform/Shell.*` | Shell／檔案系統操作：選資料夾、選存檔位置、建立／搬移／回收、開啟檔案或網址、剪貼簿、特殊資料夾 |
-| `Platform/ClipboardImage.*` | 剪貼簿是否有圖片、讀成 PNG |
+| `Platform/ClipboardImage.*` | 剪貼簿是否有圖片、讀成 PNG；從檔案總管複製的檔案路徑 |
 | `Platform/FolderWatcher.*` | `ReadDirectoryChangesW` 監看（回呼在背景執行緒） |
 | `Platform/PseudoTerminal.*` | ConPTY 執行 PowerShell（回呼在背景執行緒） |
 | `Platform/Settings.*` | `%LOCALAPPDATA%\MarkdownShell\settings.ini` 讀寫（新增設定：欄位＋Load／Save／AssignPreferences） |
@@ -272,8 +275,10 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Core/CanvasFiles.*` | 畫布內檔案路徑的規則：基準資料夾（Obsidian vault）、解析、可加入的檔案清單 |
 | `Core/BinaryFile.*` | 整個二進位檔讀進記憶體（圖片用，不鎖檔）、寫入二進位檔 |
 | `Core/PastedImage.*` | 貼上的圖片存到文件旁的 `images/` 並產生 Markdown |
+| `Core/ImageLink.*` | 現有圖檔（拖入、複製）→ Markdown：資料夾內直接連結，其他的複製到 `images/` |
 | `Core/FileUrl.*` | 本機檔案 ↔ `https://files.example/` 網址、`file:///` 網址、Content-Type |
 | `Core/Embeds.*` | 找出 `![[名稱]]` 並解析成檔案網址（含快取） |
+| `Core/LinkUpdate.*` | 改名／搬移後改寫 Markdown 的相對連結與 `![[嵌入]]`（單一文字、整個資料夾）；連結網址編碼 `EncodeLinkPath` |
 | `Core/TextFile.*` | 文字檔讀寫（編碼與換行偵測、保留原格式） |
 | `Core/AgentEvent.*` | 解析 Claude Code hook／statusLine 的 JSON |
 | `Core/AgentState.*` | Agent 狀態機（Off／Idle／Working／NeedsYou／Done）與是否通知 |

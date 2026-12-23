@@ -25,20 +25,25 @@
 - [x] 4-C++Framework/1-輸出ps1：WinUI 3 專案產生器（2026-12-22）→ `History/2026-12-22-WinUI3專案產生器.md`
 - [x] 2-Tasks/9-Markdown 編輯：預覽模式直接編輯（仿 Obsidian Live Preview，2026-12-22）→ `History/2026-12-22-即時編輯.md`
 - [x] 2-Tasks/功能/1-複製貼上：Markdown 貼上截圖（2026-12-22）→ `History/2026-12-22-貼上圖片.md`
+- [x] 每個資料夾記住自己的分頁（2026-12-24）→ `History/2026-12-24-各資料夾的分頁.md`
+- [x] 改名／搬移時更新 Markdown 內的連結（2026-12-24）→ `History/2026-12-24-改名更新連結.md`
+- [x] 7-拖曳圖片到Markdown（2026-12-24）→ `History/2026-12-24-拖曳圖片到Markdown.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
 - 預覽模式（Ctrl+3）可直接編輯 Markdown：CodeMirror 6，游標碰到的元素才顯示符號；表格就地編輯、核取方塊可勾；停止輸入約 1 秒自動存檔（`Preview/live*.js`）。
 - 貼上圖片：編輯框與預覽模式（含表格儲存格）按 Ctrl+V，截圖存成筆記旁的 `images/Pasted image 日期時間.png`，插入 `![](images/...)`。
+- 拖入圖片：從資料夾樹或檔案總管拖圖檔到編輯框或預覽模式（含表格儲存格），在放開處插入連結；資料夾外的圖檔先複製到筆記旁的 `images/`；檔案總管複製圖檔後 Ctrl+V 相同（`Core/ImageLink`、`EditorDrop.cpp`、`PreviewDrop.cpp`）。
 - Markdown 預覽：編輯／分割／預覽三種模式（Ctrl+1/2/3），使用 markdown-it、highlight.js、Mermaid、KaTeX，GitHub 風格並跟隨系統深淺色，不需網路。
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
+- 改名／搬移檔案或資料夾時，自動更新開啟的資料夾內所有 `.md` 的相對連結與 `![[嵌入]]`（`Core/LinkUpdate`、`EditorLinks.cpp`）。
 - 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動；從資料夾樹拖檔案到終端機會插入 `@路徑 `（不按 Enter）。
 - UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
 - 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - PDF：樹上點 .pdf 在分頁中以 WebView2 內建 PDF 檢視器顯示（目錄、縮放、搜尋、列印），外部修改自動重新載入，`Features/PdfViewer`。
 - 網頁：樹上點 .html 在分頁中以網頁顯示（`Features/WebViewer`）：根目錄＝檔案所在資料夾、`https://site.example/` 提供檔案（fetch、ES module 可用）；站內換頁在同一分頁開檔（← → 跟著走）、站外交給瀏覽器；根目錄內檔案變更自動重新載入；`</>`／Ctrl+U 切原始碼、F5、F12。測試網站：`99-TestWeb/WebSite`、`98-TestWeb/WebSite`（Three.js＋Anime.js，WebGL／CDN）。
 - 畫布：樹上點 .canvas 或「新增畫布」（右鍵選單、樹上方按鈕、新分頁）在分頁中編輯（`Features/CanvasView`＋`Preview/canvas*.js`）：文字／筆記／圖片／網址卡片、群組、14 種圖形（流程圖、幾何、純文字、UML 類別）、可連接或獨立的箭頭、外框上多個連接點（矩形 16 個）、樣式面板、復原；四組工具列可停靠到八個位置，圖形與線條可直接拖到畫布；圖示單色、同大小；可將整份畫布匯出成 PNG；JSON Canvas 格式加上自訂欄位；停止操作約 1 秒自動存檔，切換分頁與關閉時也存；`</>`／Ctrl+U 切原始碼。
-- 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；重開 App 還原分頁。終端機仍在右下。
+- 分頁：Content 區（右上）有分頁列（TabView），每個分頁一份文件、各自 ← → 歷史；＋／Ctrl+T 新分頁（捷徑頁）、Ctrl+W 關閉、Ctrl+點選開新分頁；每個資料夾記住自己的分頁，切換資料夾或重開 App 時還原。終端機仍在右下。
 - 設定分頁（齒輪／Ctrl+,，不是彈出視窗）：一般（深淺色、啟動行為）、編輯器、終端機、Claude Code；改了立即套用並存檔。
 - Claude Code 監控：終端機裡的 `claude` 透過 hooks／statusLine → `AgentBridge.exe` → named pipe 回報；狀態列左側顯示 就緒／執行中／需要你／已完成與 5h／7d 額度；不在前景時閃工作列＋Windows 通知。不修改 `~/.claude/settings.json`（用 `--settings`）。
 - MCP（Lua 工具）：App 終端機的 `claude` 自動帶 `--mcp-config`，經 `AgentBridge.exe mcp` 連上 App 的 MCP 伺服器 `markdown-shell`；工具是 Lua 5.4 腳本（內建 7 個：get_workspace、read／replace／save_active_document、open_file、search_notes、show_status），使用者工具放 `%LOCALAPPDATA%\MarkdownShell\mcp-tools`，存檔即生效。Lua 檔案存取限開啟的資料夾，外部指令可用。API 文件 `8-Project/MarkdownShell/Mcp/README.md`。
@@ -47,6 +52,8 @@
 - 專案產生器：`4-C++Framework/createWinUI3.ps1 <目錄> [-Name 名稱]` 產生乾淨骨架＋示範 Feature；共用層與 vcxproj 取自 `8-Project`，其餘在 `4-C++Framework/template/`。
 
 ## 下一步
+- 使用者從真正的檔案總管拖圖片到編輯框與預覽模式試手感（Debug、Release 都已含；已安裝的 2026.12.24 版不含，需重新製作安裝程式）。
+- 使用者試切換資料夾時的分頁還原、改名時更新連結；已安裝版本為 2026.12.24（2026-12-24 重新製作並安裝，舊版 2026.12.23 已移除），含這兩個功能。
 - 使用者用真正的截圖工具（Win+Shift+S）試貼上圖片（Debug、Release 都已含）。
 - 分支 `canvas-connectors-winui3-generator` 已 push（2026-12-22，含畫布連接點、WinUI 3 專案產生器、即時編輯），尚未開 PR 合併到 `main`。
 - 使用者試預覽模式直接編輯的手感：注音輸入、表格（Tab／Enter、滑過時的 +）、連結點一下就開啟是否合意（Debug、Release 都已含）。

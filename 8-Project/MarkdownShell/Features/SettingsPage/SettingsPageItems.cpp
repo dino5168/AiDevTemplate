@@ -30,7 +30,7 @@ namespace Features
             [](Settings& s, int i) { s.appTheme = ThemeName(i); });
         AddHeading(panel, L"啟動");
         AddToggle(panel, L"開啟上次的資料夾", L"啟動時自動開啟上次關閉前的資料夾。", &Settings::restoreLastFolder);
-        AddToggle(panel, L"還原分頁", L"啟動時重新開啟上次的檔案分頁（需同時開啟上次的資料夾）。", &Settings::restoreTabs);
+        AddToggle(panel, L"還原分頁", L"每個資料夾記住自己的檔案分頁，啟動或切換資料夾時重新開啟。關閉時，切換資料夾會保留目前的分頁。", &Settings::restoreTabs);
     }
 
     void SettingsPage::BuildEditor()

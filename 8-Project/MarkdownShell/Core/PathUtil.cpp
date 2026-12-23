@@ -20,6 +20,14 @@ namespace Core
         return !rel.empty() && *rel.begin() != L"..";
     }
 
+    fs::path MovedPath(fs::path const& file, fs::path const& from, fs::path const& to)
+    {
+        if (file.empty()) return file;
+        if (SamePath(file, from)) return to;
+        if (IsUnder(file, from)) return to / file.lexically_relative(from);
+        return file;
+    }
+
     std::wstring DisplayName(fs::path const& p)
     {
         auto name = p.filename().wstring();

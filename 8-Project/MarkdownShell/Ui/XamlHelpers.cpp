@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Ui/XamlHelpers.h"
 
+#include <winrt/Windows.Storage.h>
+
 using namespace winrt::Microsoft::UI::Xaml;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
 
@@ -13,6 +15,25 @@ namespace Ui
         icon.FontFamily(iconFont);
         icon.Glyph(glyph);
         return icon;
+    }
+
+    winrt::Windows::Foundation::IAsyncOperation<winrt::Windows::Foundation::Collections::IVectorView<winrt::hstring>> DroppedFilesAsync(DragEventArgs args)
+    {
+        auto files = winrt::single_threaded_vector<winrt::hstring>();
+        auto deferral = args.GetDeferral();
+        try
+        {
+            for (auto const& item : co_await args.DataView().GetStorageItemsAsync())
+            {
+                if (!item.Path().empty()) files.Append(item.Path());   // 沒有路徑的是虛擬項目（例如壓縮檔內的檔案）
+            }
+        }
+        catch (winrt::hresult_error const&)
+        {
+            files.Clear();
+        }
+        deferral.Complete();
+        co_return files.GetView();
     }
 
     TextBlock FindTextBlock(DependencyObject const& root, std::wstring_view text)

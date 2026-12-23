@@ -323,7 +323,7 @@
                             <ColumnDefinition x:Name="PreviewSplitterColumn" Width="9" />
                             <ColumnDefinition x:Name="PreviewColumn" Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="Editor" Grid.Column="0"
+                        <TextBox x:Name="Editor" Grid.Column="0" AllowDrop="True"
                                  AcceptsReturn="True" TextWrapping="Wrap" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
                                  IsReadOnly="True" FontFamily="{StaticResource MonoFont}" FontSize="14"
                                  PlaceholderText="從左側資料夾樹點選一個 Markdown 檔案開始編輯…"
@@ -334,11 +334,14 @@
                         </local:SplitterBar>
                         <Border x:Name="PreviewHost" Grid.Column="2" CornerRadius="4" BorderThickness="1"
                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
-                            <Grid>
+                            <Grid x:Name="PreviewDropHost" AllowDrop="True">
                                 <WebView2 x:Name="Preview" />
                                 <TextBlock x:Name="PreviewMessage" Visibility="Collapsed" TextWrapping="Wrap" Margin="16"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <!-- 從樹拖曳圖檔時才顯示（WebView2 不會把拖放交給 XAML） -->
+                                <Border x:Name="PreviewDropZone" Visibility="Collapsed" AllowDrop="True" Background="Transparent"
+                                        BorderThickness="2" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" />
                             </Grid>
                         </Border>
                     </Grid>

@@ -74,6 +74,7 @@ namespace winrt::MarkdownShell::implementation
             .scrolled = [this] { m_preview->SyncScroll(); },
             .infoChanged = [this](int id, fs::path const& file, bool dirty) { m_tabs->SetDocumentInfo(id, file, dirty); },
             .historyChanged = [this](bool canBack, bool canForward) { m_tabs->SetHistory(canBack, canForward); },
+            .rootFolder = [this] { return m_fileTree->Root(); },
             .showDocument = [this](int id) { m_tabs->Select(id); } });
 
         m_layout = Features::Layout::Create({
@@ -154,6 +155,7 @@ namespace winrt::MarkdownShell::implementation
                 m_tabs->ShowSource(m_tabs->ActiveId(), true);
             },
             .status = status,
+            .folderPicked = [this](fs::path const& folder) { SwitchFolder(folder); },
             .folderOpened = [this](fs::path const& root, bool changed)
             {
                 m_preview->SetRoot(root);
@@ -171,8 +173,10 @@ namespace winrt::MarkdownShell::implementation
             },
             .pathMoved = [this](fs::path const& from, fs::path const& to)
             {
+                m_preview->Flush();   // 還沒存的編輯先交給編輯器，才不會蓋掉更新後的連結
                 m_preview->ClearCache();
                 m_editor->OnPathMoved(from, to);
+                m_editor->UpdateLinks(m_fileTree->Root(), from, to);
             },
             .pathDeleted = [this](fs::path const& path) { m_editor->OnPathDeleted(path); },
             .unsavedFileUnder = [this](fs::path const& path) { return m_editor->UnsavedFileUnder(path); },
@@ -190,11 +194,15 @@ namespace winrt::MarkdownShell::implementation
             {
                 m_terminal->BeginFileDrag(path);
                 m_canvas->BeginFileDrag(path);
+                m_editor->BeginFileDrag(path);
+                m_preview->BeginFileDrag(path);
             },
             .dragEnded = [this]
             {
                 m_terminal->EndFileDrag();
                 m_canvas->EndFileDrag();
+                m_editor->EndFileDrag();
+                m_preview->EndFileDrag();
             } });
 
         m_settingsPage = Features::SettingsPage::Create({ SettingsHost() }, {
@@ -264,16 +272,6 @@ namespace winrt::MarkdownShell::implementation
         {
             if (auto self = weak.get()) self->OnClosed();
         });
-    }
-
-    fire_and_forget MainWindow::HandleCloseRequest()
-    {
-        auto strong = get_strong();
-        if (co_await m_editor->ConfirmDiscardAllAsync())
-        {
-            m_forceClose = true;
-            Close();
-        }
     }
 
     void MainWindow::OnClosed()

@@ -14,6 +14,9 @@
         if (host) host.postMessage(msg);
     }
 
+    // 主程式以視窗的比例傳位置（頁面可能有縮放）
+    const pointOf = msg => typeof msg.x === 'number' ? { x: msg.x * window.innerWidth, y: msg.y * window.innerHeight } : null;
+
     // 預覽模式的 Markdown 直接編輯；分割模式與其他文字檔只顯示
     const isLive = () => state.kind === 'markdown' && state.editable;
 
@@ -101,7 +104,9 @@
             } else if (msg.type === 'context') {
                 live.setContext(msg.embeds || {}, msg.docBase || 'about:blank');
             } else if (msg.type === 'insertText') {
-                live.insertText(msg.path, msg.text);
+                live.insertText(msg.path, msg.text, pointOf(msg));
+            } else if (msg.type === 'dropCursor') {
+                live.showDropCursor(pointOf(msg));
             } else if (msg.type === 'scroll') {
                 scrollToRatio(msg.ratio);
             }

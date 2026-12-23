@@ -21,6 +21,23 @@ namespace Platform
         }
     }
 
+    std::vector<std::filesystem::path> ClipboardFiles()
+    {
+        std::vector<std::filesystem::path> files;
+        if (!IsClipboardFormatAvailable(CF_HDROP) || IsClipboardFormatAvailable(CF_UNICODETEXT) || ClipboardHasImage()) return files;
+        if (!OpenClipboard(nullptr)) return files;   // 被其他程式佔用
+        auto close = wil::scope_exit([] { CloseClipboard(); });
+        auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+        UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0) : 0;
+        for (UINT i = 0; i < count; ++i)
+        {
+            std::wstring path(DragQueryFileW(drop, i, nullptr, 0), L'\0');
+            DragQueryFileW(drop, i, path.data(), static_cast<UINT>(path.size()) + 1);
+            files.emplace_back(std::move(path));
+        }
+        return files;
+    }
+
     bool ClipboardHasImage()
     {
         try

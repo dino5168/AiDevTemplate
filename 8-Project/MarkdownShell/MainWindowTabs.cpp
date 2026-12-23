@@ -24,7 +24,7 @@ namespace winrt::MarkdownShell::implementation
 
     void MainWindow::CreatePreview()
     {
-        m_preview = Features::Preview::Create({ Preview(), PreviewMessage() }, {
+        m_preview = Features::Preview::Create({ Preview(), PreviewMessage(), PreviewDropHost(), PreviewDropZone() }, {
             .document = [this] { return Features::Preview::Document{ m_editor->CurrentFile(), m_editor->Text() }; },
             .scrollRatio = [this] { return m_editor->ScrollRatio(); },
             .openFile = [this](fs::path const& path) { OpenFile(path, false); },
@@ -76,20 +76,60 @@ namespace winrt::MarkdownShell::implementation
         m_tabs->Remove(id);
     }
 
+    fire_and_forget MainWindow::HandleCloseRequest()
+    {
+        auto strong = get_strong();
+        if (co_await m_editor->ConfirmDiscardAllAsync())
+        {
+            m_forceClose = true;
+            Close();
+        }
+    }
+
+    // 使用者選了資料夾：每個資料夾有自己的一組分頁，先收起目前這組再還原新資料夾的。
+    // 關閉「還原分頁」時分頁不跟著資料夾走，維持原樣。
+    fire_and_forget MainWindow::SwitchFolder(fs::path folder)
+    {
+        auto strong = get_strong();
+        bool swapTabs = m_settings.restoreTabs && !Core::SamePath(folder, m_fileTree->Root());
+        if (swapTabs && !m_fileTree->Root().empty())
+        {
+            m_canvas->Flush();
+            m_preview->Flush();
+            if (!co_await m_editor->ConfirmDiscardAllAsync()) co_return;   // 取消：留在原本的資料夾
+            SaveTabs();
+            m_settings.Save();
+
+            auto old = m_tabs->DocumentIds();
+            m_tabs->NewTab();   // 先切到空白分頁，逐一關閉時才不會輪流載入相鄰的文件
+            for (int id : old)
+            {
+                m_editor->Drop(id);
+                m_tabs->Remove(id);
+            }
+        }
+        m_fileTree->OpenFolder(folder);
+        if (swapTabs) RestoreTabs();
+    }
+
+    // 開啟目前資料夾記住的分頁；至少會有一個分頁
     void MainWindow::RestoreTabs()
     {
         int activeId = 0;
         if (m_settings.restoreTabs && !m_fileTree->Root().empty())
         {
+            auto tabs = m_settings.TabsOf(m_fileTree->Root());
             int index = 0;
-            for (auto const& file : m_settings.openTabs)
+            for (auto const& file : tabs.files)
             {
                 std::error_code ec;
                 if (fs::is_regular_file(file, ec) && !m_editor->DocumentWith(file))
                 {
-                    int id = m_tabs->NewTab();
+                    int id = m_tabs->ActiveId();
+                    bool blank = id != 0 && !m_tabs->IsSettings(id) && m_editor->CurrentFile().empty();
+                    if (!blank) id = m_tabs->NewTab();
                     m_editor->OpenFile(file);   // 沒有未儲存的變更，會同步載入
-                    if (index == m_settings.activeTab) activeId = id;
+                    if (index == tabs.active) activeId = id;
                 }
                 ++index;
             }
@@ -98,17 +138,19 @@ namespace winrt::MarkdownShell::implementation
         else if (activeId != 0) m_tabs->Select(activeId);
     }
 
+    // 記住目前資料夾的分頁（寫入設定檔由呼叫端決定）
     void MainWindow::SaveTabs()
     {
-        m_settings.openTabs.clear();
-        m_settings.activeTab = 0;
+        if (!m_settings.restoreTabs || m_fileTree->Root().empty()) return;
+        Platform::FolderTabs tabs{ .folder = m_fileTree->Root().wstring() };
         for (int id : m_tabs->DocumentIds())
         {
             auto file = m_editor->FileOf(id);
             if (file.empty()) continue;
-            if (id == m_tabs->ActiveId()) m_settings.activeTab = static_cast<int>(m_settings.openTabs.size());
-            m_settings.openTabs.push_back(file.wstring());
+            if (id == m_tabs->ActiveId()) tabs.active = static_cast<int>(tabs.files.size());
+            tabs.files.push_back(file.wstring());
         }
+        m_settings.RememberTabs(std::move(tabs));
     }
 
     void MainWindow::ApplySettings(Platform::Settings const& preferences, bool save)

@@ -33,6 +33,9 @@ namespace Features
             self.m_hooks.textEdited();
         }));
         m_views.editor.PreviewKeyDown(Ui::Weak(this, [](Editor& self, auto&&, Input::KeyRoutedEventArgs const& args) { self.OnPreviewKeyDown(args); }));
+        // handledEventsToo：TextBox 內建的拖放處理可能先標記為已處理
+        m_views.editor.AddHandler(UIElement::DragOverEvent(), box_value(DragEventHandler(Ui::Weak(this, [](Editor& self, auto&&, DragEventArgs const& args) { self.OnDragOver(args); }))), true);
+        m_views.editor.AddHandler(UIElement::DropEvent(), box_value(DragEventHandler(Ui::Weak(this, [](Editor& self, auto&&, DragEventArgs const& args) { self.OnDrop(args); }))), true);
         m_views.editor.Loaded(Ui::Weak(this, [](Editor& self, auto&&, auto&&)
         {
             if (self.m_scroller) return;

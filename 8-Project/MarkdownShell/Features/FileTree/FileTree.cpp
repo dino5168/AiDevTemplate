@@ -100,7 +100,7 @@ namespace Features
         auto self = shared_from_this();
         auto picked = Platform::PickFolder(m_views.owner, m_root);
         if (!picked) m_hooks.status(picked.error());
-        else if (*picked) OpenFolder(**picked);
+        else if (*picked) m_hooks.folderPicked(**picked);
         co_return;
     }
 

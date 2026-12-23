@@ -44,6 +44,7 @@ namespace Features
         m_saveTimer.Interval(SaveDelay);
         m_saveTimer.IsRepeating(false);
         m_saveTimer.Tick(Ui::Weak(this, [](Preview& self, auto&&, auto&&) { self.Flush(); }));
+        AttachDrop();
     }
 
     fire_and_forget Preview::Initialize()

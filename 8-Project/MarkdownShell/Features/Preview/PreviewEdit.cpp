@@ -29,6 +29,11 @@ namespace Features
     fire_and_forget Preview::PasteImage(fs::path file)
     {
         auto self = shared_from_this();
+        if (auto files = Platform::ClipboardFiles(); !files.empty())
+        {
+            InsertImages(file, files, std::nullopt);
+            co_return;
+        }
         auto png = co_await Platform::ReadClipboardPngAsync();
         if (file.empty() || file != m_liveFile) co_return;   // 讀取期間切換了文件
         if (!png)
@@ -42,11 +47,7 @@ namespace Features
             m_hooks.status(L"貼上圖片失敗：" + markdown.error());
             co_return;
         }
-        JsonObject msg;
-        msg.SetNamedValue(L"type", JsonValue::CreateStringValue(L"insertText"));
-        msg.SetNamedValue(L"path", JsonValue::CreateStringValue(file.wstring()));
-        msg.SetNamedValue(L"text", JsonValue::CreateStringValue(*markdown));
-        m_views.view.CoreWebView2().PostWebMessageAsJson(msg.Stringify());
+        PostInsert(file, *markdown, std::nullopt);
         m_hooks.status(L"已貼上圖片，存到 " + (file.parent_path() / L"images").wstring());
     }
 

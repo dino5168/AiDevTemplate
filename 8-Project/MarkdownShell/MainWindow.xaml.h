@@ -1,6 +1,6 @@
 #pragma once
 // 職責：主視窗。MainWindow.xaml.cpp：建立各 Feature、把 XAML 元素交給它們、接 Hooks；標題列、關閉確認。
-//       MainWindowTabs.cpp：分頁與文件的接線（依類型顯示文件、畫布、開檔、關分頁、還原分頁）、套用設定、設定檔讀寫。
+//       MainWindowTabs.cpp：分頁與文件的接線（依類型顯示文件、畫布、開檔、關分頁、切換資料夾、各資料夾的分頁）、套用設定、設定檔讀寫。
 // 依賴：Features/*、Platform/Settings、Ui/WebViewHost
 
 #include "MainWindow.g.h"
@@ -30,7 +30,6 @@ namespace winrt::MarkdownShell::implementation
         void SetupWindow();
         void CreateFeatures();
         void OnClosed();
-        winrt::fire_and_forget HandleCloseRequest();
         void ShowStatus(std::wstring const& text);
 
         // MainWindowTabs.cpp
@@ -39,6 +38,8 @@ namespace winrt::MarkdownShell::implementation
         void ShowDocument(bool resetScroll);
         void OpenFile(std::filesystem::path const& path, bool newTab);
         winrt::fire_and_forget CloseTab(int id, bool isSettings);
+        winrt::fire_and_forget HandleCloseRequest();
+        winrt::fire_and_forget SwitchFolder(std::filesystem::path folder);
         void RestoreTabs();
         void SaveTabs();
         void ApplySettings(Platform::Settings const& preferences, bool save);
