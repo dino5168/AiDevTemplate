@@ -223,7 +223,7 @@ pwsh -NoProfile -File C:\1-MyTools\Markdown-Shell\8-Project\tools\Check-CppRules
 | `Preview/PreviewEdit.cpp` | 預覽模式直接編輯：內容合併後自動存檔（經 Hook 交給 Editor，頁面端是 `Preview/live*.js`）、貼上圖片 |
 | `Preview/PreviewDrop.cpp` | 把圖檔拖進預覽模式：XAML 接收拖放，位置交給頁面（`Preview/live-drop.js`）顯示插入線與插入 |
 | `Terminal/Terminal.*` | 終端機：xterm.js（WebView2）與 ConPTY 之間的訊息、shell 啟動／重啟、從樹拖入檔案插入 @路徑 |
-| `Layout/Layout.*` | 三個分隔條拖曳、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
+| `Layout/Layout.*` | 三個分隔條拖曳、左側面板摺疊、編輯／分割／預覽模式、面板大小（底部列左段與樹同寬） |
 | `Tabs/Tabs.*` | Content 區分頁列（TabView）、← →、依分頁切換內容面板（文字檔／圖片／PDF／網頁／畫布／新分頁／設定）、網頁與畫布的原始碼切換、分頁快捷鍵 |
 | `ImageViewer/ImageViewer.*` | 圖片分頁：背景讀檔、符合視窗／100%、Ctrl+滾輪縮放、尺寸與縮放資訊 |
 | `PdfViewer/PdfViewer.*` | PDF 分頁：WebView2 內建 PDF 檢視器（file:/// 導覽）、延遲初始化、網址連結交給瀏覽器 |

@@ -110,6 +110,7 @@ namespace Platform
             auto value = line.substr(eq + 1);
             if (key == L"lastFolder") s.lastFolder = value;
             else if (key == L"treeWidth") s.treeWidth = ToDouble(value, s.treeWidth);
+            else if (key == L"treeCollapsed") s.treeCollapsed = ToBool(value, s.treeCollapsed);
             else if (key == L"shellHeight") s.shellHeight = ToDouble(value, s.shellHeight);
             else if (key == L"previewMode") s.previewMode = std::clamp(static_cast<int>(ToDouble(value, s.previewMode)), 0, 2);
             else if (key == L"previewRatio") s.previewRatio = std::clamp(ToDouble(value, 50) / 100.0, 0.15, 0.85);
@@ -155,6 +156,7 @@ namespace Platform
         std::wstring text;
         text += L"lastFolder=" + lastFolder + L"\r";
         text += L"treeWidth=" + std::to_wstring(static_cast<int>(treeWidth)) + L"\r";
+        text += L"treeCollapsed=" + std::wstring(treeCollapsed ? L"1" : L"0") + L"\r";
         text += L"shellHeight=" + std::to_wstring(static_cast<int>(shellHeight)) + L"\r";
         text += L"previewMode=" + std::to_wstring(previewMode) + L"\r";
         text += L"previewRatio=" + std::to_wstring(static_cast<int>(previewRatio * 100 + 0.5)) + L"\r";

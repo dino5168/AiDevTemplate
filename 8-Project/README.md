@@ -12,8 +12,8 @@ C++/WinRT + WinUI 3（Windows App SDK 1.7）桌面程式。版面依照 `1-Plan/
 
 ## UI 風格（仿 Obsidian）
 
-- 最左側 Ribbon：開啟資料夾（Ctrl+O）、儲存（Ctrl+S）、啟動 Claude Code；檔案總管上方：新增檔案（Ctrl+N）、新增資料夾、重新整理（F5）、全部摺疊；編輯器右上：編輯／分割／預覽。
-- 底部列：左段（與資料夾樹同寬）顯示資料夾名稱與設定齒輪；右段是狀態列。
+- 最左側 Ribbon：摺疊／展開左側面板（重開 App 會記住）、開啟資料夾（Ctrl+O）、儲存（Ctrl+S）、啟動 Claude Code；檔案總管上方：新增檔案（Ctrl+N）、新增資料夾、重新整理（F5）、全部摺疊；編輯器右上：編輯／分割／預覽。
+- 底部列：左段（與資料夾樹同寬，摺疊時依內容縮短）顯示資料夾名稱與設定齒輪；右段是狀態列。
 - 按鈕只放圖示，說明與快捷鍵放在 ToolTip。資料夾樹不顯示檔案圖示。
 - 圖示庫：[Lucide](https://lucide.dev)（Obsidian 使用的同一套，ISC 授權），字型 `Assets/Fonts/lucide.ttf`（lucide-static 0.460.0），建置後複製到 exe 旁的 `Assets\`。
   - XAML：`<FontIcon Style="{StaticResource IconStyle}" Glyph="&#xE247;" />`；C++：`Ui::MakeIcon(L"\uE247")`。

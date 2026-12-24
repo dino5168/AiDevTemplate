@@ -28,6 +28,7 @@
 - [x] 每個資料夾記住自己的分頁（2026-12-24）→ `History/2026-12-24-各資料夾的分頁.md`
 - [x] 改名／搬移時更新 Markdown 內的連結（2026-12-24）→ `History/2026-12-24-改名更新連結.md`
 - [x] 7-拖曳圖片到Markdown（2026-12-24）→ `History/2026-12-24-拖曳圖片到Markdown.md`
+- [x] 2-Tasks/功能/2-左側開合：Ribbon 按鈕摺疊左側面板（2026-12-24）→ `History/2026-12-24-左側開合.md`
 
 ## 現況
 - 三區版面、分隔條可拖曳、資料夾樹、編輯／儲存都可使用；Debug／Release x64 都能建置；語言標準 C++23（VS 18／v145）。
@@ -38,7 +39,7 @@
 - 檔案管理：右鍵選單（新增、重新命名 F2、刪除 Delete 到資源回收筒、檔案總管、複製路徑、在終端機開啟）、拖曳搬移、`ReadDirectoryChangesW` 監看。
 - 改名／搬移檔案或資料夾時，自動更新開啟的資料夾內所有 `.md` 的相對連結與 `![[嵌入]]`（`Core/LinkUpdate`、`EditorLinks.cpp`）。
 - 終端機：ConPTY（`Platform::PseudoTerminal`）＋ xterm.js 6（WebView2，`Terminal/`），支援 ANSI 色彩、vim 等互動程式、PSReadLine、中文寬字元；複製／貼上（Ctrl+C 有選取時複製、Ctrl+V、右鍵）；shell 結束後按 Enter 重新啟動；從資料夾樹拖檔案到終端機會插入 `@路徑 `（不按 Enter）。
-- UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
+- UI（仿 Obsidian）：啟動最大化；自訂標題列；左側 Ribbon（最上方按鈕可摺疊／展開資料夾樹，重開 App 會記住）、檔案總管圖示列；底部列左段＝資料夾名稱＋設定齒輪（與樹同寬）、右段＝狀態列；按鈕只用圖示＋ToolTip；圖示庫 Lucide（`Assets/Fonts/lucide.ttf`）。
 - 圖片：樹上點 png／jpg／gif／bmp／webp…在分頁中顯示（符合視窗、Ctrl+滾輪縮放、雙擊 100%），`Features/ImageViewer`。
 - PDF：樹上點 .pdf 在分頁中以 WebView2 內建 PDF 檢視器顯示（目錄、縮放、搜尋、列印），外部修改自動重新載入，`Features/PdfViewer`。
 - 網頁：樹上點 .html 在分頁中以網頁顯示（`Features/WebViewer`）：根目錄＝檔案所在資料夾、`https://site.example/` 提供檔案（fetch、ES module 可用）；站內換頁在同一分頁開檔（← → 跟著走）、站外交給瀏覽器；根目錄內檔案變更自動重新載入；`</>`／Ctrl+U 切原始碼、F5、F12。測試網站：`99-TestWeb/WebSite`、`98-TestWeb/WebSite`（Three.js＋Anime.js，WebGL／CDN）。
@@ -52,6 +53,7 @@
 - 專案產生器：`4-C++Framework/createWinUI3.ps1 <目錄> [-Name 名稱]` 產生乾淨骨架＋示範 Feature；共用層與 vcxproj 取自 `8-Project`，其餘在 `4-C++Framework/template/`。
 
 ## 下一步
+- 使用者試左側面板摺疊；其中「摺疊時按 Ctrl+N 或新分頁的新增檔案／畫布，面板自動展開並就地命名」沒有實測（Debug、Release 都已含）。
 - 使用者從真正的檔案總管拖圖片到編輯框與預覽模式試手感（Debug、Release 都已含；已安裝的 2026.12.24 版不含，需重新製作安裝程式）。
 - 使用者試切換資料夾時的分頁還原、改名時更新連結；已安裝版本為 2026.12.24（2026-12-24 重新製作並安裝，舊版 2026.12.23 已移除），含這兩個功能。
 - 使用者用真正的截圖工具（Win+Shift+S）試貼上圖片（Debug、Release 都已含）。

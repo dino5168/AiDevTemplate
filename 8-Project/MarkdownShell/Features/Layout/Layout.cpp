@@ -10,6 +10,7 @@ using namespace winrt::Microsoft::UI::Xaml::Input;
 namespace
 {
     constexpr double MinTreeWidth = 140;
+    constexpr double MaxCollapsedStatusWidth = 260;   // 摺疊後底部列左段的上限（資料夾名稱可能很長）
     constexpr double MinEditorWidth = 320;
     constexpr double MinShellHeight = 90;
     constexpr double MinEditorHeight = 120;
@@ -33,7 +34,9 @@ namespace Features
 
     void Layout::Attach()
     {
-        SetTreeWidth(std::max(MinTreeWidth, m_state.treeWidth));
+        m_state.treeWidth = std::max(MinTreeWidth, m_state.treeWidth);
+        SetTreeCollapsed(m_state.treeCollapsed);
+        m_views.treeToggle.Click(Ui::Weak(this, [](Layout& self, auto&&, auto&&) { self.SetTreeCollapsed(!self.m_state.treeCollapsed); }));
         m_views.shellRow.Height(GridLengthHelper::FromPixels(std::max(MinShellHeight, m_state.shellHeight)));
 
         for (auto const& splitter : { m_views.treeSplitter, m_views.shellSplitter, m_views.previewSplitter })
@@ -102,13 +105,31 @@ namespace Features
     Layout::State Layout::Current() const
     {
         State s = m_state;
-        s.treeWidth = m_views.treeColumn.ActualWidth();
         s.shellHeight = m_views.shellRow.ActualHeight();
         return s;
     }
 
+    void Layout::SetTreeCollapsed(bool collapsed)
+    {
+        m_state.treeCollapsed = collapsed;
+        auto visibility = collapsed ? Visibility::Collapsed : Visibility::Visible;
+        m_views.treePanel.Visibility(visibility);
+        m_views.treeSplitter.Visibility(visibility);
+        if (!collapsed)
+        {
+            m_views.statusTreeColumn.MaxWidth(std::numeric_limits<double>::infinity());
+            SetTreeWidth(m_state.treeWidth);
+            return;
+        }
+        // 底部列左段改為依內容調整寬度，摺疊後仍看得到資料夾名稱、按得到設定
+        m_views.treeColumn.Width(GridLengthHelper::FromPixels(0));
+        m_views.statusTreeColumn.MaxWidth(MaxCollapsedStatusWidth);
+        m_views.statusTreeColumn.Width(GridLengthHelper::Auto());
+    }
+
     void Layout::SetTreeWidth(double width)
     {
+        m_state.treeWidth = width;
         m_views.treeColumn.Width(GridLengthHelper::FromPixels(width));
         m_views.statusTreeColumn.Width(GridLengthHelper::FromPixels(width));
     }

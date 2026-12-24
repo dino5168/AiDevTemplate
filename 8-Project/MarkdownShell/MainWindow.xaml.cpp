@@ -81,12 +81,14 @@ namespace winrt::MarkdownShell::implementation
             .mainGrid = MainGrid(), .rightGrid = RightGrid(), .editorArea = EditorArea(),
             .treeColumn = TreeColumn(), .statusTreeColumn = StatusTreeColumn(), .editorColumn = EditorColumn(),
             .previewSplitterColumn = PreviewSplitterColumn(), .previewColumn = PreviewColumn(), .shellRow = ShellRow(),
+            .treePanel = TreePanel(), .treeToggle = TreeToggleButton(),
             .treeSplitter = VerticalSplitter(), .shellSplitter = HorizontalSplitter(), .previewSplitter = PreviewSplitter(),
             .editor = Editor(), .previewHost = PreviewHost(),
             .modeEdit = ModeEditButton(), .modeSplit = ModeSplitButton(), .modePreview = ModePreviewButton() },
             { .viewModeChanged = [this](int mode) { m_preview->SetViewMode(mode); } },
             { m_settings.treeWidth, m_settings.shellHeight,
-              m_settings.startupViewMode >= 0 ? m_settings.startupViewMode : m_settings.previewMode, m_settings.previewRatio });
+              m_settings.startupViewMode >= 0 ? m_settings.startupViewMode : m_settings.previewMode, m_settings.previewRatio,
+              m_settings.treeCollapsed });
 
         m_terminal = Features::Terminal::Create({ TerminalView(), TerminalMessage(), ShellTitle(), ShellClearButton(), ShellRestartButton(),
             TerminalDropZone(), TerminalDropText() }, {
@@ -155,6 +157,7 @@ namespace winrt::MarkdownShell::implementation
                 m_tabs->ShowSource(m_tabs->ActiveId(), true);
             },
             .status = status,
+            .showTree = [this] { m_layout->SetTreeCollapsed(false); },
             .folderPicked = [this](fs::path const& folder) { SwitchFolder(folder); },
             .folderOpened = [this](fs::path const& root, bool changed)
             {
@@ -278,6 +281,7 @@ namespace winrt::MarkdownShell::implementation
     {
         auto layout = m_layout->Current();
         m_settings.treeWidth = layout.treeWidth;
+        m_settings.treeCollapsed = layout.treeCollapsed;
         m_settings.shellHeight = layout.shellHeight;
         m_settings.previewMode = layout.viewMode;
         m_settings.previewRatio = layout.previewRatio;

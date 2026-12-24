@@ -36,6 +36,10 @@
         <Grid x:Name="Ribbon" Grid.Row="1" Grid.RowSpan="2" Width="44" Padding="0,4"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
             <StackPanel Spacing="4" VerticalAlignment="Top">
+                <Button x:Name="TreeToggleButton" Style="{StaticResource RibbonButtonStyle}"
+                        ToolTipService.ToolTip="摺疊／展開左側面板" ToolTipService.Placement="Right" AutomationProperties.Name="摺疊／展開左側面板">
+                    <FontIcon Style="{StaticResource IconStyle}" FontSize="18" Glyph="&#xE12E;" />
+                </Button>
                 <Button x:Name="OpenFolderButton" Style="{StaticResource RibbonButtonStyle}"
                         ToolTipService.ToolTip="開啟資料夾 (Ctrl+O)" ToolTipService.Placement="Right" AutomationProperties.Name="開啟資料夾">
                     <FontIcon Style="{StaticResource IconStyle}" FontSize="18" Glyph="&#xE247;" />
@@ -107,8 +111,8 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 資料夾樹 -->
-            <Grid Grid.Column="0">
+            <!-- 資料夾樹（Ribbon 最上方的按鈕可摺疊） -->
+            <Grid x:Name="TreePanel" Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />

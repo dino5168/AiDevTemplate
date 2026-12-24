@@ -37,6 +37,7 @@ namespace Features
             std::function<void(std::filesystem::path const&, bool newTab)> openFile;   // newTab：Ctrl+點選或右鍵「在新分頁開啟」
             std::function<void(std::filesystem::path const&)> openSource;              // 右鍵「以原始碼開啟」（.html、.canvas）
             std::function<void(std::wstring const&)> status;
+            std::function<void()> showTree;   // 要在樹上就地命名，面板若已摺疊請展開
             std::function<void(std::filesystem::path const&)> folderPicked;   // 使用者選了資料夾；確認後呼叫 OpenFolder()
             std::function<void(std::filesystem::path const& root, bool changed)> folderOpened;
             std::function<void(bool manual)> filesChanged;   // 樹已依磁碟同步；manual＝使用者按重新整理

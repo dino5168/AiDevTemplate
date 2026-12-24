@@ -1,0 +1,10 @@
+{
+	"nodes":[
+		{"id":"690b122c9104d506","type":"text","shape":"rect","text":"Test OK","x":-1140,"y":-70,"width":170,"height":220},
+		{"id":"bfe4f4b3894296ca","type":"text","shape":"rect","text":"可以用就好","x":-840,"y":-230,"width":140,"height":80}
+	],
+	"edges":[
+		{"id":"3622a419812ffeca","fromNode":"690b122c9104d506","fromSide":"right","toPoint":{"x":-780,"y":150}},
+		{"id":"887ce3ad78a24cf1","toNode":"bfe4f4b3894296ca","toSide":"left","fromNode":"690b122c9104d506","fromSide":"right","fromAt":0.25}
+	]
+}

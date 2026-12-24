@@ -21,6 +21,7 @@ namespace Platform
     {
         std::wstring lastFolder;
         double treeWidth{ 260 };
+        bool treeCollapsed{ false };   // 左側面板已摺疊（treeWidth 保留展開時的寬度）
         double shellHeight{ 240 };
         int previewMode{ 1 };          // 0 = 編輯、1 = 分割、2 = 預覽
         double previewRatio{ 0.5 };    // 分割模式下編輯器所佔比例

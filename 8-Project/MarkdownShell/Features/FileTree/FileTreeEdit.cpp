@@ -41,6 +41,7 @@ namespace Features
     void FileTree::BeginRename(fs::path const& path, bool isNew)
     {
         EndRename(false);
+        m_hooks.showTree();   // 樹被摺疊時沒有項目容器，輸入框無處可放
         RevealAndSelect(path);
         // 等節點的容器產生、版面配置完成後再放輸入框
         m_dispatcher.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
